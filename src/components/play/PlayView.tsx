@@ -1,0 +1,3863 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import {
+  ArrowRight,
+  Cpu,
+  Eye,
+  Flag,
+  Globe,
+  Layers,
+  Minus,
+  Plus,
+  ScrollText,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+  Timer,
+  TimerOff,
+  Upload,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import { CardVisual } from '@/src/components/CardVisual';
+import { CardZoomModal } from '@/src/components/CardZoomModal';
+import {
+  ActiveCardFlight,
+  ActiveFormifyBurst,
+  BattleAnimationLayer,
+  RelativeRect,
+  VictoryDefeatBannerOverlay,
+  detectBattleTransitions,
+  getCardMoveDurationMs,
+  getFormifyDurationMs,
+} from '@/src/components/play/BattleAnimationLayer';
+import { BattleCardInfoPanel } from '@/src/components/play/BattleCardInfoPanel';
+import {
+  CoreEnergyZone,
+  CoreHealthZone,
+  DeckZoneSlot,
+  DiscardZoneSlot,
+} from '@/src/components/play/CoreMeters';
+import { OnlineLobbyView } from '@/src/components/play/OnlineLobbyView';
+import {
+  PlayActionReactionSlot,
+  PlayCharacterSlot,
+} from '@/src/components/play/PlayBoardSlots';
+import {
+  CardPlayModalRequest,
+  CardPlayOptionModal,
+  HandLimitDiscardModal,
+  MatchSetupView,
+  PendingInteractionModal,
+  PileInspectorModal,
+  VictoryDefeatModal,
+} from '@/src/components/play/PlayModals';
+import { getCardById, getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
+import { CARD_BACK_IMAGE_URL } from '@/src/data/cardImages';
+import { CPU_DIFFICULTY_LABELS, CpuDifficulty, chooseCpuAction } from '@/src/engine/cpu';
+import {
+  MAX_BOARD_SLOTS,
+  MAX_CORE_ENERGY,
+  MAX_SET_SLOTS,
+  areAbilitiesNegated,
+  canActivateCharacterAbility,
+  checkCardPlayCondition,
+  getActionCardCost,
+  getActiveEffects,
+  getEffectivePower,
+  getOpponentId,
+  hasSansFlash,
+  isCharacterUnblockable,
+  isCharacterUntargetableByOpponent,
+  pickFreeSlotIndex,
+  resolveSlotAssignments,
+} from '@/src/engine/effects';
+import {
+  HAND_LIMIT_THRESHOLD,
+  STARTING_CORE_HEALTH,
+  applyAction,
+  createGameState,
+  hasAnyLegalBlocker,
+} from '@/src/engine/reducer';
+import { HIDDEN_CARD_ID } from '@/src/engine/sanitize';
+import {
+  BoardCharacter,
+  CardDefinition,
+  CardId,
+  Deck,
+  EffectSpec,
+  GameAction,
+  GameState,
+  PlayerId,
+  SetCard,
+  TurnPhase,
+} from '@/src/engine/types';
+import { DEFAULT_TURN_TIMER_SECONDS, usePeerMatch } from '@/src/p2p/usePeerMatch';
+import {
+  MAX_TURN_TIMER_SECONDS,
+  MIN_TURN_TIMER_SECONDS,
+  TURN_TIMER_STEP_SECONDS,
+  UserPreferences,
+  formatTurnTimer,
+  getCpuDelayMs,
+  getPhaseStepDelayMs,
+  sanitizeTurnTimerSeconds,
+} from '@/src/utils/preferencesStorage';
+import { ReplayImportModal } from '@/src/components/play/ReplayViewer';
+import {
+  CoreForgeReplay,
+  ReplayMatchSetup,
+  ReplayRecordedAction,
+  buildReplayFromSession,
+  downloadReplayFile,
+} from '@/src/utils/replayStorage';
+import { playSfx } from '@/src/utils/soundEffects';
+import { MatchHistoryEntry } from '@/src/utils/statsStorage';
+
+export type PlayMode = 'cpu' | 'online';
+
+export type MatchResultPayload = Omit<MatchHistoryEntry, 'id' | 'playedAt'> & {
+  id: string;
+  playerDeckId: string;
+};
+
+interface PlayViewProps {
+  savedDecks: Deck[];
+  playMode: PlayMode;
+  onChangePlayMode: (mode: PlayMode) => void;
+  initialRoomCode?: string;
+  preferences: UserPreferences;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => void;
+  onRecordMatchResult: (result: MatchResultPayload) => void;
+  onSaveReplay: (replay: CoreForgeReplay) => void;
+  onWatchReplay: (replay: CoreForgeReplay) => void;
+}
+
+interface TargetingPrompt {
+  title: string;
+  validIds: string[];
+  onPick: (instanceOrCardId: string) => void;
+}
+
+const PHASE_STEPS: { id: TurnPhase; label: string }[] = [
+  { id: 'SETUP', label: 'Setup' },
+  { id: 'DRAW', label: 'Draw' },
+  { id: 'MAIN', label: 'Main' },
+  { id: 'COMBAT_DECLARE_ATTACKERS', label: 'Attack' },
+  { id: 'COMBAT_DECLARE_BLOCKERS', label: 'Block' },
+  { id: 'COMBAT_DAMAGE', label: 'Damage' },
+  { id: 'END', label: 'End' },
+];
+
+function formatTimerClock(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export const PlayView: React.FC<PlayViewProps> = ({
+  savedDecks,
+  playMode,
+  onChangePlayMode,
+  initialRoomCode = '',
+  preferences,
+  onUpdatePreferences,
+  onRecordMatchResult,
+  onSaveReplay,
+  onWatchReplay,
+}) => {
+  const peer = usePeerMatch(
+    preferences.defaultTurnTimerEnabled,
+    preferences.defaultTurnTimerSeconds,
+    preferences.cpuSpeed
+  );
+  const lastConfiguredTimerRef = useRef<number>(
+    sanitizeTurnTimerSeconds(preferences.defaultTurnTimerSeconds)
+  );
+
+  // CPU match state
+  const [cpuMatchConfig, setCpuMatchConfig] = useState<{
+    playerDeck: Deck;
+    cpuDeck: Deck;
+    startingPlayerId: PlayerId;
+    turnTimerSeconds: number | null;
+    difficulty: CpuDifficulty;
+  } | null>(null);
+  const [cpuGameState, setCpuGameState] = useState<GameState | null>(null);
+  const [cpuRemainingSeconds, setCpuRemainingSeconds] = useState<number | null>(null);
+  const [cpuCompletedReplay, setCpuCompletedReplay] = useState<CoreForgeReplay | null>(null);
+  const [replayImportOpen, setReplayImportOpen] = useState(false);
+  const cpuGameStateRef = useRef<GameState | null>(null);
+  const cpuReplayRef = useRef<{
+    setup: ReplayMatchSetup;
+    startedAt: number;
+    actions: ReplayRecordedAction[];
+    finalized: boolean;
+  } | null>(null);
+  const savedReplayIdsRef = useRef<Set<string>>(new Set());
+
+  // Arena interaction UI state
+  const [selectedHandIdx, setSelectedHandIdx] = useState<number | null>(null);
+  const [handPlaceIntent, setHandPlaceIntent] = useState<'DEFAULT' | 'SET'>('DEFAULT');
+  const [draggedHandCard, setDraggedHandCard] = useState<{
+    cardId: CardId;
+    handIndex: number;
+  } | null>(null);
+  const [selectedBoardCharId, setSelectedBoardCharId] = useState<string | null>(null);
+  const [selectedAttackerForBlock, setSelectedAttackerForBlock] = useState<string | null>(null);
+  const [selectedBlockerToAssign, setSelectedBlockerToAssign] = useState<string | null>(null);
+  const [targeting, setTargeting] = useState<TargetingPrompt | null>(null);
+  const [cardModalRequest, setCardModalRequest] = useState<CardPlayModalRequest | null>(null);
+  const [pileModal, setPileModal] = useState<{ title: string; ownerId: PlayerId } | null>(null);
+  const [logOpen, setLogOpen] = useState(false);
+  const [guestRematchSent, setGuestRematchSent] = useState(false);
+  const [eventFlash, setEventFlash] = useState<{ id: number; summary: string } | null>(null);
+  const [battleStartKey, setBattleStartKey] = useState<string | null>(null);
+  const battleStartSessionIdRef = useRef<string>('');
+  const dragActiveRef = useRef<boolean>(false);
+  const pendingActionSlotRef = useRef<number | undefined>(undefined);
+  const lastSeenEventIdRef = useRef<number | null>(null);
+  const lastTurnSfxRef = useRef<string>('');
+  const matchSessionRef = useRef<{
+    id: string;
+    startedAt: number;
+    cardsPlayed: number;
+    coreDamageDealt: number;
+    charactersDefeated: number;
+    recorded: boolean;
+  }>({
+    id: '',
+    startedAt: 0,
+    cardsPlayed: 0,
+    coreDamageDealt: 0,
+    charactersDefeated: 0,
+    recorded: false,
+  });
+
+  // Q / Auto-Zoom & Sticky Left Card Info Panel state
+  const [hoveredCardId, setHoveredCardId] = useState<CardId | null>(null);
+  const [zoomedCardId, setZoomedCardId] = useState<CardId | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
+  const [cardInfoCollapsed, setCardInfoCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 900 : false
+  );
+  const [inspectedPanelCard, setInspectedPanelCard] = useState<{
+    cardId: CardId;
+    source: string;
+  } | null>(null);
+  const seenBoardCardsRef = useRef<Map<string, CardId>>(new Map());
+  const boardSnapshotInitializedRef = useRef<boolean>(false);
+  const lastResolvingCardRef = useRef<string | null>(null);
+
+  // Viewport & arena measurement so the entire Battle Screen fits inside one screen at any size or zoom
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
+  const battleColumnRef = useRef<HTMLDivElement | null>(null);
+  const arenaInnerRef = useRef<HTMLDivElement | null>(null);
+  const centerBarRef = useRef<HTMLDivElement | null>(null);
+
+  // Card movement flights, Formify surge bursts, and Victory/Defeat banner state
+  const prevAnimStateRef = useRef<GameState | null>(null);
+  const animSeqRef = useRef<number>(0);
+  const animTimersRef = useRef<number[]>([]);
+  const victoryTimerRef = useRef<number | null>(null);
+  const lastVictorySessionRef = useRef<string>('');
+  const [cardFlights, setCardFlights] = useState<ActiveCardFlight[]>([]);
+  const [formifyBursts, setFormifyBursts] = useState<ActiveFormifyBurst[]>([]);
+  const [victoryBanner, setVictoryBanner] = useState<{
+    outcome: 'victory' | 'defeat';
+    subtitle: string;
+  } | null>(null);
+  const [layoutMetrics, setLayoutMetrics] = useState<{
+    rootHeight: number;
+    arenaWidth: number;
+    arenaHeight: number;
+    centerBarHeight: number;
+  }>(() => ({
+    rootHeight: typeof window !== 'undefined' ? Math.max(320, window.innerHeight - 53) : 820,
+    arenaWidth:
+      typeof window !== 'undefined'
+        ? Math.min(1300, Math.max(320, window.innerWidth - 48))
+        : 1040,
+    arenaHeight: typeof window !== 'undefined' ? Math.max(220, window.innerHeight - 250) : 600,
+    centerBarHeight: 44,
+  }));
+
+  const isOnlineMatch = Boolean(peer.matchState && peer.role);
+  const gameState: GameState | null = isOnlineMatch ? peer.matchState : cpuGameState;
+  const viewerId: PlayerId = isOnlineMatch ? peer.viewerId : 'player1';
+  const opponentId: PlayerId = getOpponentId(viewerId);
+  const autoZoomOnHover = preferences.autoZoomOnHover;
+  const onToggleAutoZoom = () =>
+    onUpdatePreferences({ autoZoomOnHover: !preferences.autoZoomOnHover });
+
+  const isMatchActive = Boolean(gameState);
+  useEffect(() => {
+    if (!isMatchActive) return;
+
+    const measure = () => {
+      const rootEl = rootContainerRef.current;
+      const arenaEl = arenaInnerRef.current;
+      const barEl = centerBarRef.current;
+      if (!rootEl && !arenaEl) return;
+
+      const nextRootH = rootEl ? rootEl.clientHeight : Math.max(320, window.innerHeight - 53);
+      const nextArenaW = arenaEl ? arenaEl.clientWidth : Math.max(320, window.innerWidth - 48);
+      const nextArenaH = arenaEl ? arenaEl.clientHeight : Math.max(220, nextRootH - 200);
+      const nextBarH = barEl ? barEl.getBoundingClientRect().height : 44;
+
+      setLayoutMetrics((prev) => {
+        if (
+          Math.abs(prev.rootHeight - nextRootH) < 1 &&
+          Math.abs(prev.arenaWidth - nextArenaW) < 1 &&
+          Math.abs(prev.arenaHeight - nextArenaH) < 1 &&
+          Math.abs(prev.centerBarHeight - nextBarH) < 1
+        ) {
+          return prev;
+        }
+        return {
+          rootHeight: nextRootH,
+          arenaWidth: nextArenaW,
+          arenaHeight: nextArenaH,
+          centerBarHeight: nextBarH,
+        };
+      });
+    };
+
+    measure();
+    const rafId = window.requestAnimationFrame(measure);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (observer) {
+      if (rootContainerRef.current) observer.observe(rootContainerRef.current);
+      if (arenaInnerRef.current) observer.observe(arenaInnerRef.current);
+      if (centerBarRef.current) observer.observe(centerBarRef.current);
+    }
+    window.addEventListener('resize', measure);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [isMatchActive, preferences.battleScale.hudScale, cardInfoCollapsed]);
+
+  // Clear temporary local prompts when switching out of an active match or starting a new match
+  useEffect(() => {
+    if (!gameState) {
+      setSelectedHandIdx(null);
+      setHandPlaceIntent('DEFAULT');
+      setDraggedHandCard(null);
+      setSelectedBoardCharId(null);
+      setSelectedAttackerForBlock(null);
+      setSelectedBlockerToAssign(null);
+      setTargeting(null);
+      setCardModalRequest(null);
+      setPileModal(null);
+      setLogOpen(false);
+      setGuestRematchSent(false);
+      setEventFlash(null);
+      setBattleStartKey(null);
+      battleStartSessionIdRef.current = '';
+      dragActiveRef.current = false;
+      setCpuRemainingSeconds(null);
+      lastSeenEventIdRef.current = null;
+      lastTurnSfxRef.current = '';
+      setInspectedPanelCard(null);
+      seenBoardCardsRef.current = new Map();
+      boardSnapshotInitializedRef.current = false;
+      lastResolvingCardRef.current = null;
+      prevAnimStateRef.current = null;
+      lastVictorySessionRef.current = '';
+      setCardFlights([]);
+      setFormifyBursts([]);
+      setVictoryBanner(null);
+      animTimersRef.current.forEach((id) => window.clearTimeout(id));
+      animTimersRef.current = [];
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+        victoryTimerRef.current = null;
+      }
+      matchSessionRef.current = {
+        id: '',
+        startedAt: 0,
+        cardsPlayed: 0,
+        coreDamageDealt: 0,
+        charactersDefeated: 0,
+        recorded: false,
+      };
+    } else if (!gameState.winnerId) {
+      setGuestRematchSent(false);
+      if (!matchSessionRef.current.id || matchSessionRef.current.recorded) {
+        matchSessionRef.current = {
+          id: `match_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          startedAt: Date.now(),
+          cardsPlayed: 0,
+          coreDamageDealt: 0,
+          charactersDefeated: 0,
+          recorded: false,
+        };
+      }
+      if (
+        matchSessionRef.current.id &&
+        battleStartSessionIdRef.current !== matchSessionRef.current.id
+      ) {
+        battleStartSessionIdRef.current = matchSessionRef.current.id;
+        setBattleStartKey(matchSessionRef.current.id);
+        setInspectedPanelCard(null);
+        seenBoardCardsRef.current = new Map();
+        boardSnapshotInitializedRef.current = false;
+        lastResolvingCardRef.current = null;
+        prevAnimStateRef.current = gameState;
+        lastVictorySessionRef.current = '';
+        setCardFlights([]);
+        setFormifyBursts([]);
+        setVictoryBanner(null);
+      }
+    }
+  }, [gameState]);
+
+  // Cleanup any pending animation timers on unmount
+  useEffect(() => {
+    return () => {
+      animTimersRef.current.forEach((id) => window.clearTimeout(id));
+      animTimersRef.current = [];
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+        victoryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Detect card zone movements & Formify bursts by diffing consecutive GameStates
+  useEffect(() => {
+    if (!gameState) {
+      prevAnimStateRef.current = null;
+      return;
+    }
+    const prev = prevAnimStateRef.current;
+    prevAnimStateRef.current = gameState;
+    if (!prev || prev === gameState) return;
+
+    const { movements, formifies } = detectBattleTransitions(prev, gameState, viewerId);
+
+    if (formifies.length > 0) {
+      playSfx('formify', preferences.soundEffectsEnabled);
+    }
+
+    const effectiveSpeed =
+      preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed;
+    if (effectiveSpeed === 'off') return;
+    if (movements.length === 0 && formifies.length === 0) return;
+
+    const container = battleColumnRef.current;
+    if (!container) return;
+    const baseRect = container.getBoundingClientRect();
+    if (baseRect.width <= 0 || baseRect.height <= 0) return;
+
+    const measureAnchor = (anchor: string): RelativeRect | null => {
+      const el = container.querySelector<HTMLElement>(`[data-zone-anchor="${anchor}"]`);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 && r.height <= 0) return null;
+      return {
+        left: r.left - baseRect.left,
+        top: r.top - baseRect.top,
+        width: r.width,
+        height: r.height,
+      };
+    };
+
+    const centerFallback: RelativeRect = measureAnchor('arena:center') ?? {
+      left: baseRect.width / 2 - 34,
+      top: baseRect.height / 2 - 48,
+      width: 68,
+      height: 96,
+    };
+
+    const flightDurationMs = getCardMoveDurationMs(effectiveSpeed);
+    const formifyDurationMs = getFormifyDurationMs(effectiveSpeed);
+    const staggerStepMs = effectiveSpeed === 'fast' ? 45 : 80;
+
+    const originCounts = new Map<string, number>();
+    const newFlights: ActiveCardFlight[] = [];
+
+    for (const move of movements) {
+      const fromRect = measureAnchor(move.fromAnchor) ?? centerFallback;
+      const toRect = measureAnchor(move.toAnchor) ?? centerFallback;
+      const originIdx = originCounts.get(move.fromAnchor) ?? 0;
+      originCounts.set(move.fromAnchor, originIdx + 1);
+      animSeqRef.current += 1;
+      const id = `flt_${animSeqRef.current}`;
+      const delayMs = originIdx * staggerStepMs;
+      const dur = move.kind === 'formify_in' ? Math.round(flightDurationMs * 0.9) : flightDurationMs;
+      newFlights.push({
+        ...move,
+        id,
+        fromRect,
+        toRect,
+        delayMs,
+        durationMs: dur,
+      });
+      const cleanupId = window.setTimeout(() => {
+        setCardFlights((curr) => curr.filter((item) => item.id !== id));
+        animTimersRef.current = animTimersRef.current.filter((tid) => tid !== cleanupId);
+      }, dur + delayMs + 110);
+      animTimersRef.current.push(cleanupId);
+    }
+
+    const newBursts: ActiveFormifyBurst[] = [];
+    for (const fm of formifies) {
+      const slotRect = measureAnchor(fm.slotAnchor) ?? centerFallback;
+      animSeqRef.current += 1;
+      const id = `fmf_${animSeqRef.current}`;
+      const impactDelayMs = Math.round(flightDurationMs * 0.58);
+      newBursts.push({
+        id,
+        formCardId: fm.formCardId,
+        cardName: fm.cardName,
+        isPlayer: fm.playerId === viewerId,
+        rect: slotRect,
+        delayMs: impactDelayMs,
+        durationMs: formifyDurationMs,
+      });
+      const cleanupId = window.setTimeout(() => {
+        setFormifyBursts((curr) => curr.filter((item) => item.id !== id));
+        animTimersRef.current = animTimersRef.current.filter((tid) => tid !== cleanupId);
+      }, formifyDurationMs + impactDelayMs + 120);
+      animTimersRef.current.push(cleanupId);
+    }
+
+    if (newFlights.length > 0) {
+      setCardFlights((curr) => [...curr.slice(-10), ...newFlights]);
+    }
+    if (newBursts.length > 0) {
+      setFormifyBursts((curr) => [...curr.slice(-3), ...newBursts]);
+    }
+  }, [
+    gameState,
+    viewerId,
+    preferences.cardMoveSpeed,
+    preferences.reduceAnimations,
+    preferences.soundEffectsEnabled,
+  ]);
+
+  // Victory / Defeat theatrical animation banner before showing the summary modal
+  useEffect(() => {
+    if (!gameState || !gameState.winnerId) {
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+        victoryTimerRef.current = null;
+      }
+      setVictoryBanner(null);
+      return;
+    }
+    const sessionKey = `${matchSessionRef.current.id || 'match'}_${gameState.winnerId}`;
+    if (lastVictorySessionRef.current === sessionKey) return;
+    lastVictorySessionRef.current = sessionKey;
+
+    if (preferences.reduceAnimations === 'always') {
+      setVictoryBanner(null);
+      return;
+    }
+
+    const mePlayer = gameState.players[viewerId];
+    const oppPlayer = gameState.players[opponentId];
+    const playerWon = gameState.winnerId === viewerId;
+    const isForfeitResult = mePlayer.coreHealth > 0 && oppPlayer.coreHealth > 0;
+    const subtitle = isForfeitResult
+      ? playerWon
+        ? `${oppPlayer.name} forfeited the match`
+        : `You forfeited the match`
+      : playerWon
+        ? `You shattered ${oppPlayer.name}'s Core!`
+        : `${oppPlayer.name} shattered your Core`;
+
+    setVictoryBanner({
+      outcome: playerWon ? 'victory' : 'defeat',
+      subtitle,
+    });
+
+    if (victoryTimerRef.current !== null) {
+      window.clearTimeout(victoryTimerRef.current);
+    }
+    const bannerMs = preferences.cardMoveSpeed === 'fast' ? 1100 : 1600;
+    victoryTimerRef.current = window.setTimeout(() => {
+      victoryTimerRef.current = null;
+      setVictoryBanner(null);
+    }, bannerMs);
+  }, [
+    gameState,
+    viewerId,
+    opponentId,
+    preferences.reduceAnimations,
+    preferences.cardMoveSpeed,
+  ]);
+
+  // Clear stale drag state if hand changes or browser fires global dragend/drop
+  const viewerHandCount = gameState?.players[viewerId]?.hand.length ?? 0;
+  useEffect(() => {
+    dragActiveRef.current = false;
+    setDraggedHandCard(null);
+  }, [viewerHandCount]);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      dragActiveRef.current = false;
+      setDraggedHandCard(null);
+    };
+    window.addEventListener('dragend', clearDrag);
+    window.addEventListener('drop', clearDrag);
+    return () => {
+      window.removeEventListener('dragend', clearDrag);
+      window.removeEventListener('drop', clearDrag);
+    };
+  }, []);
+
+  // Auto-dismiss "Battle Start!" banner after brief theatrical display
+  useEffect(() => {
+    if (!battleStartKey) return;
+    playSfx('turn', preferences.soundEffectsEnabled);
+    const durationMs = preferences.reduceAnimations === 'always' ? 650 : 1350;
+    const t = window.setTimeout(() => {
+      setBattleStartKey(null);
+    }, durationMs);
+    return () => window.clearTimeout(t);
+  }, [battleStartKey, preferences.reduceAnimations, preferences.soundEffectsEnabled]);
+
+  // Brief animated toast + SFX + stat event counters + Card Info auto-update for public played cards
+  useEffect(() => {
+    const ev = gameState?.lastEvent;
+    if (!ev || ev.id === lastSeenEventIdRef.current) return;
+    lastSeenEventIdRef.current = ev.id;
+
+    // Accumulate live match metrics for player stats
+    if (ev.type === 'PLAY_CARD' && ev.playerId === viewerId) {
+      matchSessionRef.current.cardsPlayed += 1;
+    } else if (ev.type === 'DAMAGE_CORE' && ev.playerId === opponentId) {
+      matchSessionRef.current.coreDamageDealt += ev.amount ?? 0;
+    } else if (ev.type === 'DEFEAT' && ev.playerId === opponentId) {
+      matchSessionRef.current.charactersDefeated += 1;
+    }
+
+    // Auto-update left Card Info panel when any public card is played (never reveals face-down Set cards or opponent hand)
+    if (
+      ev.type === 'PLAY_CARD' &&
+      ev.cardId &&
+      ev.cardId !== HIDDEN_CARD_ID &&
+      getCardById(ev.cardId)
+    ) {
+      const actorLabel =
+        ev.playerId === viewerId
+          ? 'You played'
+          : `${gameState?.players[ev.playerId]?.name ?? 'Opponent'} played`;
+      setInspectedPanelCard({
+        cardId: ev.cardId,
+        source: actorLabel,
+      });
+    }
+
+    // Optional sound effects
+    if (ev.type === 'PLAY_CARD') {
+      playSfx('card', preferences.soundEffectsEnabled);
+    } else if (ev.type === 'ATTACK') {
+      playSfx('attack', preferences.soundEffectsEnabled);
+    } else if (ev.type === 'DAMAGE_CORE' || ev.type === 'DEFEAT') {
+      playSfx('damage', preferences.soundEffectsEnabled);
+    }
+
+    if (preferences.showEventBanners) {
+      setEventFlash({ id: ev.id, summary: ev.summary });
+      const t = window.setTimeout(() => {
+        setEventFlash((prev) => (prev?.id === ev.id ? null : prev));
+      }, 2100);
+      return () => window.clearTimeout(t);
+    }
+  }, [
+    gameState,
+    gameState?.lastEvent,
+    viewerId,
+    opponentId,
+    preferences.soundEffectsEnabled,
+    preferences.showEventBanners,
+  ]);
+
+  // Also auto-update Card Info panel on face-up resolving cards (e.g. activated Reactions / replayed Actions)
+  useEffect(() => {
+    const resolving = gameState?.activeResolvingCard;
+    if (!resolving || !resolving.cardId || resolving.cardId === HIDDEN_CARD_ID) {
+      lastResolvingCardRef.current = null;
+      return;
+    }
+    const sig = `${resolving.playerId}_${resolving.cardId}_${resolving.slotIndex ?? ''}`;
+    if (sig === lastResolvingCardRef.current) return;
+    lastResolvingCardRef.current = sig;
+    if (!getCardById(resolving.cardId)) return;
+    const actorLabel =
+      resolving.playerId === viewerId
+        ? 'You played'
+        : `${gameState?.players[resolving.playerId]?.name ?? 'Opponent'} played`;
+    setInspectedPanelCard({
+      cardId: resolving.cardId,
+      source: actorLabel,
+    });
+  }, [gameState, gameState?.activeResolvingCard, viewerId]);
+
+  // Also auto-update Card Info panel when a new face-up character enters play or transforms into a Form
+  useEffect(() => {
+    if (!gameState) {
+      seenBoardCardsRef.current = new Map();
+      boardSnapshotInitializedRef.current = false;
+      return;
+    }
+
+    const prevMap = seenBoardCardsRef.current;
+    const nextMap = new Map<string, CardId>();
+    const publicBoardChars = [
+      ...gameState.players[viewerId].board,
+      ...gameState.players[opponentId].board,
+    ];
+    let newlyVisible: { cardId: CardId; ownerId: PlayerId } | null = null;
+
+    for (const ch of publicBoardChars) {
+      nextMap.set(ch.instanceId, ch.cardId);
+      if (boardSnapshotInitializedRef.current) {
+        const prevCardId = prevMap.get(ch.instanceId);
+        if (prevCardId !== ch.cardId && ch.cardId !== HIDDEN_CARD_ID && getCardById(ch.cardId)) {
+          newlyVisible = { cardId: ch.cardId, ownerId: ch.ownerId };
+        }
+      }
+    }
+
+    seenBoardCardsRef.current = nextMap;
+    if (!boardSnapshotInitializedRef.current) {
+      boardSnapshotInitializedRef.current = true;
+      return;
+    }
+
+    if (newlyVisible) {
+      const actorLabel =
+        newlyVisible.ownerId === viewerId
+          ? 'You played'
+          : `${gameState.players[newlyVisible.ownerId]?.name ?? 'Opponent'} played`;
+      setInspectedPanelCard({
+        cardId: newlyVisible.cardId,
+        source: actorLabel,
+      });
+    }
+  }, [gameState, viewerId, opponentId]);
+
+  // Turn transition sound effect
+  useEffect(() => {
+    if (!gameState || gameState.winnerId) return;
+    const key = `${gameState.turnNumber}_${gameState.activePlayerId}`;
+    if (lastTurnSfxRef.current && lastTurnSfxRef.current !== key && gameState.activePlayerId === viewerId) {
+      playSfx('turn', preferences.soundEffectsEnabled);
+    }
+    lastTurnSfxRef.current = key;
+  }, [gameState?.turnNumber, gameState?.activePlayerId, gameState?.winnerId, viewerId, preferences.soundEffectsEnabled]);
+
+  // Record finished match into local Stats once per match
+  useEffect(() => {
+    if (!gameState || !gameState.winnerId) return;
+    if (matchSessionRef.current.recorded) return;
+
+    matchSessionRef.current.recorded = true;
+    const didWin = gameState.winnerId === viewerId;
+    playSfx(didWin ? 'win' : 'loss', preferences.soundEffectsEnabled);
+
+    const mePlayer = gameState.players[viewerId];
+    const oppPlayer = gameState.players[opponentId];
+    const durationSeconds = Math.max(
+      1,
+      Math.round((Date.now() - (matchSessionRef.current.startedAt || Date.now())) / 1000)
+    );
+
+    const playerDeckId = isOnlineMatch
+      ? peer.localDeckInfo?.id ?? `leader_${mePlayer.leaderId}`
+      : cpuMatchConfig?.playerDeck.id ?? `leader_${mePlayer.leaderId}`;
+    const playerDeckName = isOnlineMatch
+      ? peer.localDeckInfo?.name ?? 'Online Deck'
+      : cpuMatchConfig?.playerDeck.name ?? 'Custom Deck';
+    const oppDeckName = isOnlineMatch
+      ? peer.opponentInfo?.deckName ?? 'Opponent Deck'
+      : cpuMatchConfig?.cpuDeck.name ?? 'CPU Deck';
+
+    const matchId = matchSessionRef.current.id || `match_${Date.now()}`;
+    matchSessionRef.current.id = matchId;
+
+    onRecordMatchResult({
+      id: matchId,
+      mode: isOnlineMatch ? 'online' : 'cpu',
+      result: didWin ? 'win' : 'loss',
+      turns: gameState.turnNumber,
+      durationSeconds,
+      playerDeckId,
+      playerDeckName,
+      playerLeaderId: mePlayer.leaderId ?? null,
+      opponentName: oppPlayer.name,
+      opponentDeckName: oppDeckName,
+      opponentLeaderId: oppPlayer.leaderId ?? null,
+      playerFinalHealth: mePlayer.coreHealth,
+      opponentFinalHealth: oppPlayer.coreHealth,
+      cardsPlayed: matchSessionRef.current.cardsPlayed,
+      coreDamageDealt: Math.max(
+        matchSessionRef.current.coreDamageDealt,
+        Math.max(0, STARTING_CORE_HEALTH - oppPlayer.coreHealth)
+      ),
+      charactersDefeated: matchSessionRef.current.charactersDefeated,
+    });
+
+    if (!isOnlineMatch && cpuReplayRef.current && !cpuReplayRef.current.finalized) {
+      cpuReplayRef.current.finalized = true;
+      const replay = buildReplayFromSession({
+        id: matchId,
+        mode: 'cpu',
+        viewerPerspective: 'player1',
+        setup: cpuReplayRef.current.setup,
+        actions: [...cpuReplayRef.current.actions],
+        finalState: gameState,
+        durationSeconds,
+      });
+      setCpuCompletedReplay(replay);
+      if (!savedReplayIdsRef.current.has(replay.id)) {
+        savedReplayIdsRef.current.add(replay.id);
+        onSaveReplay(replay);
+      }
+    }
+  }, [
+    gameState,
+    viewerId,
+    opponentId,
+    isOnlineMatch,
+    peer.localDeckInfo,
+    peer.opponentInfo,
+    cpuMatchConfig,
+    onRecordMatchResult,
+    onSaveReplay,
+    preferences.soundEffectsEnabled,
+  ]);
+
+  // Persist completed online match replay once received/built (align ID with MatchHistoryEntry if available)
+  useEffect(() => {
+    if (!isOnlineMatch || !peer.completedReplay) return;
+    const linkedId = matchSessionRef.current.id || peer.completedReplay.id;
+    const replayToSave: CoreForgeReplay =
+      peer.completedReplay.id === linkedId
+        ? peer.completedReplay
+        : { ...peer.completedReplay, id: linkedId };
+    if (savedReplayIdsRef.current.has(replayToSave.id)) return;
+    savedReplayIdsRef.current.add(replayToSave.id);
+    onSaveReplay(replayToSave);
+  }, [isOnlineMatch, peer.completedReplay, onSaveReplay]);
+
+  const handleHoverCard = useCallback(
+    (cardId: CardId | null) => {
+      const safeId = cardId && cardId !== HIDDEN_CARD_ID ? cardId : null;
+      setHoveredCardId(safeId);
+      if (safeId && getCardById(safeId)) {
+        setInspectedPanelCard({ cardId: safeId, source: 'Hovered' });
+      }
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      if (
+        autoZoomOnHover &&
+        safeId &&
+        !cardModalRequest &&
+        !pileModal &&
+        !gameState?.pendingInteraction
+      ) {
+        hoverTimerRef.current = window.setTimeout(() => {
+          setZoomedCardId(safeId);
+        }, preferences.autoZoomDelayMs);
+      }
+    },
+    [
+      autoZoomOnHover,
+      preferences.autoZoomDelayMs,
+      cardModalRequest,
+      pileModal,
+      gameState?.pendingInteraction,
+    ]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'q') {
+        if (zoomedCardId) {
+          e.preventDefault();
+          setZoomedCardId(null);
+        } else if (hoveredCardId) {
+          e.preventDefault();
+          setZoomedCardId(hoveredCardId);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hoveredCardId, zoomedCardId]);
+
+  const applyAndRecordCpuAction = useCallback((action: GameAction) => {
+    const curr = cpuGameStateRef.current;
+    if (!curr) return;
+    const next = applyAction(curr, action);
+    if (next === curr) return;
+    cpuGameStateRef.current = next;
+    if (cpuReplayRef.current) {
+      cpuReplayRef.current.actions.push({
+        action,
+        elapsedMs: Math.max(0, Date.now() - cpuReplayRef.current.startedAt),
+      });
+    }
+    setCpuGameState(next);
+  }, []);
+
+  const startCpuMatch = (
+    playerDeck: Deck,
+    cpuDeck: Deck,
+    firstChoice: 'player1' | 'player2' | 'random',
+    turnTimerSeconds: number | null,
+    difficulty: CpuDifficulty = preferences.defaultCpuDifficulty
+  ) => {
+    const startingPlayerId: PlayerId =
+      firstChoice === 'random' ? (Math.random() < 0.5 ? 'player1' : 'player2') : firstChoice;
+    const seed = Date.now() & 0x7fffffff;
+    if (difficulty !== preferences.defaultCpuDifficulty) {
+      onUpdatePreferences({ defaultCpuDifficulty: difficulty });
+    }
+    matchSessionRef.current = {
+      id: `match_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      startedAt: Date.now(),
+      cardsPlayed: 0,
+      coreDamageDealt: 0,
+      charactersDefeated: 0,
+      recorded: false,
+    };
+    const cleanSetup: ReplayMatchSetup = {
+      player1Deck: playerDeck,
+      player2Deck: cpuDeck,
+      player1Name: preferences.playerName.trim() || 'You',
+      player2Name: `CPU (${CPU_DIFFICULTY_LABELS[difficulty]})`,
+      startingPlayerId,
+      seed,
+      turnTimerSeconds,
+    };
+    cpuReplayRef.current = {
+      setup: cleanSetup,
+      startedAt: Date.now(),
+      actions: [],
+      finalized: false,
+    };
+    setCpuCompletedReplay(null);
+    setCpuMatchConfig({ playerDeck, cpuDeck, startingPlayerId, turnTimerSeconds, difficulty });
+    setCpuRemainingSeconds(turnTimerSeconds);
+    const initial = createGameState(cleanSetup.player1Deck, cleanSetup.player2Deck, {
+      player1Name: cleanSetup.player1Name,
+      player2Name: cleanSetup.player2Name,
+      startingPlayerId: cleanSetup.startingPlayerId,
+      seed: cleanSetup.seed,
+      turnTimerSeconds: cleanSetup.turnTimerSeconds,
+    });
+    cpuGameStateRef.current = initial;
+    setCpuGameState(initial);
+    setSelectedHandIdx(null);
+    setSelectedBoardCharId(null);
+    setSelectedAttackerForBlock(null);
+    setSelectedBlockerToAssign(null);
+    setTargeting(null);
+    setCardModalRequest(null);
+    setPileModal(null);
+  };
+
+  const dispatch = useCallback(
+    (action: GameAction) => {
+      if (isOnlineMatch) {
+        peer.dispatchAction(action);
+      } else {
+        applyAndRecordCpuAction(action);
+      }
+      setSelectedHandIdx(null);
+      setHandPlaceIntent('DEFAULT');
+      setDraggedHandCard(null);
+      setSelectedBoardCharId(null);
+    },
+    [applyAndRecordCpuAction, isOnlineMatch, peer]
+  );
+
+  // CPU 1:30 Turn Timer reset on each new turn / toggle
+  useEffect(() => {
+    if (isOnlineMatch || !cpuGameState || cpuGameState.winnerId) {
+      if (!isOnlineMatch) setCpuRemainingSeconds(null);
+      return;
+    }
+    const limit = cpuGameState.turnTimerSeconds ?? null;
+    setCpuRemainingSeconds(limit);
+  }, [
+    isOnlineMatch,
+    cpuGameState?.turnNumber,
+    cpuGameState?.activePlayerId,
+    cpuGameState?.turnTimerSeconds,
+    cpuGameState?.winnerId,
+  ]);
+
+  // CPU 1-second tick interval
+  useEffect(() => {
+    if (
+      isOnlineMatch ||
+      !cpuGameState ||
+      cpuGameState.winnerId ||
+      !cpuGameState.turnTimerSeconds
+    ) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      // Do not drain clock during Battle Start banner or automatic Setup/Draw/End transitions
+      if (battleStartKey) return;
+      const autoEnd =
+        cpuGameState.phase === 'END' &&
+        cpuGameState.players[cpuGameState.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD;
+      if (
+        (((cpuGameState.phase === 'SETUP' || cpuGameState.phase === 'DRAW') &&
+          preferences.autoStepSetupDraw) ||
+          autoEnd) &&
+        !cpuGameState.pendingInteraction &&
+        !cpuGameState.responseWindow
+      ) {
+        return;
+      }
+
+      setCpuRemainingSeconds((prev) => {
+        const current = prev ?? cpuGameState.turnTimerSeconds ?? DEFAULT_TURN_TIMER_SECONDS;
+        if (current <= 1) {
+          const latest = cpuGameStateRef.current;
+          if (latest && !latest.winnerId && latest.turnTimerSeconds) {
+            applyAndRecordCpuAction({ type: 'TIMEOUT_TURN', playerId: latest.activePlayerId });
+          }
+          return cpuGameState.turnTimerSeconds ?? DEFAULT_TURN_TIMER_SECONDS;
+        }
+        return current - 1;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(interval);
+  }, [
+    isOnlineMatch,
+    battleStartKey,
+    cpuGameState?.winnerId,
+    cpuGameState?.turnTimerSeconds,
+    cpuGameState?.phase,
+    cpuGameState?.activePlayerId,
+    cpuGameState?.players,
+    cpuGameState?.pendingInteraction,
+    cpuGameState?.responseWindow,
+    preferences.autoStepSetupDraw,
+    applyAndRecordCpuAction,
+  ]);
+
+  const activeRemainingSeconds = isOnlineMatch
+    ? peer.remainingTurnSeconds
+    : cpuRemainingSeconds;
+
+  // Subtle warning chime at 10s and 5s remaining on active player's timer
+  useEffect(() => {
+    if (!gameState || gameState.winnerId || activeRemainingSeconds === null) return;
+    if (
+      gameState.activePlayerId === viewerId &&
+      (activeRemainingSeconds === 10 || activeRemainingSeconds === 5)
+    ) {
+      playSfx('timer_warn', preferences.soundEffectsEnabled);
+    }
+  }, [
+    activeRemainingSeconds,
+    gameState?.activePlayerId,
+    gameState?.winnerId,
+    viewerId,
+    preferences.soundEffectsEnabled,
+  ]);
+
+  // Helper: find next unblocked blockable attacker in pendingAttack order (cycling after current)
+  const findNextUnblockedAttackerId = useCallback(
+    (
+      state: GameState,
+      oppId: PlayerId,
+      afterAttackerId?: string | null,
+      justBlockedAttackerId?: string | null
+    ): string | null => {
+      const oppBoard = state.players[oppId].board;
+      const blockableEntries = state.pendingAttack.filter((entry) => {
+        const atkChar = oppBoard.find((c) => c.instanceId === entry.attackerInstanceId);
+        return Boolean(atkChar && !isCharacterUnblockable(state, atkChar));
+      });
+      if (blockableEntries.length === 0) return null;
+
+      const startIdx = afterAttackerId
+        ? blockableEntries.findIndex((e) => e.attackerInstanceId === afterAttackerId)
+        : -1;
+      const ordered =
+        startIdx >= 0
+          ? [...blockableEntries.slice(startIdx + 1), ...blockableEntries.slice(0, startIdx + 1)]
+          : blockableEntries;
+
+      const nextUnblocked = ordered.find(
+        (e) =>
+          e.blockerInstanceIds.length === 0 &&
+          e.attackerInstanceId !== justBlockedAttackerId
+      );
+      return nextUnblocked?.attackerInstanceId ?? null;
+    },
+    []
+  );
+
+  // Auto-select first unblocked blockable attacker when viewer is defending in COMBAT_DECLARE_BLOCKERS
+  useEffect(() => {
+    if (!gameState) return;
+    if (
+      gameState.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+      gameState.activePlayerId === opponentId &&
+      !gameState.responseWindow
+    ) {
+      const oppBoard = gameState.players[opponentId].board;
+      const stillValid = Boolean(
+        selectedAttackerForBlock &&
+          gameState.pendingAttack.some((a) => {
+            if (a.attackerInstanceId !== selectedAttackerForBlock) return false;
+            const atkChar = oppBoard.find((c) => c.instanceId === a.attackerInstanceId);
+            return Boolean(atkChar && !isCharacterUnblockable(gameState, atkChar));
+          })
+      );
+      if (!stillValid && gameState.pendingAttack.length > 0) {
+        const nextUnblocked = findNextUnblockedAttackerId(gameState, opponentId);
+        const firstBlockable = gameState.pendingAttack.find((a) => {
+          const atkChar = oppBoard.find((c) => c.instanceId === a.attackerInstanceId);
+          return Boolean(atkChar && !isCharacterUnblockable(gameState, atkChar));
+        });
+        setSelectedAttackerForBlock(
+          nextUnblocked ?? firstBlockable?.attackerInstanceId ?? null
+        );
+      }
+    } else {
+      setSelectedAttackerForBlock(null);
+      setSelectedBlockerToAssign(null);
+    }
+  }, [gameState, opponentId, selectedAttackerForBlock, findNextUnblockedAttackerId]);
+
+  // CPU & Automatic Setup/Draw/End Step Loop (CPU matches ONLY — Online matches run host step loop in usePeerMatch)
+  useEffect(() => {
+    if (isOnlineMatch || !cpuGameState || cpuGameState.winnerId || battleStartKey) return;
+    const cpuDelay = getCpuDelayMs(preferences.cpuSpeed);
+    const phaseDelay = getPhaseStepDelayMs(preferences.cpuSpeed);
+    const activeDifficulty: CpuDifficulty =
+      cpuMatchConfig?.difficulty ?? preferences.defaultCpuDifficulty;
+
+    // 1. CPU Pending Interaction
+    if (cpuGameState.pendingInteraction) {
+      if (cpuGameState.pendingInteraction.playerId === 'player2') {
+        const t = window.setTimeout(() => {
+          const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
+          if (action) applyAndRecordCpuAction(action);
+        }, cpuDelay);
+        return () => window.clearTimeout(t);
+      }
+      return;
+    }
+
+    // 2. Response Window for CPU
+    if (cpuGameState.responseWindow) {
+      if (cpuGameState.responseWindow.priorityPlayerId === 'player2') {
+        const t = window.setTimeout(() => {
+          const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
+          if (action) applyAndRecordCpuAction(action);
+        }, cpuDelay);
+        return () => window.clearTimeout(t);
+      }
+      return;
+    }
+
+    // 3. Automatic Setup & Draw steps (always auto for CPU; respects autoStepSetupDraw for player)
+    if (
+      (cpuGameState.phase === 'SETUP' || cpuGameState.phase === 'DRAW') &&
+      (cpuGameState.activePlayerId === 'player2' || preferences.autoStepSetupDraw)
+    ) {
+      const t = window.setTimeout(() => {
+        const curr = cpuGameStateRef.current;
+        if (curr && (curr.phase === 'SETUP' || curr.phase === 'DRAW')) {
+          applyAndRecordCpuAction({ type: 'ADVANCE_PHASE', playerId: curr.activePlayerId });
+        }
+      }, phaseDelay);
+      return () => window.clearTimeout(t);
+    }
+
+    // 3b. Automatic End phase (ends turn immediately without extra click once within hand limit)
+    if (
+      cpuGameState.phase === 'END' &&
+      cpuGameState.players[cpuGameState.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD
+    ) {
+      const t = window.setTimeout(() => {
+        const curr = cpuGameStateRef.current;
+        if (
+          curr &&
+          curr.phase === 'END' &&
+          !curr.pendingInteraction &&
+          !curr.responseWindow &&
+          curr.players[curr.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD
+        ) {
+          applyAndRecordCpuAction({ type: 'ADVANCE_PHASE', playerId: curr.activePlayerId });
+        }
+      }, phaseDelay);
+      return () => window.clearTimeout(t);
+    }
+
+    // 4. CPU defending during Player's Attack
+    if (
+      cpuGameState.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+      cpuGameState.activePlayerId === 'player1'
+    ) {
+      const t = window.setTimeout(() => {
+        const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
+        if (action) applyAndRecordCpuAction(action);
+      }, cpuDelay);
+      return () => window.clearTimeout(t);
+    }
+
+    // 4b. Auto-skip Player's Blocker Step if player has no characters on board that can block
+    if (
+      cpuGameState.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+      cpuGameState.activePlayerId === 'player2'
+    ) {
+      if (!hasAnyLegalBlocker(cpuGameState, 'player1')) {
+        const t = window.setTimeout(() => {
+          const curr = cpuGameStateRef.current;
+          if (
+            curr &&
+            !curr.winnerId &&
+            !curr.pendingInteraction &&
+            !curr.responseWindow &&
+            curr.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+            curr.activePlayerId === 'player2' &&
+            !hasAnyLegalBlocker(curr, 'player1')
+          ) {
+            applyAndRecordCpuAction({ type: 'CONFIRM_BLOCKERS', playerId: 'player1' });
+          }
+        }, phaseDelay);
+        return () => window.clearTimeout(t);
+      }
+      return;
+    }
+
+    // 5. CPU Active Turn (MAIN, ATTACKERS, DAMAGE, END hand-limit discard)
+    if (cpuGameState.activePlayerId === 'player2') {
+      const t = window.setTimeout(() => {
+        const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
+        if (action) applyAndRecordCpuAction(action);
+      }, cpuDelay);
+      return () => window.clearTimeout(t);
+    }
+  }, [
+    isOnlineMatch,
+    battleStartKey,
+    cpuGameState,
+    cpuMatchConfig?.difficulty,
+    preferences.defaultCpuDifficulty,
+    preferences.cpuSpeed,
+    preferences.autoStepSetupDraw,
+    applyAndRecordCpuAction,
+  ]);
+
+  const handlePlayActionCard = (card: CardDefinition, slotIndex?: number) => {
+    if (!gameState) return;
+    const me = gameState.players[viewerId];
+    const opp = gameState.players[opponentId];
+    pendingActionSlotRef.current = slotIndex;
+
+    // Formify variants
+    if (card.id === '001' || card.id === '004' || card.id === '070' || card.id === '087') {
+      setCardModalRequest({ kind: 'FORMIFY', card });
+      setSelectedHandIdx(null);
+      return;
+    }
+
+    // X-cost
+    if (card.id === '013') {
+      setCardModalRequest({ kind: 'X_COST', card });
+      setSelectedHandIdx(null);
+      return;
+    }
+
+    // Multi-choice Action
+    if (card.id === '021' || card.id === '011') {
+      setCardModalRequest({ kind: 'MULTI_CHOICE', card });
+      setSelectedHandIdx(null);
+      return;
+    }
+
+    // Discard picker Actions
+    if (card.id === '005') {
+      setCardModalRequest({ kind: 'DISCARD_MULTI_ACTION', card });
+      setSelectedHandIdx(null);
+      return;
+    }
+    if (card.id === '002') {
+      setCardModalRequest({ kind: 'DISCARD_ONE_CHARACTER', card, filter: 'CORE' });
+      setSelectedHandIdx(null);
+      return;
+    }
+    if (card.id === '055') {
+      setCardModalRequest({ kind: 'DISCARD_ONE_CHARACTER', card, filter: 'AOT' });
+      setSelectedHandIdx(null);
+      return;
+    }
+
+    // Two-step targeting: 046 Black Flash (Strong ally -> Opponent character)
+    if (card.id === '046') {
+      const strongAllies = me.board
+        .filter((c) => getCardById(c.cardId)?.class === 'Strong')
+        .map((c) => c.instanceId);
+      const legalOpp = opp.board
+        .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+        .map((c) => c.instanceId);
+      if (strongAllies.length === 0 || legalOpp.length === 0) return;
+      setSelectedHandIdx(null);
+      setTargeting({
+        title: 'Black Flash (1/2): Select your Strong character',
+        validIds: strongAllies,
+        onPick: (allyId) => {
+          setTargeting({
+            title: 'Black Flash (2/2): Select opponent character to damage',
+            validIds: legalOpp,
+            onPick: (oppCharId) => {
+              setTargeting(null);
+              const chosenSlot = pendingActionSlotRef.current;
+              pendingActionSlotRef.current = undefined;
+              dispatch({
+                type: 'PLAY_ACTION_CARD',
+                playerId: viewerId,
+                cardId: '046',
+                targetIds: [allyId, oppCharId],
+                slotIndex: chosenSlot,
+              });
+            },
+          });
+        },
+      });
+      return;
+    }
+
+    // Single-target Actions
+    const singleTargetMap: Record<string, { title: string; ids: string[] }> = {
+      '003': {
+        title: 'Second Wind: Select a tapped ally to untap',
+        ids: me.board.filter((c) => c.tapped).map((c) => c.instanceId),
+      },
+      '008': {
+        title: 'Bravado: Select a Brave ally',
+        ids: me.board
+          .filter((c) => getCardById(c.cardId)?.class === 'Brave')
+          .map((c) => c.instanceId),
+      },
+      '010': {
+        title: "Blink and You'll Miss It: Select a Fast ally",
+        ids: me.board
+          .filter((c) => getCardById(c.cardId)?.class === 'Fast')
+          .map((c) => c.instanceId),
+      },
+      '026': {
+        title: 'The Death Note: Select opponent character to defeat',
+        ids: opp.board
+          .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+          .map((c) => c.instanceId),
+      },
+      '027': {
+        title: 'Rewritten: Select any character to return to hand',
+        ids: [
+          ...me.board.map((c) => c.instanceId),
+          ...opp.board
+            .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+            .map((c) => c.instanceId),
+        ],
+      },
+      '036': {
+        title: 'Combat Ready: Select an ally (+1/+1, or +2/+2 if RWBY)',
+        ids: me.board.map((c) => c.instanceId),
+      },
+      '045': {
+        title: 'Enchain: Select a Core Character you control to possess',
+        ids: me.board
+          .filter((c) => getCardById(c.cardId)?.type === 'Core Character')
+          .map((c) => c.instanceId),
+      },
+      '047': {
+        title: "Jacob's Ladder: Select opponent character to obliterate",
+        ids: opp.board
+          .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+          .map((c) => c.instanceId),
+      },
+      '060': {
+        title: "Don't Look: Select a SIKTC ally",
+        ids: me.board
+          .filter((c) => getCardById(c.cardId)?.series === 'SIKTC')
+          .map((c) => c.instanceId),
+      },
+      '078': {
+        title: 'Gaster Blaster: Select opponent character (4 damage)',
+        ids: opp.board
+          .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+          .map((c) => c.instanceId),
+      },
+      '080': {
+        title: 'False Mercy: Select opponent character to trap',
+        ids: opp.board
+          .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+          .map((c) => c.instanceId),
+      },
+      '088': {
+        title: 'Rebellion: Select a Devil May Cry ally',
+        ids: me.board
+          .filter((c) => getCardById(c.cardId)?.series === 'Devil May Cry')
+          .map((c) => c.instanceId),
+      },
+    };
+
+    const single = singleTargetMap[card.id];
+    if (single) {
+      if (single.ids.length === 0) return;
+      setSelectedHandIdx(null);
+      setTargeting({
+        title: single.title,
+        validIds: single.ids,
+        onPick: (targetId) => {
+          setTargeting(null);
+          const chosenSlot = pendingActionSlotRef.current;
+          pendingActionSlotRef.current = undefined;
+          dispatch({
+            type: 'PLAY_ACTION_CARD',
+            playerId: viewerId,
+            cardId: card.id,
+            targetIds: card.id === '045' ? ['044', targetId] : [targetId],
+            slotIndex: chosenSlot,
+          });
+        },
+      });
+      return;
+    }
+
+    // Targetless Action cards (009, 028, 037, 038, 071, 079)
+    pendingActionSlotRef.current = undefined;
+    dispatch({
+      type: 'PLAY_ACTION_CARD',
+      playerId: viewerId,
+      cardId: card.id,
+      slotIndex,
+    });
+  };
+
+  const handleActivateReaction = (setCard: SetCard) => {
+    if (!gameState) return;
+    const me = gameState.players[viewerId];
+    const opp = gameState.players[opponentId];
+
+    if (setCard.cardId === '006' || setCard.cardId === '061') {
+      const attackerIds = gameState.pendingAttack
+        .map((a) => a.attackerInstanceId)
+        .filter((id) => {
+          const ch = opp.board.find((c) => c.instanceId === id);
+          return ch && !isCharacterUntargetableByOpponent(gameState, ch, viewerId);
+        });
+      if (attackerIds.length === 0) return;
+      setTargeting({
+        title: `${getCardById(setCard.cardId)?.name}: Select attacking opponent character`,
+        validIds: attackerIds,
+        onPick: (id) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_REACTION',
+            playerId: viewerId,
+            instanceId: setCard.instanceId,
+            targetIds: [id],
+          });
+        },
+      });
+      return;
+    }
+
+    if (setCard.cardId === '012') {
+      const toughIds = me.board
+        .filter((c) => getCardById(c.cardId)?.class === 'Tough')
+        .map((c) => c.instanceId);
+      if (toughIds.length === 0) return;
+      setTargeting({
+        title: 'Body Guard: Select Tough character to allow blocking',
+        validIds: toughIds,
+        onPick: (id) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_REACTION',
+            playerId: viewerId,
+            instanceId: setCard.instanceId,
+            targetIds: [id],
+          });
+        },
+      });
+      return;
+    }
+
+    if (setCard.cardId === '072') {
+      let blueMarvelId: string | null = null;
+      const bmAttack = gameState.pendingAttack.find((a) => {
+        const found = a.blockerInstanceIds.find(
+          (bid) => me.board.find((c) => c.instanceId === bid)?.cardId === '065'
+        );
+        if (found) {
+          blueMarvelId = found;
+          return true;
+        }
+        return false;
+      });
+      if (!bmAttack || !blueMarvelId) return;
+      dispatch({
+        type: 'ACTIVATE_REACTION',
+        playerId: viewerId,
+        instanceId: setCard.instanceId,
+        targetIds: [blueMarvelId, bmAttack.attackerInstanceId],
+      });
+      return;
+    }
+
+    // 020 Rewind Time / 073 Hosts of Hoggoth
+    dispatch({
+      type: 'ACTIVATE_REACTION',
+      playerId: viewerId,
+      instanceId: setCard.instanceId,
+    });
+  };
+
+  const handleActivateBoardAbility = (char: BoardCharacter, eff: EffectSpec) => {
+    if (!gameState) return;
+    const me = gameState.players[viewerId];
+    const opp = gameState.players[opponentId];
+    const card = getCardById(char.cardId)!;
+
+    if (eff.id === '081_style_switch') {
+      setSelectedBoardCharId(null);
+      setCardModalRequest({
+        kind: 'MULTI_CHOICE',
+        card,
+        instanceId: char.instanceId,
+        abilityId: eff.id,
+      });
+      return;
+    }
+
+    if (eff.id === '017_photo_jump') {
+      setSelectedBoardCharId(null);
+      setCardModalRequest({
+        kind: 'DISCARD_ONE_CHARACTER',
+        card,
+        filter: 'BRAVE',
+        instanceId: char.instanceId,
+        abilityId: eff.id,
+      });
+      return;
+    }
+
+    if (eff.id === '043_soul_manipulation') {
+      setSelectedBoardCharId(null);
+      setCardModalRequest({
+        kind: 'DISCARD_ONE_CHARACTER',
+        card,
+        filter: 'CORE',
+        instanceId: char.instanceId,
+        abilityId: eff.id,
+      });
+      return;
+    }
+
+    // Targeting abilities on board characters
+    const allyTargets = me.board.map((c) => c.instanceId);
+    const oppTargets = opp.board
+      .filter((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+      .map((c) => c.instanceId);
+
+    if (eff.id === '030_aura_share') {
+      const others = allyTargets.filter((id) => id !== char.instanceId);
+      if (others.length === 0) return;
+      setSelectedBoardCharId(null);
+      setTargeting({
+        title: 'Aura Share: Select another ally (+2 Defense)',
+        validIds: others,
+        onPick: (tid) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_ABILITY',
+            playerId: viewerId,
+            instanceId: char.instanceId,
+            abilityId: eff.id,
+            targetIds: [tid],
+          });
+        },
+      });
+      return;
+    }
+
+    if (eff.id === '049_stand_back' || eff.id === '069_igor') {
+      setSelectedBoardCharId(null);
+      setTargeting({
+        title: `${eff.name ?? card.name}: Select an ally to protect`,
+        validIds: allyTargets,
+        onPick: (tid) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_ABILITY',
+            playerId: viewerId,
+            instanceId: char.instanceId,
+            abilityId: eff.id,
+            targetIds: [tid],
+          });
+        },
+      });
+      return;
+    }
+
+    if (
+      eff.id === '029_scythe_form' ||
+      eff.id === '040_boogie_woogie' ||
+      eff.id === '041_technique_extinguishment' ||
+      eff.id === '044_dismantle' ||
+      eff.id === '056_cut_down' ||
+      eff.id === '059_one_more_scar' ||
+      eff.id === '082_devil_bringer' ||
+      eff.id === '086_teleport'
+    ) {
+      const validOppTargets =
+        eff.id === '056_cut_down'
+          ? opp.board
+              .filter(
+                (c) =>
+                  !isCharacterUntargetableByOpponent(gameState, c, viewerId) &&
+                  getEffectivePower(gameState, c) >= 3
+              )
+              .map((c) => c.instanceId)
+          : oppTargets;
+      if (validOppTargets.length === 0) return;
+      setSelectedBoardCharId(null);
+      setTargeting({
+        title:
+          eff.id === '056_cut_down'
+            ? `${eff.name ?? card.name}: Select an opponent character (3+ Power)`
+            : `${eff.name ?? card.name}: Select an opponent character`,
+        validIds: validOppTargets,
+        onPick: (tid) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_ABILITY',
+            playerId: viewerId,
+            instanceId: char.instanceId,
+            abilityId: eff.id,
+            targetIds: [tid],
+          });
+        },
+      });
+      return;
+    }
+
+    if (eff.id === '023_confinement' || eff.id === '083_judgement_cut') {
+      const atkIds = gameState.pendingAttack
+        .map((a) => a.attackerInstanceId)
+        .filter((id) => oppTargets.includes(id));
+      if (atkIds.length === 0) return;
+      setSelectedBoardCharId(null);
+      setTargeting({
+        title: `${eff.name ?? card.name}: Select an attacking character`,
+        validIds: atkIds,
+        onPick: (tid) => {
+          setTargeting(null);
+          dispatch({
+            type: 'ACTIVATE_ABILITY',
+            playerId: viewerId,
+            instanceId: char.instanceId,
+            abilityId: eff.id,
+            targetIds: [tid],
+          });
+        },
+      });
+      return;
+    }
+
+    // Default targetless ability
+    dispatch({
+      type: 'ACTIVATE_ABILITY',
+      playerId: viewerId,
+      instanceId: char.instanceId,
+      abilityId: eff.id,
+    });
+  };
+
+  const selectedChar = useMemo(
+    () =>
+      gameState && selectedBoardCharId
+        ? gameState.players[viewerId].board.find((c) => c.instanceId === selectedBoardCharId)
+        : undefined,
+    [gameState, selectedBoardCharId, viewerId]
+  );
+
+  const selectedCharAbilities = useMemo(() => {
+    if (!gameState || !selectedChar) return [];
+    const meState = gameState.players[viewerId];
+    const oppState = gameState.players[opponentId];
+    if (
+      selectedChar.tapped ||
+      selectedChar.exhausted ||
+      areAbilitiesNegated(gameState, selectedChar)
+    ) {
+      return [];
+    }
+    return getActiveEffects(gameState, selectedChar).filter((eff) => {
+      if (eff.trigger !== 'TAP' && eff.trigger !== 'SNAP') return false;
+      if (eff.id === '017_photo_jump') {
+        const braveCid = meState.discardPile.find((cid) => getCardById(cid)?.class === 'Brave');
+        return braveCid
+          ? canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+              braveCid,
+            ])
+          : false;
+      }
+      if (eff.id === '043_soul_manipulation') {
+        const fallenCid = meState.discardPile.find((cid) => {
+          const fc = getCardById(cid);
+          return fc?.type === 'Core Character';
+        });
+        return fallenCid
+          ? canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+              fallenCid,
+            ])
+          : false;
+      }
+      if (eff.id === '030_aura_share') {
+        const other = meState.board.find((c) => c.instanceId !== selectedChar.instanceId);
+        return other
+          ? canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+              other.instanceId,
+            ])
+          : false;
+      }
+      if (eff.id === '049_stand_back' || eff.id === '069_igor') {
+        return canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+          selectedChar.instanceId,
+        ]);
+      }
+      if (
+        eff.id === '029_scythe_form' ||
+        eff.id === '040_boogie_woogie' ||
+        eff.id === '041_technique_extinguishment' ||
+        eff.id === '044_dismantle' ||
+        eff.id === '056_cut_down' ||
+        eff.id === '059_one_more_scar' ||
+        eff.id === '082_devil_bringer' ||
+        eff.id === '086_teleport'
+      ) {
+        const oppT = oppState.board.find(
+          (c) =>
+            !isCharacterUntargetableByOpponent(gameState, c, viewerId) &&
+            (eff.id !== '056_cut_down' || getEffectivePower(gameState, c) >= 3)
+        );
+        return oppT
+          ? canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+              oppT.instanceId,
+            ])
+          : false;
+      }
+      if (eff.id === '023_confinement' || eff.id === '083_judgement_cut') {
+        const atk = gameState.pendingAttack.find((a) => {
+          const ch = oppState.board.find((c) => c.instanceId === a.attackerInstanceId);
+          return ch && !isCharacterUntargetableByOpponent(gameState, ch, viewerId);
+        });
+        return atk
+          ? canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id, [
+              atk.attackerInstanceId,
+            ])
+          : false;
+      }
+      return canActivateCharacterAbility(gameState, viewerId, selectedChar.instanceId, eff.id);
+    });
+  }, [selectedChar, gameState, viewerId, opponentId]);
+
+  const zoomedCard = zoomedCardId ? getCardById(zoomedCardId) ?? null : null;
+
+  // =========================================================================
+  // PRE-MATCH HUB: Switch between Play vs. CPU and Play Online (P2P)
+  // =========================================================================
+  if (!gameState) {
+    const hasOpenPeerSession =
+      peer.status === 'creating' ||
+      peer.status === 'waiting_for_guest' ||
+      peer.status === 'connecting' ||
+      peer.status === 'connected_lobby';
+
+    return (
+      <>
+        {/* Mode Bar */}
+        <div className="border-b border-[#14394f] bg-[#061c2a]">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
+            <div className="inline-flex rounded-xl border border-[#14394f] bg-[#041520] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasOpenPeerSession) {
+                    peer.leaveRoom();
+                  }
+                  onChangePlayMode('cpu');
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                  playMode === 'cpu'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-sky-200/80 hover:text-white'
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                Play vs. CPU
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePlayMode('online')}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                  playMode === 'online'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-sky-200/80 hover:text-white'
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Play Online (P2P)
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setReplayImportOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-3.5 w-3.5 text-sky-400" />
+                Import Replay
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <ReplayImportModal
+          isOpen={replayImportOpen}
+          onClose={() => setReplayImportOpen(false)}
+          onImportReplay={(replay) => {
+            onSaveReplay(replay);
+            onWatchReplay(replay);
+          }}
+        />
+
+        {playMode === 'online' ? (
+          <OnlineLobbyView
+            savedDecks={savedDecks}
+            peer={peer}
+            playerName={preferences.playerName}
+            onSavePlayerName={(name) => onUpdatePreferences({ playerName: name })}
+            initialRoomCode={initialRoomCode}
+            hideStarterDecks={preferences.hideStarterDecks}
+            onToggleHideStarterDecks={() =>
+              onUpdatePreferences({ hideStarterDecks: !preferences.hideStarterDecks })
+            }
+            defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
+            onHoverCard={handleHoverCard}
+          />
+        ) : (
+          <MatchSetupView
+            savedDecks={savedDecks}
+            hideStarterDecks={preferences.hideStarterDecks}
+            onToggleHideStarterDecks={() =>
+              onUpdatePreferences({ hideStarterDecks: !preferences.hideStarterDecks })
+            }
+            defaultCpuDifficulty={preferences.defaultCpuDifficulty}
+            defaultTurnTimerEnabled={preferences.defaultTurnTimerEnabled}
+            defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
+            onStartMatch={startCpuMatch}
+            onHoverCard={handleHoverCard}
+          />
+        )}
+
+        <CardZoomModal
+          card={zoomedCard}
+          mode="play"
+          onClose={() => setZoomedCardId(null)}
+          quantityInDeck={0}
+          isLeader={false}
+          canAdd={false}
+          onAdd={() => {}}
+          onRemove={() => {}}
+          onSetLeader={() => {}}
+        />
+      </>
+    );
+  }
+
+  // =========================================================================
+  // ACTIVE MATCH ARENA (Shared by CPU and Online Host/Guest)
+  // =========================================================================
+  const me = gameState.players[viewerId];
+  const opp = gameState.players[opponentId];
+  const isPlayerTurn = gameState.activePlayerId === viewerId;
+  const playerHasPriority = gameState.responseWindow?.priorityPlayerId === viewerId;
+  const playerDefendingBlockers =
+    gameState.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+    gameState.activePlayerId === opponentId &&
+    !gameState.responseWindow;
+  const playerCanBlockAnyAttacker =
+    playerDefendingBlockers && hasAnyLegalBlocker(gameState, viewerId);
+  const needsHandLimitDiscard =
+    isPlayerTurn && gameState.phase === 'END' && me.hand.length > HAND_LIMIT_THRESHOLD;
+
+  const canActivateKyrieInDiscard =
+    me.discardPile.includes('084') &&
+    me.coreEnergy >= 1 &&
+    me.usedKyrieOnTurnNumber !== gameState.turnNumber &&
+    me.board.length > 0 &&
+    (gameState.responseWindow ? playerHasPriority : isPlayerTurn || playerDefendingBlockers);
+
+  const isHandCardPlayable = (cardId: CardId): boolean => {
+    if (me.lockedHandCardIds.includes(cardId)) return false;
+    const card = getCardById(cardId);
+    if (!card) return false;
+
+    if (card.type === 'Core Character') {
+      return (
+        isPlayerTurn &&
+        gameState.phase === 'MAIN' &&
+        !gameState.responseWindow &&
+        me.board.length < MAX_BOARD_SLOTS &&
+        card.cost !== null &&
+        me.coreEnergy >= card.cost
+      );
+    }
+    if (card.type === 'Character Form') {
+      return false;
+    }
+    if (card.type === 'Reaction Card') {
+      return false; // Must be Set first
+    }
+    if (card.type === 'Action Card') {
+      if (me.setRow.length >= MAX_SET_SLOTS) return false;
+      const isFormifyInstant = card.id === '001' && isPlayerTurn;
+      const isSansInstant = card.series === 'Undertale' && hasSansFlash(gameState, viewerId);
+      if (gameState.responseWindow) {
+        if (!playerHasPriority || (!isFormifyInstant && !isSansInstant)) return false;
+      } else if (!isFormifyInstant && !isSansInstant) {
+        if (!isPlayerTurn || gameState.phase !== 'MAIN') return false;
+      }
+      if (card.id === '001') {
+        return me.hand.some((cid) => {
+          const fc = getCardById(cid);
+          return (
+            fc &&
+            fc.type === 'Character Form' &&
+            (fc.cost ?? 99) <= me.coreEnergy &&
+            me.board.some((b) => {
+              const bc = getCardById(b.cardId);
+              return bc && bc.type === 'Core Character' && bc.name === fc.formOf;
+            })
+          );
+        });
+      }
+      if (card.id === '004') {
+        return me.discardPile.some((cid) => {
+          const fc = getCardById(cid);
+          return (
+            fc &&
+            fc.type === 'Character Form' &&
+            (fc.cost ?? 99) + 2 <= me.coreEnergy &&
+            me.board.some((b) => {
+              const bc = getCardById(b.cardId);
+              return bc && bc.type === 'Core Character' && bc.name === fc.formOf;
+            })
+          );
+        });
+      }
+      if (card.id === '070') {
+        return ['068', '069'].some((fid) => {
+          const fc = getCardById(fid);
+          return (
+            fc &&
+            (me.hand.includes(fid) || me.deck.includes(fid)) &&
+            (fc.cost ?? 99) <= me.coreEnergy &&
+            me.board.some((b) => b.cardId === '062')
+          );
+        });
+      }
+      if (card.id === '087') {
+        return ['085', '086'].some((fid) => {
+          const fc = getCardById(fid);
+          return (
+            fc &&
+            (me.hand.includes(fid) || me.deck.includes(fid)) &&
+            (fc.cost ?? 99) <= me.coreEnergy &&
+            me.board.some((b) => getCardById(b.cardId)?.type === 'Core Character')
+          );
+        });
+      }
+      if (card.id === '013') {
+        return (
+          me.coreEnergy >= 1 && me.board.some((c) => getCardById(c.cardId)?.class === 'Strong')
+        );
+      }
+      const cost = getActionCardCost(gameState, viewerId, card);
+      if (cost === null || me.coreEnergy < cost) return false;
+
+      if (card.id === '002') {
+        return (
+          me.board.length < MAX_BOARD_SLOTS &&
+          me.discardPile.some((cid) => getCardById(cid)?.type === 'Core Character')
+        );
+      }
+      if (card.id === '003') return me.board.some((c) => c.tapped);
+      if (card.id === '005') {
+        return me.discardPile.some((cid) => {
+          const dc = getCardById(cid);
+          return dc && (dc.type === 'Action Card' || dc.type === 'Reaction Card');
+        });
+      }
+      if (card.id === '008') return me.board.some((c) => getCardById(c.cardId)?.class === 'Brave');
+      if (card.id === '010') return me.board.some((c) => getCardById(c.cardId)?.class === 'Fast');
+      if (card.id === '026') {
+        return (
+          me.board.some((c) => getCardById(c.cardId)?.name.includes('Light Yagami')) &&
+          opp.board.some((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+        );
+      }
+      if (card.id === '027') {
+        return (
+          me.board.length > 0 ||
+          opp.board.some((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+        );
+      }
+      if (card.id === '036') return me.board.length > 0;
+      if (card.id === '045') {
+        return (
+          (me.hand.includes('044') || me.deck.includes('044')) &&
+          me.board.some((c) => getCardById(c.cardId)?.type === 'Core Character')
+        );
+      }
+      if (card.id === '046') {
+        return (
+          me.board.some((c) => getCardById(c.cardId)?.class === 'Strong') &&
+          opp.board.some((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+        );
+      }
+      if (card.id === '047') {
+        return (
+          me.board.some((c) => getCardById(c.cardId)?.series === 'Jujutsu Kaisen') &&
+          opp.board.some((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId))
+        );
+      }
+      if (card.id === '055') {
+        return me.discardPile.some((cid) => {
+          const dc = getCardById(cid);
+          return dc && isCharacterCard(dc) && dc.series === 'Attack on Titan';
+        });
+      }
+      if (card.id === '060') return me.board.some((c) => getCardById(c.cardId)?.series === 'SIKTC');
+      if (card.id === '078' || card.id === '080') {
+        return opp.board.some((c) => !isCharacterUntargetableByOpponent(gameState, c, viewerId));
+      }
+      if (card.id === '088') {
+        return me.board.some((c) => getCardById(c.cardId)?.series === 'Devil May Cry');
+      }
+      return checkCardPlayCondition(gameState, viewerId, card);
+    }
+    return false;
+  };
+
+  const canSetCardFromHand = (cardId: CardId): boolean => {
+    if (!isPlayerTurn || gameState.phase !== 'MAIN' || gameState.responseWindow) return false;
+    if (me.setRow.length >= MAX_SET_SLOTS) return false;
+    if (me.lockedHandCardIds.includes(cardId)) return false;
+    const card = getCardById(cardId);
+    return Boolean(card && (card.type === 'Action Card' || card.type === 'Reaction Card'));
+  };
+
+  // Primary CTA button in Center Bar
+  let primaryCta: { label: string; onClick: () => void; disabled?: boolean } | null = null;
+  if (!gameState.winnerId && !gameState.pendingInteraction) {
+    if (gameState.responseWindow) {
+      if (playerHasPriority) {
+        primaryCta = {
+          label: 'Pass Priority',
+          onClick: () => dispatch({ type: 'PASS_PRIORITY', playerId: viewerId }),
+        };
+      }
+    } else if (playerCanBlockAnyAttacker) {
+      primaryCta = {
+        label: 'Confirm Blockers',
+        onClick: () => dispatch({ type: 'CONFIRM_BLOCKERS', playerId: viewerId }),
+      };
+    } else if (isPlayerTurn) {
+      if (gameState.phase === 'SETUP') {
+        primaryCta = {
+          label: 'Run Setup Step',
+          onClick: () => dispatch({ type: 'ADVANCE_PHASE', playerId: viewerId }),
+        };
+      } else if (gameState.phase === 'DRAW') {
+        primaryCta = {
+          label: 'Draw Card',
+          onClick: () => dispatch({ type: 'ADVANCE_PHASE', playerId: viewerId }),
+        };
+      } else if (gameState.phase === 'MAIN') {
+        primaryCta = {
+          label: gameState.turnNumber === 1 ? 'End Turn (Turn 1)' : 'Go to Combat',
+          onClick: () => dispatch({ type: 'ADVANCE_PHASE', playerId: viewerId }),
+        };
+      } else if (gameState.phase === 'COMBAT_DECLARE_ATTACKERS') {
+        primaryCta = {
+          label:
+            gameState.pendingAttack.length > 0
+              ? `Confirm Attackers (${gameState.pendingAttack.length})`
+              : 'Skip Combat',
+          onClick: () => dispatch({ type: 'CONFIRM_ATTACKERS', playerId: viewerId }),
+        };
+      } else if (gameState.phase === 'COMBAT_DAMAGE') {
+        primaryCta = {
+          label: 'Resolve Combat Damage',
+          onClick: () => dispatch({ type: 'ADVANCE_PHASE', playerId: viewerId }),
+        };
+      } else if (gameState.phase === 'END' && needsHandLimitDiscard) {
+        primaryCta = {
+          label: 'Discard to End Turn',
+          disabled: true,
+          onClick: () => {},
+        };
+      }
+    }
+  }
+
+  const exitMatch = () => {
+    if (isOnlineMatch) {
+      // Leaving an active unfinished WebRTC match forfeits and records a loss for the leaver
+      if (gameState && !gameState.winnerId && !matchSessionRef.current.recorded) {
+        matchSessionRef.current.recorded = true;
+        const durationSeconds = Math.max(
+          1,
+          Math.round((Date.now() - (matchSessionRef.current.startedAt || Date.now())) / 1000)
+        );
+        onRecordMatchResult({
+          id: matchSessionRef.current.id || `match_${Date.now()}`,
+          mode: 'online',
+          result: 'loss',
+          turns: gameState.turnNumber,
+          durationSeconds,
+          playerDeckId: peer.localDeckInfo?.id ?? `leader_${me.leaderId}`,
+          playerDeckName: peer.localDeckInfo?.name ?? 'Online Deck',
+          playerLeaderId: me.leaderId ?? null,
+          opponentName: opp.name,
+          opponentDeckName: peer.opponentInfo?.deckName ?? 'Opponent Deck',
+          opponentLeaderId: opp.leaderId ?? null,
+          playerFinalHealth: me.coreHealth,
+          opponentFinalHealth: opp.coreHealth,
+          cardsPlayed: matchSessionRef.current.cardsPlayed,
+          coreDamageDealt: Math.max(
+            matchSessionRef.current.coreDamageDealt,
+            Math.max(0, STARTING_CORE_HEALTH - opp.coreHealth)
+          ),
+          charactersDefeated: matchSessionRef.current.charactersDefeated,
+        });
+      }
+      peer.leaveRoom();
+    } else {
+      cpuGameStateRef.current = null;
+      cpuReplayRef.current = null;
+      setCpuCompletedReplay(null);
+      setCpuGameState(null);
+      setCpuMatchConfig(null);
+    }
+  };
+
+  const opponentDeckLabel = isOnlineMatch
+    ? peer.opponentInfo?.deckName ?? 'Opponent Deck'
+    : cpuMatchConfig?.cpuDeck.name ?? 'CPU Deck';
+
+  // Slot-based layout for Opponent & Player boards/sets
+  const oppBoardSlots = resolveSlotAssignments(opp.board, MAX_BOARD_SLOTS);
+  const oppSetSlots = resolveSlotAssignments(opp.setRow, MAX_SET_SLOTS);
+  const meBoardSlots = resolveSlotAssignments(me.board, MAX_BOARD_SLOTS);
+  const meSetSlots = resolveSlotAssignments(me.setRow, MAX_SET_SLOTS);
+
+  const oppResolvingSlotIdx =
+    gameState.activeResolvingCard?.playerId === opponentId
+      ? gameState.activeResolvingCard.slotIndex ??
+        pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS)
+      : null;
+
+  const meResolvingSlotIdx =
+    gameState.activeResolvingCard?.playerId === viewerId
+      ? gameState.activeResolvingCard.slotIndex ??
+        pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS)
+      : null;
+
+  // Hand-to-zone selection & drag-and-drop helpers
+  const activeHandCardId =
+    draggedHandCard?.cardId ??
+    (selectedHandIdx !== null ? me.hand[selectedHandIdx] ?? null : null);
+  const activeHandCard = activeHandCardId ? getCardById(activeHandCardId) ?? null : null;
+  const activeHandPlayable = activeHandCardId ? isHandCardPlayable(activeHandCardId) : false;
+  const activeHandSettable = activeHandCardId ? canSetCardFromHand(activeHandCardId) : false;
+
+  const canPlaceCharacterInEmptySlot = Boolean(
+    !targeting &&
+      !gameState.winnerId &&
+      !gameState.pendingInteraction &&
+      activeHandCard?.type === 'Core Character' &&
+      activeHandPlayable
+  );
+
+  const canPlaceInEmptySetSlot = Boolean(
+    !targeting &&
+      !gameState.winnerId &&
+      !gameState.pendingInteraction &&
+      activeHandCard &&
+      (activeHandCard.type === 'Action Card' || activeHandCard.type === 'Reaction Card') &&
+      (activeHandPlayable || activeHandSettable)
+  );
+
+  const resolvedSetPlacementAction: 'PLAY' | 'SET' | null = (() => {
+    if (!canPlaceInEmptySetSlot || !activeHandCard) return null;
+    if (activeHandCard.type === 'Reaction Card') return 'SET';
+    if (!draggedHandCard && handPlaceIntent === 'SET' && activeHandSettable) return 'SET';
+    if (activeHandPlayable) return 'PLAY';
+    if (activeHandSettable) return 'SET';
+    return null;
+  })();
+
+  const placeIntoSetSlot = (slotIdx: number) => {
+    if (!activeHandCard || !resolvedSetPlacementAction) return;
+    dragActiveRef.current = false;
+    setDraggedHandCard(null);
+    if (resolvedSetPlacementAction === 'SET') {
+      dispatch({
+        type: 'SET_CARD',
+        playerId: viewerId,
+        cardId: activeHandCard.id,
+        slotIndex: slotIdx,
+      });
+    } else {
+      handlePlayActionCard(activeHandCard, slotIdx);
+    }
+  };
+
+  const placeCharacterIntoSlot = (slotIdx: number) => {
+    if (!activeHandCard || activeHandCard.type !== 'Core Character' || !activeHandPlayable) {
+      return;
+    }
+    dragActiveRef.current = false;
+    setDraggedHandCard(null);
+    dispatch({
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: viewerId,
+      cardId: activeHandCard.id,
+      slotIndex: slotIdx,
+    });
+  };
+
+  const canToggleTimerInMatch = !isOnlineMatch || peer.role === 'host';
+  const currentTurnTimerLimit = gameState.turnTimerSeconds ?? null;
+  const isTurnTimerActive = Boolean(currentTurnTimerLimit);
+  if (currentTurnTimerLimit) {
+    lastConfiguredTimerRef.current = sanitizeTurnTimerSeconds(currentTurnTimerLimit);
+  }
+
+  const applyMatchTimerSeconds = (nextSeconds: number | null) => {
+    if (nextSeconds) {
+      lastConfiguredTimerRef.current = sanitizeTurnTimerSeconds(nextSeconds);
+    }
+    if (isOnlineMatch) {
+      if (peer.role === 'host') {
+        peer.setHostTurnTimer(nextSeconds);
+      }
+    } else {
+      setCpuMatchConfig((prev) => (prev ? { ...prev, turnTimerSeconds: nextSeconds } : prev));
+      setCpuRemainingSeconds(nextSeconds);
+      dispatch({
+        type: 'SET_TURN_TIMER',
+        playerId: viewerId,
+        turnTimerSeconds: nextSeconds,
+      });
+    }
+  };
+
+  const handleToggleMatchTimer = () => {
+    const nextSeconds = isTurnTimerActive
+      ? null
+      : lastConfiguredTimerRef.current || preferences.defaultTurnTimerSeconds || DEFAULT_TURN_TIMER_SECONDS;
+    applyMatchTimerSeconds(nextSeconds);
+  };
+
+  const handleStepMatchTimer = (deltaSeconds: number) => {
+    const base =
+      currentTurnTimerLimit ??
+      lastConfiguredTimerRef.current ??
+      preferences.defaultTurnTimerSeconds;
+    const next = Math.max(
+      MIN_TURN_TIMER_SECONDS,
+      Math.min(MAX_TURN_TIMER_SECONDS, base + deltaSeconds)
+    );
+    applyMatchTimerSeconds(next);
+  };
+
+  const motionReducedPref =
+    preferences.reduceAnimations === 'always'
+      ? 'always'
+      : preferences.reduceAnimations === 'never'
+        ? 'never'
+        : 'user';
+
+  // Battle Screen Layout & Sizing preferences (auto-fitted to viewport & zoom with zero scroll/clip)
+  const battleScale = preferences.battleScale;
+  const { rootHeight, arenaWidth, arenaHeight, centerBarHeight } = layoutMetrics;
+
+  const baseHandW = Math.max(38, Math.min(86, rootHeight * 0.088));
+  const maxSafeHandW = Math.max(36, Math.min(132, Math.floor((rootHeight * 0.25) / 1.4)));
+  const handCardWidthPx = Math.max(
+    34,
+    Math.min(maxSafeHandW, Math.round(baseHandW * (battleScale.handCardScale / 100)))
+  );
+
+  const sideRel = battleScale.sideZonesScale / 100;
+  const charRel = battleScale.characterScale / 100;
+  const arRel = battleScale.actionZoneScale / 100;
+  const midRel = Math.max(charRel, arRel);
+
+  const rowGapPx = arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 8;
+  const barGapPx = arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 10;
+  const colGapPx = arenaWidth < 540 ? 4 : arenaWidth < 780 ? 8 : 12;
+
+  const totalColUnits = 2 * sideRel + 4 * midRel;
+  const arRowUnitH = 1.4 * Math.max(sideRel, arRel);
+  const charRowUnitH = 1.4 * Math.max(sideRel, charRel);
+  const totalRowUnits = 2 * arRowUnitH + 2 * charRowUnitH;
+
+  const availArenaW = Math.max(220, arenaWidth - 2);
+  const availArenaH = Math.max(
+    120,
+    arenaHeight - centerBarHeight - 2 * barGapPx - 2 * rowGapPx - 4
+  );
+  const maxUByWidth = (availArenaW - 5 * colGapPx) / totalColUnits;
+  const maxUByHeight = availArenaH / totalRowUnits;
+  const fitU = Math.max(22, Math.min(maxUByWidth, maxUByHeight));
+  const baseTargetU = Math.min(fitU, 128);
+  const unitW = Math.max(
+    22,
+    Math.min(fitU, baseTargetU * (battleScale.boardScale / 100))
+  );
+
+  const sideColPx = Math.floor(unitW * sideRel);
+  const midColPx = Math.floor(unitW * midRel);
+  const charCardPx = Math.floor(unitW * charRel);
+  const arCardPx = Math.floor(unitW * arRel);
+  const playmatWidthPx = 2 * sideColPx + 4 * midColPx + 5 * colGapPx;
+  const unifiedGridCols = `${sideColPx}px ${midColPx}px ${midColPx}px ${midColPx}px ${midColPx}px ${sideColPx}px`;
+  const hudZoomStyle: React.CSSProperties =
+    battleScale.hudScale !== 100 ? { zoom: battleScale.hudScale / 100 } : {};
+  const costBubbleSizeClass =
+    handCardWidthPx < 54
+      ? 'h-5 min-w-5 px-1 text-[10px] -top-1.5 -left-1.5'
+      : handCardWidthPx < 70
+        ? 'h-6 min-w-6 px-1.5 text-xs -top-2 -left-2'
+        : 'h-[30px] min-w-[30px] px-1.5 text-[13px] -top-2.5 -left-2.5';
+
+  // Attacker index badges (#1, #2, ...) for clear multi-blocker assignments
+  const attackerNumberMap = new Map<string, number>();
+  gameState.pendingAttack.forEach((entry, index) => {
+    attackerNumberMap.set(entry.attackerInstanceId, index + 1);
+  });
+  const totalAssignedBlockers = gameState.pendingAttack.reduce(
+    (acc, a) => acc + a.blockerInstanceIds.length,
+    0
+  );
+
+  return (
+    <MotionConfig reducedMotion={motionReducedPref}>
+    <div
+      ref={rootContainerRef}
+      className="relative mx-auto flex h-[calc(100dvh-53px)] max-w-[1640px] items-stretch gap-2 overflow-hidden px-2.5 py-1.5 sm:px-4"
+    >
+      {/* Collapsible Left Card Info Panel (Sticky Hover + Most Recently Played Public Card) */}
+      <BattleCardInfoPanel
+        cardId={inspectedPanelCard?.cardId ?? null}
+        collapsed={cardInfoCollapsed}
+        onToggleCollapse={() => setCardInfoCollapsed((prev) => !prev)}
+        onZoomCard={(cid) => setZoomedCardId(cid)}
+      />
+
+      {/* Right Main Battle Column: Top Bar + Playmat Arena + Hand Dock */}
+      <div
+        ref={battleColumnRef}
+        className="relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden"
+      >
+      <BattleAnimationLayer
+        flights={cardFlights}
+        formifyBursts={formifyBursts}
+        speed={preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed}
+      />
+
+      {/* Compact Match Top Bar: Opponent Hand + Controls */}
+      <div
+        style={hudZoomStyle}
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#14394f] bg-[#061c2a] px-3 py-1.5"
+      >
+        {/* Opponent Status & Face-Down Hand */}
+        <div data-zone-anchor={`${opponentId}:hand`} className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300">
+              {isOnlineMatch ? <Globe className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
+            </span>
+            <div>
+              <div className="text-xs font-bold text-white leading-tight">
+                {opp.name} · {opponentDeckLabel}
+                {isOnlineMatch && peer.roomCode ? ` · Room ${peer.roomCode}` : ''}
+              </div>
+              <div className="text-[10px] text-rose-200/75 tabular-nums">
+                Hand: {opp.hand.length} cards
+              </div>
+            </div>
+          </div>
+
+          <div className="hidden sm:flex items-center -space-x-2 pl-2">
+            {opp.hand.slice(0, 7).map((_, idx) => (
+              <img
+                key={idx}
+                src={CARD_BACK_IMAGE_URL}
+                alt={`${opp.name} hidden hand card`}
+                className="h-7 w-5 rounded border border-rose-500/40 object-cover shadow"
+              />
+            ))}
+            {opp.hand.length > 7 && (
+              <span className="pl-2.5 font-mono text-[11px] font-bold text-rose-200 tabular-nums">
+                +{opp.hand.length - 7}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Right Arena Controls */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          {isOnlineMatch && peer.status === 'disconnected' && (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200">
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Disconnected
+            </span>
+          )}
+
+          {isOnlineMatch && peer.role === 'host' && peer.rematchRequestedByGuest && (
+            <button
+              type="button"
+              onClick={() => peer.startOnlineMatch()}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 whitespace-nowrap"
+            >
+              Accept Rematch
+            </button>
+          )}
+
+          {canToggleTimerInMatch ? (
+            <div className="inline-flex items-center rounded-lg border border-[#1f4b66] bg-[#041520]/80 p-0.5">
+              <button
+                type="button"
+                onClick={handleToggleMatchTimer}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  isTurnTimerActive
+                    ? 'bg-sky-500/20 text-sky-200'
+                    : 'text-sky-200/80 hover:text-white'
+                }`}
+                title={
+                  isOnlineMatch
+                    ? 'Host control: Toggle turn timer for both players'
+                    : 'Toggle turn timer on or off'
+                }
+              >
+                {isTurnTimerActive ? (
+                  <Timer className="h-3.5 w-3.5" />
+                ) : (
+                  <TimerOff className="h-3.5 w-3.5" />
+                )}
+                {isTurnTimerActive && currentTurnTimerLimit
+                  ? formatTurnTimer(currentTurnTimerLimit)
+                  : 'Timer: Off'}
+              </button>
+              {isTurnTimerActive && currentTurnTimerLimit && (
+                <div className="ml-0.5 flex items-center border-l border-[#1f4b66] pl-0.5">
+                  <button
+                    type="button"
+                    disabled={currentTurnTimerLimit <= MIN_TURN_TIMER_SECONDS}
+                    onClick={() => handleStepMatchTimer(-TURN_TIMER_STEP_SECONDS)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                    aria-label="Decrease turn timer by 30 seconds"
+                    title="-30 seconds"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={currentTurnTimerLimit >= MAX_TURN_TIMER_SECONDS}
+                    onClick={() => handleStepMatchTimer(TURN_TIMER_STEP_SECONDS)}
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                    aria-label="Increase turn timer by 30 seconds"
+                    title="+30 seconds"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#14394f] bg-[#041520]/80 px-2.5 py-1 text-xs font-medium text-sky-200/75 whitespace-nowrap tabular-nums"
+              title="Turn timer is controlled by the room host"
+            >
+              {isTurnTimerActive ? (
+                <Timer className="h-3.5 w-3.5 text-sky-400" />
+              ) : (
+                <TimerOff className="h-3.5 w-3.5 text-sky-200/50" />
+              )}
+              Host Timer:{' '}
+              {isTurnTimerActive && currentTurnTimerLimit
+                ? formatTurnTimer(currentTurnTimerLimit)
+                : 'Off'}
+            </span>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleAutoZoom}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              autoZoomOnHover
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
+            }`}
+            title="Toggle automatic hover card zoom (or press Q anytime)"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+            {autoZoomOnHover ? 'Auto-Zoom On' : 'Q to Zoom'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setLogOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+              logOpen
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
+            }`}
+          >
+            <ScrollText className="h-3.5 w-3.5" />
+            Log ({gameState.log.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={exitMatch}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs font-medium text-sky-200/80 hover:border-rose-400/60 hover:text-rose-200 whitespace-nowrap"
+          >
+            <Flag className="h-3.5 w-3.5" />
+            {isOnlineMatch ? 'Leave Room' : 'End Game'}
+          </button>
+        </div>
+      </div>
+
+      {/* Floating Battle Log Drawer */}
+      {logOpen && (
+        <div className="absolute right-3 top-12 z-30 w-80 sm:right-5 sm:w-96 rounded-xl border border-[#1b4965] bg-[#041520]/95 p-3 shadow-2xl backdrop-blur-md">
+          <div className="mb-1.5 flex items-center justify-between border-b border-[#14394f] pb-1.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
+              Battle Log
+            </span>
+            <button
+              type="button"
+              onClick={() => setLogOpen(false)}
+              className="rounded p-0.5 text-slate-400 hover:text-white"
+              aria-label="Close battle log"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="max-h-52 overflow-y-auto cf-scroll text-xs text-sky-100/85 space-y-1">
+            {gameState.log
+              .slice(-24)
+              .reverse()
+              .map((line, i) => (
+                <div key={i} className="leading-snug border-b border-white/5 pb-1 last:border-0">
+                  {line}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================== */}
+      {/* CORE PLAYMAT ARENA (Mirrored 6-column x 4-row grid, fit to screen) */}
+      {/* ================================================================== */}
+      <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-2xl border border-[#1a435c] bg-radial-[at_50%_50%] from-[#0a2b3f] via-[#051825] to-[#030f18] px-2 py-1.5 sm:px-4 sm:py-2 shadow-2xl">
+        {/* BATTLE START! Opening Animation Overlay (Firlest Font) */}
+        <AnimatePresence>
+          {battleStartKey && (
+            <motion.div
+              key={battleStartKey}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
+              className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center overflow-hidden rounded-2xl bg-[#03101a]/55 backdrop-blur-[2px]"
+              aria-live="polite"
+            >
+              {/* Expanding energy horizon bar */}
+              <motion.div
+                initial={{ scaleX: 0, opacity: 0 }}
+                animate={{ scaleX: 1, opacity: 1 }}
+                exit={{ scaleX: 1.15, opacity: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute inset-x-0 h-24 sm:h-28 border-y border-sky-400/50 bg-gradient-to-r from-transparent via-[#062236]/92 to-transparent shadow-[0_0_40px_rgba(56,189,248,0.28)]"
+              />
+              <motion.div
+                initial={{ scale: 0.65, opacity: 0, y: 12 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 1.18, opacity: 0, y: -8 }}
+                transition={{ type: 'spring', stiffness: 460, damping: 24 }}
+                className="relative z-10 flex flex-col items-center text-center px-6"
+              >
+                <span className="font-logo text-4xl sm:text-6xl font-bold tracking-[0.12em] uppercase text-white drop-shadow-[0_4px_22px_rgba(56,189,248,0.65)]">
+                  Battle Start!
+                </span>
+                <motion.span
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.35, delay: 0.12 }}
+                  className="mt-1.5 h-0.5 w-44 sm:w-64 rounded-full bg-gradient-to-r from-transparent via-sky-400 to-transparent"
+                />
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <div
+          ref={arenaInnerRef}
+          data-zone-anchor="arena:center"
+          className="flex h-full w-full flex-col items-center justify-center overflow-hidden"
+        >
+        {/* OPPONENT HALF (Top 2 Rows — Crimson) */}
+        <div
+          className="mx-auto flex flex-col"
+          style={{ width: `${playmatWidthPx}px`, rowGap: `${rowGapPx}px` }}
+        >
+          {/* Row 1: [Deck] [empty] [Act/React 1] [Act/React 2] [empty] [Core Health] */}
+          <div
+            className="grid items-center"
+            style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
+          >
+            <div data-zone-anchor={`${opponentId}:deck`}>
+              <DeckZoneSlot count={opp.deck.length} tone="cpu" />
+            </div>
+            <div aria-hidden="true" />
+            {[0, 1].map((idx) => (
+              <div
+                key={`opp_set_${idx}`}
+                data-zone-anchor={`${opponentId}:set:${idx}`}
+                className="mx-auto"
+                style={{ width: `${arCardPx}px` }}
+              >
+                <PlayActionReactionSlot
+                  state={gameState}
+                  ownerId={opponentId}
+                  viewerId={viewerId}
+                  setCard={oppSetSlots[idx]}
+                  resolvingCardId={
+                    oppResolvingSlotIdx === idx && gameState.activeResolvingCard?.playerId === opponentId
+                      ? gameState.activeResolvingCard.cardId
+                      : null
+                  }
+                  tone="cpu"
+                  onInspectCard={(cid) => setZoomedCardId(cid)}
+                  onHoverCard={handleHoverCard}
+                />
+              </div>
+            ))}
+            <div aria-hidden="true" />
+            <CoreHealthZone
+              value={opp.coreHealth}
+              max={STARTING_CORE_HEALTH}
+              tone="cpu"
+              label={opp.name}
+            />
+          </div>
+
+          {/* Row 2: [Discard] [Char 1] [Char 2] [Char 3] [Char 4] [Core Energy] */}
+          <div
+            className="grid items-center"
+            style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
+          >
+            <div data-zone-anchor={`${opponentId}:discard`}>
+              <DiscardZoneSlot
+                cards={opp.discardPile}
+                tone="cpu"
+                onOpen={() => setPileModal({ title: `${opp.name} Discard Pile`, ownerId: opponentId })}
+                onHoverCard={handleHoverCard}
+              />
+            </div>
+            {[0, 1, 2, 3].map((slotIdx) => {
+              const char = oppBoardSlots[slotIdx];
+              const isTarget = Boolean(char && targeting?.validIds.includes(char.instanceId));
+              const oppAttackEntry = char
+                ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
+                : undefined;
+              const oppBlockingEntry = char
+                ? gameState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
+                : undefined;
+              const isAttackingOppChar = Boolean(oppAttackEntry);
+              const oppUnblockable = Boolean(
+                char && isAttackingOppChar && isCharacterUnblockable(gameState, char)
+              );
+              const canClickInBlock = Boolean(playerDefendingBlockers && isAttackingOppChar);
+              const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
+              const blkNum = oppBlockingEntry
+                ? attackerNumberMap.get(oppBlockingEntry.attackerInstanceId)
+                : undefined;
+
+              return (
+                <div
+                  key={`opp_char_${slotIdx}`}
+                  data-zone-anchor={`${opponentId}:board:${slotIdx}`}
+                  className="mx-auto"
+                  style={{ width: `${charCardPx}px` }}
+                >
+                  <PlayCharacterSlot
+                    state={gameState}
+                    ownerId={opponentId}
+                    char={char}
+                    tone="cpu"
+                    isLegalTarget={
+                      isTarget ||
+                      Boolean(canClickInBlock && selectedBlockerToAssign && !oppUnblockable)
+                    }
+                    isSelectedAttacker={Boolean(char && selectedAttackerForBlock === char.instanceId)}
+                    attackBadgeNumber={atkNum}
+                    blockerCount={oppAttackEntry?.blockerInstanceIds.length ?? 0}
+                    blockingBadgeNumber={blkNum}
+                    canClick={isTarget || canClickInBlock}
+                    hintLabel={
+                      isTarget
+                        ? 'Target'
+                        : canClickInBlock && oppUnblockable
+                          ? 'Unblockable'
+                          : canClickInBlock && selectedBlockerToAssign
+                            ? `Block #${atkNum ?? ''}`
+                            : canClickInBlock && selectedAttackerForBlock === char?.instanceId
+                              ? `Selected #${atkNum ?? ''}`
+                              : canClickInBlock
+                                ? 'Pick Target'
+                                : undefined
+                    }
+                    onHoverCard={handleHoverCard}
+                    onClick={
+                      char && isTarget
+                        ? () => targeting?.onPick(char.instanceId)
+                        : char && canClickInBlock
+                          ? () => {
+                              if (selectedBlockerToAssign && !oppUnblockable) {
+                                dispatch({
+                                  type: 'DECLARE_BLOCKER',
+                                  playerId: viewerId,
+                                  attackerInstanceId: char.instanceId,
+                                  blockerInstanceId: selectedBlockerToAssign,
+                                });
+                                const nextUnblocked = findNextUnblockedAttackerId(
+                                  gameState,
+                                  opponentId,
+                                  char.instanceId,
+                                  char.instanceId
+                                );
+                                setSelectedAttackerForBlock(nextUnblocked ?? char.instanceId);
+                                setSelectedBlockerToAssign(null);
+                              } else if (!oppUnblockable) {
+                                setSelectedAttackerForBlock(char.instanceId);
+                              }
+                            }
+                          : undefined
+                    }
+                  />
+                </div>
+              );
+            })}
+            <CoreEnergyZone
+              value={opp.coreEnergy}
+              max={MAX_CORE_ENERGY}
+              tone="cpu"
+              label={opp.name}
+            />
+          </div>
+        </div>
+
+        {/* CENTER PHASE / INTERACTION / RESPONSE BAR */}
+        <div
+          ref={centerBarRef}
+          style={{
+            ...hudZoomStyle,
+            marginTop: `${barGapPx}px`,
+            marginBottom: `${barGapPx}px`,
+          }}
+          className="relative w-full max-w-[1160px] shrink-0 rounded-xl border border-[#1b4965] bg-[#041520]/95 px-3 py-1.5 shadow-lg"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Turn + Active Player + Step Pipeline */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-[#0a2d42] px-2.5 py-1 font-mono text-xs font-bold text-sky-200 tabular-nums border border-sky-500/30">
+                Turn {gameState.turnNumber}
+              </span>
+              <motion.span
+                key={`${gameState.turnNumber}_${gameState.activePlayerId}`}
+                initial={{ scale: 0.92, opacity: 0.7 }}
+                animate={{ scale: 1, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+                className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                  isPlayerTurn
+                    ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
+                    : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
+                }`}
+              >
+                {isPlayerTurn ? 'Your Turn' : `${opp.name}'s Turn`}
+              </motion.span>
+
+              {isTurnTimerActive && activeRemainingSeconds !== null && !gameState.winnerId && (
+                <span
+                  aria-label="Turn time remaining"
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition-colors ${
+                    activeRemainingSeconds <= 15
+                      ? 'border-rose-400/70 bg-rose-500/25 text-rose-100'
+                      : 'border-sky-400/35 bg-[#0a2d42] text-sky-100'
+                  }`}
+                >
+                  <Timer className="h-3.5 w-3.5" />
+                  {formatTimerClock(activeRemainingSeconds)}
+                </span>
+              )}
+
+              <div className="hidden md:flex items-center gap-1 pl-1">
+                {PHASE_STEPS.map((step) => {
+                  const active = gameState.phase === step.id;
+                  const skipped = gameState.turnNumber === 1 && step.id.startsWith('COMBAT');
+                  return (
+                    <span
+                      key={step.id}
+                      className={`relative rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'text-slate-950'
+                          : skipped
+                            ? 'text-slate-600 line-through'
+                            : 'text-sky-200/60'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="cf-phase-pill"
+                          transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                          className="absolute inset-0 rounded bg-sky-500"
+                        />
+                      )}
+                      <span className="relative z-10">{step.label}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Center Prompt / Primary CTA */}
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <AnimatePresence mode="wait">
+                {eventFlash && !targeting && !gameState.responseWindow && !playerDefendingBlockers && (
+                  <motion.span
+                    key={eventFlash.id}
+                    initial={{ opacity: 0, y: 4, scale: 0.95 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -4, scale: 0.95 }}
+                    transition={{ duration: 0.2 }}
+                    className="hidden lg:inline-flex items-center gap-1 rounded-md border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-200 max-w-[240px] truncate"
+                  >
+                    {eventFlash.summary}
+                  </motion.span>
+                )}
+              </AnimatePresence>
+              {gameState.responseWindow && (
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {playerHasPriority
+                    ? 'Response Window: Activate Snap/Reaction or Pass'
+                    : `${opp.name} checking responses…`}
+                </span>
+              )}
+
+              {targeting && (
+                <div className="flex items-center gap-2 rounded-md border border-emerald-400/50 bg-emerald-500/15 px-3 py-1">
+                  <span className="text-xs font-semibold text-emerald-200">{targeting.title}</span>
+                  <button
+                    type="button"
+                    onClick={() => setTargeting(null)}
+                    className="rounded bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:text-white"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {playerCanBlockAnyAttacker && !targeting && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200">
+                    <Shield className="h-3.5 w-3.5" />
+                    {selectedBlockerToAssign
+                      ? 'Click an enemy attacker to assign this blocker'
+                      : selectedAttackerForBlock
+                        ? `Blocking Atk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: click ready defenders`
+                        : 'Select an enemy attacker to block'}
+                  </span>
+                  {gameState.pendingAttack.length > 1 && (
+                    <div className="inline-flex items-center gap-1">
+                      {gameState.pendingAttack.map((entry, idx) => {
+                        const atkChar = opp.board.find(
+                          (c) => c.instanceId === entry.attackerInstanceId
+                        );
+                        const unblockable = atkChar
+                          ? isCharacterUnblockable(gameState, atkChar)
+                          : false;
+                        const active = selectedAttackerForBlock === entry.attackerInstanceId;
+                        const blkCount = entry.blockerInstanceIds.length;
+                        return (
+                          <button
+                            key={entry.attackerInstanceId}
+                            type="button"
+                            disabled={unblockable}
+                            onClick={() => setSelectedAttackerForBlock(entry.attackerInstanceId)}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors tabular-nums ${
+                              unblockable
+                                ? 'border-slate-700 bg-slate-900/60 text-slate-500 cursor-not-allowed line-through'
+                                : active
+                                  ? 'border-rose-400 bg-rose-500/25 text-white'
+                                  : blkCount > 0
+                                    ? 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:border-sky-300'
+                                    : 'border-[#1f4b66] bg-[#061c2a] text-slate-300 hover:border-rose-400/60 hover:text-white'
+                            }`}
+                            title={
+                              unblockable
+                                ? `Attacker #${idx + 1} is Unblockable`
+                                : `Target Attacker #${idx + 1} (${blkCount} blocker${blkCount === 1 ? '' : 's'})`
+                            }
+                          >
+                            Atk #{idx + 1}
+                            {blkCount > 0 && (
+                              <span className="rounded bg-sky-500/30 px-1 text-[10px] text-sky-100">
+                                {blkCount}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {totalAssignedBlockers > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        for (const entry of gameState.pendingAttack) {
+                          if (entry.blockerInstanceIds.length > 0) {
+                            dispatch({
+                              type: 'DECLARE_BLOCKER',
+                              playerId: viewerId,
+                              attackerInstanceId: entry.attackerInstanceId,
+                              blockerInstanceId: null,
+                            });
+                          }
+                        }
+                        setSelectedBlockerToAssign(null);
+                      }}
+                      className="rounded-md border border-[#1f4b66] bg-[#061c2a] px-2 py-1 text-[11px] font-semibold text-sky-200/85 hover:border-sky-400/60 hover:text-white"
+                    >
+                      Clear Blockers
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {canActivateKyrieInDiscard && !targeting && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargeting({
+                      title: 'Kyrie (While Fallen): Select an ally to protect this turn',
+                      validIds: me.board.map((c) => c.instanceId),
+                      onPick: (tid) => {
+                        setTargeting(null);
+                        dispatch({
+                          type: 'ACTIVATE_ABILITY',
+                          playerId: viewerId,
+                          instanceId: 'fallen:084',
+                          abilityId: '084_come_home_safe',
+                          targetIds: [tid],
+                        });
+                      },
+                    });
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-500/30 whitespace-nowrap shrink-0"
+                  title="Pay 1 Core Energy to prevent a character you control from taking damage this turn (once per turn)"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  Kyrie (1 Energy)
+                </button>
+              )}
+
+              {primaryCta && !targeting && (
+                <button
+                  type="button"
+                  disabled={primaryCta.disabled}
+                  onClick={primaryCta.onClick}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  {primaryCta.label}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Floating Selected Board Character Ability Bar */}
+          {selectedChar && selectedCharAbilities.length > 0 && !targeting && (
+            <div className="absolute left-1/2 top-full z-20 mt-1.5 flex w-max max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-[#041520]/95 px-3 py-1.5 shadow-xl backdrop-blur-md">
+              <span className="text-xs font-semibold text-sky-200">
+                {getCardById(selectedChar.cardId)?.name} Abilities:
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedCharAbilities.map((eff) => (
+                  <button
+                    key={eff.id}
+                    type="button"
+                    onClick={() => {
+                      if (eff.id === '043_soul_manipulation') {
+                        setSelectedBoardCharId(null);
+                        setCardModalRequest({
+                          kind: 'DISCARD_ONE_CHARACTER',
+                          card: getCardById(selectedChar.cardId)!,
+                          filter: 'CORE',
+                          instanceId: selectedChar.instanceId,
+                          abilityId: eff.id,
+                        });
+                      } else if (eff.id === '017_photo_jump') {
+                        setSelectedBoardCharId(null);
+                        setCardModalRequest({
+                          kind: 'DISCARD_ONE_CHARACTER',
+                          card: getCardById(selectedChar.cardId)!,
+                          filter: 'BRAVE',
+                          instanceId: selectedChar.instanceId,
+                          abilityId: eff.id,
+                        });
+                      } else {
+                        handleActivateBoardAbility(selectedChar, eff);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {eff.name ?? eff.trigger} ({eff.trigger})
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectedBoardCharId(null)}
+                  className="rounded px-2 py-1 text-xs text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* PLAYER HALF (Bottom 2 Rows — Sky Blue) */}
+        <div
+          className="mx-auto flex flex-col"
+          style={{ width: `${playmatWidthPx}px`, rowGap: `${rowGapPx}px` }}
+        >
+          {/* Row 3: [Core Energy] [Char 1] [Char 2] [Char 3] [Char 4] [Discard] */}
+          <div
+            className="grid items-center"
+            style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
+          >
+            <CoreEnergyZone value={me.coreEnergy} max={MAX_CORE_ENERGY} tone="player" label="You" />
+            {[0, 1, 2, 3].map((slotIdx) => {
+              const char = meBoardSlots[slotIdx];
+              const isTarget = Boolean(char && targeting?.validIds.includes(char.instanceId));
+
+              const canDeclareAttack = Boolean(
+                char &&
+                  isPlayerTurn &&
+                  gameState.phase === 'COMBAT_DECLARE_ATTACKERS' &&
+                  !gameState.responseWindow &&
+                  gameState.turnNumber > 1 &&
+                  !char.tapped &&
+                  !char.exhausted
+              );
+              const myAttackEntry = char
+                ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
+                : undefined;
+              const isAlreadyAttacking = Boolean(myAttackEntry);
+
+              const selectedAtkObj = selectedAttackerForBlock
+                ? opp.board.find((c) => c.instanceId === selectedAttackerForBlock)
+                : undefined;
+              const attackerUnblockable = selectedAtkObj
+                ? isCharacterUnblockable(gameState, selectedAtkObj)
+                : false;
+              const currentBlockedEntry = char
+                ? gameState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
+                : undefined;
+              const isAlreadyBlocking = Boolean(currentBlockedEntry);
+              const isBlockingSelectedAttacker = Boolean(
+                currentBlockedEntry &&
+                  selectedAttackerForBlock &&
+                  currentBlockedEntry.attackerInstanceId === selectedAttackerForBlock
+              );
+              const isEligibleBlocker = Boolean(
+                char &&
+                  playerDefendingBlockers &&
+                  ((!char.tapped && !char.exhausted) || char.canBlockTappedOrExhaustedThisTurn)
+              );
+              const canAssignToSelectedAttacker = Boolean(
+                isEligibleBlocker && selectedAttackerForBlock && !attackerUnblockable
+              );
+              const isPickedBlocker = Boolean(char && selectedBlockerToAssign === char.instanceId);
+
+              const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
+              const blkNum = currentBlockedEntry
+                ? attackerNumberMap.get(currentBlockedEntry.attackerInstanceId)
+                : undefined;
+              const selectedAtkNum = selectedAttackerForBlock
+                ? attackerNumberMap.get(selectedAttackerForBlock)
+                : undefined;
+
+              const canTapAbility = Boolean(
+                char &&
+                  !char.tapped &&
+                  !char.exhausted &&
+                  !areAbilitiesNegated(gameState, char) &&
+                  getActiveEffects(gameState, char).some(
+                    (e) =>
+                      (e.trigger === 'TAP' &&
+                        isPlayerTurn &&
+                        gameState.phase === 'MAIN' &&
+                        !gameState.responseWindow) ||
+                      (e.trigger === 'SNAP' &&
+                        ((isPlayerTurn &&
+                          gameState.phase === 'MAIN' &&
+                          !gameState.responseWindow) ||
+                          playerHasPriority))
+                  )
+              );
+
+              const canClick =
+                isTarget ||
+                canDeclareAttack ||
+                isAlreadyAttacking ||
+                isEligibleBlocker ||
+                isAlreadyBlocking ||
+                canTapAbility;
+
+              const hint = isTarget
+                ? 'Select'
+                : canDeclareAttack
+                  ? 'Attack'
+                  : isAlreadyAttacking
+                    ? 'Cancel'
+                    : isPickedBlocker
+                      ? 'Pick Atk'
+                      : isBlockingSelectedAttacker
+                        ? 'Unblock'
+                        : isAlreadyBlocking && canAssignToSelectedAttacker
+                          ? `Move → #${selectedAtkNum ?? ''}`
+                          : isAlreadyBlocking
+                            ? 'Unblock'
+                            : canAssignToSelectedAttacker
+                              ? `Block #${selectedAtkNum ?? ''}`
+                              : isEligibleBlocker
+                                ? 'Block'
+                                : undefined;
+
+              return (
+                <div
+                  key={`me_char_${slotIdx}`}
+                  data-zone-anchor={`${viewerId}:board:${slotIdx}`}
+                  className="mx-auto"
+                  style={{ width: `${charCardPx}px` }}
+                >
+                  <PlayCharacterSlot
+                    state={gameState}
+                    ownerId={viewerId}
+                    char={char}
+                    tone="player"
+                    isLegalTarget={isTarget}
+                    isSelectedAttacker={isAlreadyAttacking}
+                    isPendingBlocker={isAlreadyBlocking}
+                    isSelectedAsBlockerSource={Boolean(
+                      char &&
+                        (selectedBoardCharId === char.instanceId ||
+                          selectedBlockerToAssign === char.instanceId)
+                    )}
+                    attackBadgeNumber={atkNum}
+                    blockerCount={myAttackEntry?.blockerInstanceIds.length ?? 0}
+                    blockingBadgeNumber={blkNum}
+                    canClick={canClick}
+                    hintLabel={hint}
+                    canPlaceHere={canPlaceCharacterInEmptySlot}
+                    placeLabel={draggedHandCard ? 'Drop Here' : 'Play Here'}
+                    onPlaceHere={() => placeCharacterIntoSlot(slotIdx)}
+                    onDropCard={() => placeCharacterIntoSlot(slotIdx)}
+                    onHoverCard={handleHoverCard}
+                    onClick={
+                      !char
+                        ? undefined
+                        : isTarget
+                          ? () => targeting?.onPick(char.instanceId)
+                          : isAlreadyAttacking &&
+                              isPlayerTurn &&
+                              gameState.phase === 'COMBAT_DECLARE_ATTACKERS'
+                            ? () =>
+                                dispatch({
+                                  type: 'UNDECLARE_ATTACKER',
+                                  playerId: viewerId,
+                                  attackerInstanceId: char.instanceId,
+                                })
+                            : canDeclareAttack
+                              ? () =>
+                                  dispatch({
+                                    type: 'DECLARE_ATTACKER',
+                                    playerId: viewerId,
+                                    attackerInstanceId: char.instanceId,
+                                  })
+                              : playerDefendingBlockers && (isEligibleBlocker || isAlreadyBlocking)
+                                ? () => {
+                                    if (isBlockingSelectedAttacker) {
+                                      // Clicking a blocker already guarding the selected attacker toggles it off
+                                      dispatch({
+                                        type: 'UNDECLARE_BLOCKER',
+                                        playerId: viewerId,
+                                        blockerInstanceId: char.instanceId,
+                                      });
+                                      setSelectedBlockerToAssign(null);
+                                    } else if (canAssignToSelectedAttacker && selectedAttackerForBlock) {
+                                      // Assign or move this blocker onto the selected attacker, then auto-cycle to next unblocked attacker
+                                      const targetAtkId = selectedAttackerForBlock;
+                                      dispatch({
+                                        type: 'DECLARE_BLOCKER',
+                                        playerId: viewerId,
+                                        attackerInstanceId: targetAtkId,
+                                        blockerInstanceId: char.instanceId,
+                                      });
+                                      const nextUnblocked = findNextUnblockedAttackerId(
+                                        gameState,
+                                        opponentId,
+                                        targetAtkId,
+                                        targetAtkId
+                                      );
+                                      if (nextUnblocked) {
+                                        setSelectedAttackerForBlock(nextUnblocked);
+                                      }
+                                      setSelectedBlockerToAssign(null);
+                                    } else if (isAlreadyBlocking) {
+                                      dispatch({
+                                        type: 'UNDECLARE_BLOCKER',
+                                        playerId: viewerId,
+                                        blockerInstanceId: char.instanceId,
+                                      });
+                                      setSelectedBlockerToAssign(null);
+                                    } else if (isEligibleBlocker) {
+                                      setSelectedBlockerToAssign((prev) =>
+                                        prev === char.instanceId ? null : char.instanceId
+                                      );
+                                    }
+                                  }
+                                : canTapAbility
+                                  ? () =>
+                                      setSelectedBoardCharId((prev) =>
+                                        prev === char.instanceId ? null : char.instanceId
+                                      )
+                                  : undefined
+                    }
+                  />
+                </div>
+              );
+            })}
+            <div data-zone-anchor={`${viewerId}:discard`}>
+              <DiscardZoneSlot
+                cards={me.discardPile}
+                tone="player"
+                hasFallenKyrieReady={canActivateKyrieInDiscard}
+                onOpen={() => setPileModal({ title: 'Your Discard Pile', ownerId: viewerId })}
+                onHoverCard={handleHoverCard}
+              />
+            </div>
+          </div>
+
+          {/* Row 4: [Core Health] [empty] [Act/React 1] [Act/React 2] [empty] [Deck] */}
+          <div
+            className="grid items-center"
+            style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
+          >
+            <CoreHealthZone
+              value={me.coreHealth}
+              max={STARTING_CORE_HEALTH}
+              tone="player"
+              label="You"
+            />
+            <div aria-hidden="true" />
+            {[0, 1].map((idx) => (
+              <div
+                key={`me_set_${idx}`}
+                data-zone-anchor={`${viewerId}:set:${idx}`}
+                className="mx-auto"
+                style={{ width: `${arCardPx}px` }}
+              >
+                <PlayActionReactionSlot
+                  state={gameState}
+                  ownerId={viewerId}
+                  viewerId={viewerId}
+                  setCard={meSetSlots[idx]}
+                  resolvingCardId={
+                    meResolvingSlotIdx === idx && gameState.activeResolvingCard?.playerId === viewerId
+                      ? gameState.activeResolvingCard.cardId
+                      : null
+                  }
+                  tone="player"
+                  canPlaceHere={canPlaceInEmptySetSlot}
+                  placeLabel={
+                    resolvedSetPlacementAction === 'SET'
+                      ? draggedHandCard
+                        ? 'Drop to Set'
+                        : 'Set Here'
+                      : draggedHandCard
+                        ? 'Drop to Play'
+                        : 'Play Here'
+                  }
+                  onPlaceHere={() => placeIntoSetSlot(idx)}
+                  onDropCard={() => placeIntoSetSlot(idx)}
+                  onActivate={handleActivateReaction}
+                  onInspectCard={(cid) => setZoomedCardId(cid)}
+                  onHoverCard={handleHoverCard}
+                />
+              </div>
+            ))}
+            <div aria-hidden="true" />
+            <div data-zone-anchor={`${viewerId}:deck`}>
+              <DeckZoneSlot count={me.deck.length} tone="player" />
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      {/* ================================================================== */}
+      {/* PLAYER HAND DOCK                                                   */}
+      {/* ================================================================== */}
+      <section
+        data-zone-anchor={`${viewerId}:hand`}
+        className="relative shrink-0 rounded-xl border border-[#14394f] bg-[#061c2a] px-3 py-1.5"
+      >
+        <AnimatePresence>
+        {selectedHandIdx !== null && me.hand[selectedHandIdx] && (
+          <motion.div
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+            transition={{ duration: 0.16 }}
+            className="absolute bottom-full left-0 right-0 z-20 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/60 bg-[#072233]/95 px-3 py-2 shadow-2xl backdrop-blur-md"
+          >
+            {(() => {
+              const cid = me.hand[selectedHandIdx];
+              const card = getCardById(cid);
+              if (!card) return null;
+              const playable = isHandCardPlayable(cid);
+              const settable = canSetCardFromHand(cid);
+              const locked = me.lockedHandCardIds.includes(cid);
+
+              const emptySetCount = meSetSlots.filter((s) => s === undefined).length;
+              return (
+                <>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-bold text-white">{card.name}</span>
+                    <span className="text-sky-200/70">
+                      · {card.type} · Cost {getCardCostDisplay(card)}
+                    </span>
+                    {card.type === 'Core Character' && playable && (
+                      <span className="text-emerald-300/90 font-medium">
+                        · Click any highlighted Character zone or Play
+                      </span>
+                    )}
+                    {(card.type === 'Action Card' || card.type === 'Reaction Card') &&
+                      (playable || settable) && (
+                        <span className="text-sky-300/90 font-medium">
+                          {handPlaceIntent === 'SET' || card.type === 'Reaction Card' || !playable
+                            ? '· Click a highlighted Action/Reaction zone to Set'
+                            : '· Click a highlighted Action/Reaction zone to Play'}
+                        </span>
+                      )}
+                    {locked && (
+                      <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                        Locked by Shinigami Eyes
+                      </span>
+                    )}
+                    {card.type === 'Character Form' && (
+                      <span className="text-sky-300/80">
+                        (Played via Formify / A.P.P.S / Trigger)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {card.type === 'Core Character' && playable && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          dispatch({
+                            type: 'PLAY_CORE_CHARACTER',
+                            playerId: viewerId,
+                            cardId: card.id,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-sky-400"
+                      >
+                        <Swords className="h-3.5 w-3.5" />
+                        Play Character ({card.cost} Energy)
+                      </button>
+                    )}
+
+                    {card.type === 'Action Card' && playable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHandPlaceIntent('DEFAULT');
+                          handlePlayActionCard(card);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Play Action
+                      </button>
+                    )}
+
+                    {settable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (playable && emptySetCount > 1 && handPlaceIntent !== 'SET') {
+                            setHandPlaceIntent('SET');
+                          } else {
+                            dispatch({
+                              type: 'SET_CARD',
+                              playerId: viewerId,
+                              cardId: card.id,
+                            });
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1 text-xs font-semibold transition-colors ${
+                          handPlaceIntent === 'SET'
+                            ? 'border-sky-300 bg-sky-500 text-slate-950 font-bold'
+                            : 'border-sky-400/50 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25'
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        {handPlaceIntent === 'SET'
+                          ? 'Click Slot (or Click Again for Auto)'
+                          : 'Set Face-Down'}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setZoomedCardId(card.id)}
+                      className="rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs text-sky-200 hover:text-white"
+                    >
+                      Inspect
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedHandIdx(null);
+                        setHandPlaceIntent('DEFAULT');
+                      }}
+                      className="rounded-lg p-1 text-slate-400 hover:text-white"
+                      aria-label="Dismiss"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </motion.div>
+        )}
+        </AnimatePresence>
+
+        <div className="mb-0 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Layers className="h-3.5 w-3.5 text-sky-400" />
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-white">
+              Your Hand ({me.hand.length})
+            </h2>
+            {me.hand.length > HAND_LIMIT_THRESHOLD && (
+              <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+                Over Hand Limit (7 max · discard to 6 at End)
+              </span>
+            )}
+          </div>
+          <span className="text-[10px] text-sky-200/70">
+            Click or drag a highlighted card onto a zone · Hover + press Q to zoom
+          </span>
+        </div>
+
+        {me.hand.length === 0 ? (
+          <p className="py-3 text-center text-xs text-sky-200/55">Your hand is empty.</p>
+        ) : (
+          <div className="w-full overflow-x-auto cf-scroll pb-1.5 pt-[22px]">
+            <div className="mx-auto flex w-max min-w-full items-center justify-center gap-3 px-4">
+              <AnimatePresence initial={false}>
+                {(() => {
+                  const occCounts = new Map<CardId, number>();
+                  return me.hand.map((cid, idx) => {
+                    const occ = occCounts.get(cid) ?? 0;
+                    occCounts.set(cid, occ + 1);
+                    const stableKey = `${cid}_occ_${occ}`;
+                    const card = getCardById(cid);
+                    if (!card) return null;
+                    const playable = isHandCardPlayable(cid);
+                    const settable = canSetCardFromHand(cid);
+                    const locked = me.lockedHandCardIds.includes(cid);
+                    const canDrag = !locked && (playable || settable);
+                    const isSelected = selectedHandIdx === idx;
+                    const isDragging = draggedHandCard?.handIndex === idx;
+
+                    const effectiveActionCost =
+                      card.type === 'Action Card'
+                        ? getActionCardCost(gameState, viewerId, card)
+                        : card.cost;
+                    const costBubbleLabel =
+                      card.type === 'Action Card' && effectiveActionCost !== null
+                        ? String(effectiveActionCost)
+                        : getCardCostDisplay(card);
+                    const numericCost =
+                      card.type === 'Action Card' ? effectiveActionCost : card.cost;
+                    const canAffordCost =
+                      numericCost === null ? true : me.coreEnergy >= numericCost;
+
+                    return (
+                      <motion.div
+                        key={stableKey}
+                        initial={{ opacity: 0, width: 0, y: 10, scale: 0.9 }}
+                        animate={{
+                          opacity: isDragging ? 0 : 1,
+                          width: isDragging ? 0 : handCardWidthPx,
+                          marginLeft: isDragging && idx > 0 ? -12 : 0,
+                          marginRight: isDragging && idx === 0 ? -12 : 0,
+                          y: isSelected ? -6 : 0,
+                          scale: isSelected ? 1.04 : 1,
+                        }}
+                        exit={{
+                          opacity: 0,
+                          width: 0,
+                          marginLeft: idx > 0 ? -12 : 0,
+                          marginRight: idx === 0 ? -12 : 0,
+                          y: -8,
+                          scale: 0.86,
+                          transition: { type: 'tween', duration: 0.12, ease: 'easeOut' },
+                        }}
+                        whileHover={isDragging ? undefined : { y: isSelected ? -7 : -5, scale: 1.05 }}
+                        transition={{
+                          width: { type: 'tween', duration: 0.11, ease: 'easeOut' },
+                          marginLeft: { type: 'tween', duration: 0.11, ease: 'easeOut' },
+                          marginRight: { type: 'tween', duration: 0.11, ease: 'easeOut' },
+                          opacity: { type: 'tween', duration: 0.1 },
+                          default: { type: 'spring', stiffness: 680, damping: 34 },
+                        }}
+                        className={`shrink-0 ${isDragging ? 'overflow-hidden pointer-events-none' : ''}`}
+                      >
+                        <div
+                          draggable={canDrag}
+                          onDragStart={(e) => {
+                            if (!canDrag) {
+                              e.preventDefault();
+                              return;
+                            }
+                            e.dataTransfer.setData('text/plain', cid);
+                            e.dataTransfer.effectAllowed = 'move';
+                            dragActiveRef.current = true;
+                            setSelectedHandIdx(null);
+                            setHandPlaceIntent('DEFAULT');
+                            window.requestAnimationFrame(() => {
+                              if (dragActiveRef.current) {
+                                setDraggedHandCard({ cardId: cid, handIndex: idx });
+                              }
+                            });
+                          }}
+                          onDragEnd={() => {
+                            dragActiveRef.current = false;
+                            setDraggedHandCard(null);
+                          }}
+                          className={canDrag ? 'cursor-grab active:cursor-grabbing' : ''}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHandPlaceIntent('DEFAULT');
+                              setSelectedHandIdx(isSelected ? null : idx);
+                              if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
+                                setInspectedPanelCard({ cardId: cid, source: 'Selected' });
+                              }
+                            }}
+                            onMouseEnter={() => handleHoverCard(cid)}
+                            onMouseLeave={() => handleHoverCard(null)}
+                            style={{ width: `${handCardWidthPx}px` }}
+                            className={`relative shrink-0 rounded-lg transition-shadow duration-150 focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                              isSelected
+                                ? 'ring-2 ring-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
+                                : playable && preferences.showPlayableGlow
+                                  ? 'ring-2 ring-emerald-400/75 shadow-[0_0_12px_rgba(52,211,153,0.25)]'
+                                  : settable && preferences.showPlayableGlow
+                                    ? 'ring-1 ring-sky-400/45'
+                                    : playable || settable
+                                      ? 'ring-1 ring-white/25'
+                                      : 'opacity-70 hover:opacity-100'
+                            }`}
+                          >
+                            <CardVisual card={card} size="md" dimmed={locked} />
+                            {preferences.showHandCostBubble && (
+                              <span
+                                aria-label={`Cost ${costBubbleLabel}`}
+                                title={`Cost: ${costBubbleLabel} Core Energy`}
+                                className={`pointer-events-none absolute z-20 inline-flex items-center justify-center rounded-full border-2 font-mono font-extrabold leading-none shadow-[0_3px_10px_rgba(0,0,0,0.9)] ring-2 ring-[#041520] tabular-nums ${costBubbleSizeClass} ${
+                                  canAffordCost
+                                    ? 'border-sky-300 bg-gradient-to-b from-[#0d6ca1] to-[#063859] text-white'
+                                    : 'border-slate-500/80 bg-slate-950/95 text-slate-300'
+                                }`}
+                              >
+                                {costBubbleLabel}
+                              </span>
+                            )}
+                            {locked && (
+                              <span className="absolute top-1 right-1 z-10 rounded bg-rose-600/95 px-1 py-0.5 text-[8px] font-bold text-white">
+                                Locked
+                              </span>
+                            )}
+                          </button>
+                        </div>
+                      </motion.div>
+                    );
+                  });
+                })()}
+              </AnimatePresence>
+            </div>
+          </div>
+        )}
+      </section>
+      </div>
+
+      {/* MODALS */}
+      {gameState.pendingInteraction && gameState.pendingInteraction.playerId === viewerId && (
+        <PendingInteractionModal
+          state={gameState}
+          interaction={gameState.pendingInteraction}
+          onDispatch={dispatch}
+          onHoverCard={handleHoverCard}
+        />
+      )}
+
+      {needsHandLimitDiscard && !gameState.pendingInteraction && (
+        <HandLimitDiscardModal
+          hand={me.hand}
+          onConfirm={(cardIds) =>
+            dispatch({
+              type: 'DISCARD_FOR_HAND_LIMIT',
+              playerId: viewerId,
+              cardIds,
+            })
+          }
+          onHoverCard={handleHoverCard}
+        />
+      )}
+
+      {cardModalRequest && (
+        <CardPlayOptionModal
+          state={gameState}
+          playerId={viewerId}
+          request={cardModalRequest}
+          onCancel={() => {
+            pendingActionSlotRef.current = undefined;
+            setCardModalRequest(null);
+          }}
+          onHoverCard={handleHoverCard}
+          onSubmit={(payload) => {
+            const req = cardModalRequest;
+            const chosenSlot = pendingActionSlotRef.current;
+            pendingActionSlotRef.current = undefined;
+            setCardModalRequest(null);
+            if (
+              (req.kind === 'MULTI_CHOICE' || req.kind === 'DISCARD_ONE_CHARACTER') &&
+              req.instanceId &&
+              req.abilityId
+            ) {
+              dispatch({
+                type: 'ACTIVATE_ABILITY',
+                playerId: viewerId,
+                instanceId: req.instanceId,
+                abilityId: req.abilityId,
+                targetIds: payload.targetIds,
+                branchIndex: payload.branchIndex,
+              });
+            } else {
+              dispatch({
+                type: 'PLAY_ACTION_CARD',
+                playerId: viewerId,
+                cardId: req.card.id,
+                targetIds: payload.targetIds,
+                chosenCost: payload.chosenCost,
+                branchIndex: payload.branchIndex,
+                slotIndex: chosenSlot,
+              });
+            }
+          }}
+        />
+      )}
+
+      {pileModal && (
+        <PileInspectorModal
+          title={pileModal.title}
+          cardIds={gameState.players[pileModal.ownerId].discardPile}
+          canActivateKyrie={pileModal.ownerId === viewerId && canActivateKyrieInDiscard}
+          onActivateKyrie={() => {
+            setPileModal(null);
+            setTargeting({
+              title: 'Kyrie (While Fallen): Select an ally to protect this turn',
+              validIds: me.board.map((c) => c.instanceId),
+              onPick: (tid) => {
+                setTargeting(null);
+                dispatch({
+                  type: 'ACTIVATE_ABILITY',
+                  playerId: viewerId,
+                  instanceId: 'fallen:084',
+                  abilityId: '084_come_home_safe',
+                  targetIds: [tid],
+                });
+              },
+            });
+          }}
+          onClose={() => setPileModal(null)}
+          onHoverCard={handleHoverCard}
+        />
+      )}
+
+      <AnimatePresence>
+        {victoryBanner && (
+          <VictoryDefeatBannerOverlay
+            outcome={victoryBanner.outcome}
+            subtitle={victoryBanner.subtitle}
+            onSkip={() => setVictoryBanner(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      <VictoryDefeatModal
+        state={gameState}
+        viewerId={viewerId}
+        opponentLeft={isOnlineMatch && peer.opponentLeft}
+        suppress={Boolean(victoryBanner)}
+        playAgainLabel={
+          isOnlineMatch
+            ? peer.role === 'host'
+              ? peer.rematchRequestedByGuest
+                ? 'Accept Rematch'
+                : 'Rematch'
+              : guestRematchSent
+                ? 'Rematch Requested…'
+                : 'Request Rematch'
+            : 'Play Again'
+        }
+        exitLabel={isOnlineMatch ? 'Leave Room' : 'Change Decks'}
+        onPlayAgain={
+          isOnlineMatch
+            ? peer.opponentLeft
+              ? undefined
+              : peer.role === 'host'
+                ? () => peer.startOnlineMatch()
+                : guestRematchSent
+                  ? undefined
+                  : () => {
+                      setGuestRematchSent(true);
+                      peer.requestRematch();
+                    }
+            : cpuMatchConfig
+              ? () =>
+                  startCpuMatch(
+                    cpuMatchConfig.playerDeck,
+                    cpuMatchConfig.cpuDeck,
+                    cpuMatchConfig.startingPlayerId,
+                    cpuMatchConfig.turnTimerSeconds,
+                    cpuMatchConfig.difficulty
+                  )
+              : undefined
+        }
+        onChangeDecks={exitMatch}
+        onWatchReplay={
+          (() => {
+            const activeCompletedReplay = isOnlineMatch
+              ? peer.completedReplay
+              : cpuCompletedReplay;
+            return activeCompletedReplay
+              ? () => {
+                  const id = matchSessionRef.current.id || activeCompletedReplay.id;
+                  onWatchReplay(
+                    activeCompletedReplay.id === id
+                      ? activeCompletedReplay
+                      : { ...activeCompletedReplay, id }
+                  );
+                }
+              : undefined;
+          })()
+        }
+        onExportReplay={
+          (() => {
+            const activeCompletedReplay = isOnlineMatch
+              ? peer.completedReplay
+              : cpuCompletedReplay;
+            return activeCompletedReplay
+              ? () => {
+                  downloadReplayFile(activeCompletedReplay);
+                }
+              : undefined;
+          })()
+        }
+      />
+
+      <CardZoomModal
+        card={zoomedCard}
+        mode="play"
+        onClose={() => setZoomedCardId(null)}
+        quantityInDeck={0}
+        isLeader={false}
+        canAdd={false}
+        onAdd={() => {}}
+        onRemove={() => {}}
+        onSetLeader={() => {}}
+      />
+    </div>
+    </MotionConfig>
+  );
+};

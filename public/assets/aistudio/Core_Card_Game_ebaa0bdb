@@ -1,0 +1,827 @@
+﻿001-Formify
+X
+Action Card
+Core
+Formify a Character Form card from your hand on top of a Core Character on your board. This card costs X, where X is the energy requirement of the Character Form card you play. You can play this card at any point during your turn.
+________________
+
+
+002-Reanimation
+4
+Action Card
+Core
+Resurrect one of your fallen Core Characters to your board tapped.
+________________
+
+
+003-Second Wind
+4
+Action Card
+Untap a character you control.
+________________
+
+
+004-Hand-Me-Down
+X + 2
+Action Card
+Play one of your fallen Character Form cards on top of a Core Character on your board. This card costs X, where X is the energy requirement of the Form card you play.
+________________
+
+
+005-Power of the Ancestors
+5
+Action Card
+Add up to 3 Action and/or Reaction cards from your discard pile to your hand.
+________________
+
+
+006-The Fang of Leviathan
+3
+Reaction Card
+Choose an opponent’s attacking character and tap it. It doesn't untap during its controller's next untap step.
+________________
+
+
+007-Sleight of Hand
+0
+Reaction Card
+If a Cunning character you control would be defeated, it is returned to your hand instead.
+________________
+
+
+008-Bravado
+Action Card
+2
+A Brave character you control can’t be blocked this turn.
+________________
+
+
+009-Expert Planning
+Action Card
+2
+If you control a Smart character, draw 2 cards.
+________________
+
+
+010-Blink and You'll Miss It
+Action Card
+2
+A Fast character you control deals damage to the defending player equal to its Power, even if blocked.
+________________
+
+
+011-Law of Nature
+Action Card
+2
+Choose:
+If you control a Brave character, add a Cowardly character from your deck to your hand.
+If you control a Cowardly character, add a Brave character from your deck to your hand.
+________________
+
+
+012-Body Guard
+Reaction Card
+2
+A Tough character you control may block this turn even if it’s tapped or exhausted.
+________________
+
+
+013-Over-Power
+Action Card
+X
+A Strong character you control gets +X Power until end of turn.
+________________
+089-Core Energy
+Energy
+This card is used as 1 Core Energy.
+________________
+
+
+090-Core Health
+Health
+This card is used as 1 Core Health.
+014-Max Caulfield
+Core Character
+Smart
+Cost 2
+Generates 1
+1/2
+Focus - (Tap): Look at the top card of your deck and either add it to your hand or discard it.
+“I’m so glad you’re my partner in crime.”
+________________
+
+
+015-Chloe Price
+Core Character
+Brave
+Cost 2
+Generates 0
+2/2
+Everybody Lies - (Tap): Look at a random card in your opponent’s hand, then, if it is an Action Card, discard that card.
+“As long as you’re my partner in time.”
+________________
+
+
+016-Frank Bowers
+Core Character
+Tough
+Cost 3
+Generates 2
+3/2
+Good Man - (Tap): Discard a card, then add 1 Life is Strange series Action or Reaction card from your deck to your hand.
+“I WAS EATING THOSE BEANS!”
+________________
+
+
+017-Max Caulfield (Adult)
+Character Form
+Smart
+Cost 3
+Generates 2
+4/4
+Form of Max Caulfield
+Photo Jump - (Tap): If a Brave character was defeated last turn, play 1 fallen Brave character from your discard pile to your board untapped, but defeat it at the end of your turn.
+“I’m letting my personality shine.”
+________________
+
+
+018-Chloe Price (Ariel)
+Character Form
+Brave
+Cost 3
+Generates 1
+4/3
+Form of Chloe Price
+Off the Top - (Tap): Remove 1 of your discarded Action cards from play, then use that card’s effect, if possible. You can only use Off the Top once while this card is in play.
+Costar - (Untap): If you do not control a Rachel Amber card, add 1 Rachel Amber card from your deck to your hand.
+“I come to answer thy best pleasure.”
+________________
+
+
+019-Rachel Amber
+Core Character
+Tough
+Cost 2
+Generates 1
+1/2
+Trust - This card gains +2 Power and Defense if you control a Chloe Price card.
+“Don't you just feel like everything's possible?”
+________________
+
+
+020-Rewind Time
+3
+Reaction Card
+If you control a Max Caulfield card, undo your opponent’s last action (they still pay the cost).
+________________
+
+
+021-Polarized
+7
+Action Card
+Choose:
+Return all of your fallen characters to your hand.
+Defeat all character forms your opponent controls.
+022-Light Yagami
+Core Character
+Cunning
+Cost 1
+Generates 1
+1/2
+A+ Student - (Snap): Return Light Yagami to your hand.
+“Humans aren’t perfect.”
+________________
+
+
+023-L Lawliet
+Core Character
+Smart
+Cost 3
+Generates 2
+1/3
+Confinement - (Snap): Choose an attacking character. It doesn’t deal damage this turn.
+“An eye for an eye my friend.”
+________________
+
+
+024-Misa Amane
+Core Character
+Brave
+Cost 2
+Generates 1
+2/2
+Devotion - If a Cunning character you control would be defeated, defeat Misa Amane instead.
+“What a beautiful way to kill.”
+________________
+
+
+025-Light Yagami and Ryuk
+Character Form
+Cunning
+Cost 6
+Generates 3
+6/5
+Form of Light Yagami
+When you play this card, defeat all other characters you control.
+Shinigami Eyes - (Tap): Look at your opponent's hand and choose one card. That card cannot be used until your next turn.
+“I am justice. I protect the innocent and those who fear evil.”
+________________
+026-The Death Note
+Action Card
+3
+If you control a Light Yagami card, defeat a character your opponent controls.
+________________
+
+
+027-Rewritten
+Reaction Card
+4
+Return a character to its owner's hand. If it's a Character Form, it returns as its Core Character instead.
+________________
+
+
+028-In My New World
+Action Card
+4
+If you control a Light Yagami card and have a “The Death Note” in your discard pile, defeat all characters your opponent controls with 3 or less Power.
+029-Ruby Rose
+Core Character
+Fast
+Cost 2
+Generates 1
+2/2
+Scythe Form - (Tap): Deal 2 damage to a character your opponent controls.
+Sniper Form - If an opponent's character attacks you, this character deals 1 damage to it before damage is dealt.
+“Are you... robbing me?”
+________________
+
+
+030-Jaune Arc
+Core Character
+Cowardly
+Cost 2
+Generates 1
+2/3
+Aura Share — (Snap): Another character you control gains +2 Defense until end of turn.
+“Short, sweet, rolls off the tongue, ladies love it.”
+________________
+
+
+031-Cinder Fall
+Core Character
+Cunning
+Cost 3
+Generates 2
+3/3
+Scorch - (Tap): Discard the top card of your opponent’s deck.
+“Do not miss what happens next.”
+________________
+
+
+032-Neopolitan
+Core Character
+Cunning
+Cost 1
+Generates 0
+0/2
+Illusory - When a character you control would take damage, Neopolitan takes that damage instead.
+“...”
+________________
+033-Ozpin
+Core Character
+Cunning
+Cost 3
+Generates 1
+2/3
+Forever Fall - When this card is defeated, shuffle it back into your deck, then add a character with cost 3 from your deck to your hand, except Ozpin.
+“It's funny then, that as common as fear is... we so easily underestimate its power.”
+________________
+
+
+034-Ruby Rose (Silver Eyed)
+Character Form
+Fast
+Cost 4
+Generates 2
+3/4
+Form of Ruby Rose
+Silver Eyes - (Snap): Your opponent’s characters lose 2 Power until the end of this turn. Any characters whose Power becomes 0 from this effect are defeated.
+“What happens if I choose me?”
+________________
+
+
+035-The Rusted Knight
+Character Form
+Brave
+Cost 5
+Generates 2
+3/5
+Form of Jaune Arc
+Still Standing - If this character would be defeated, it survives with 1 Defense instead. This ability can only be used once per game.
+“Team RWBY… you finally made it.”
+________________
+
+
+036-Combat Ready
+2
+Choose a character you control. It gains +1 Power and +1 Defense until end of turn. If it's a RWBY series character, it gains +2 Power and +2 Defense instead.
+________________
+
+
+037-The Long Memory
+4
+Action Card
+If you control an Oz- character, deal damage equal to 20 minus your current Core Health, divided as you choose among any number of characters your opponent controls. 
+________________
+
+
+038-Dust Shopping
+3
+Add a RWBY series card from your deck to your hand.
+039-Yuji Itadori
+Core Character
+Strong
+Cost 3
+Generates 1
+3/4
+Divergent Fist - If this card attacks an opponent’s character and defeats it, deal 1 damage to your opponent’s Core Health.
+“Oppappi!”
+________________
+
+
+040-Aoi Todo
+Core Character
+Smart
+Cost 3
+Generates 1
+3/3
+Boogie Woogie - (Tap): Give control of Aoi Todo to your opponent. Take control of one character your opponent controls.
+“Now, let’s start cooking!”
+________________
+
+
+041-Hana Kurusu
+Core Character
+Brave
+Cost 3
+Generates 1
+3/4
+Technique Extinguishment - (Tap): Choose an opponent’s character, it loses its abilities until Hana Kurusu is defeated.
+"O' Light. O' all-purifying light. Erase his sin, guilt, and sorrow. And guide him."
+________________
+
+
+042-Toji Fushiguro
+Core Character
+Fast
+Cost 3
+Generates 2
+4/4
+“But you guys, with all your blessed talents, lost to a monkey like me who can’t even use Jujutsu.”
+________________
+
+
+043-Mahito
+Core Character
+Cunning
+Cost 2
+Generates 1
+1/1
+Soul Manipulation - (Tap): Remove 1 of your fallen Core Characters 
+from play, then Mahito copies that character’s stats and abilities.
+“Do you believe human beings have hearts?”
+________________
+
+
+044-Ryomen Sukuna (Vessel)
+Character Form
+Strong
+Cost 8
+Generates 3
+5/6
+Form of Yuji Itadori
+Dismantle - (Tap): Deal 4 damage to a character your opponent controls. If that character is defeated this way, this character is untapped. Dismantle can only be used once per turn.
+“I knew it! The light feels best in the flesh!”
+________________
+
+
+045-Enchain
+3
+Action Card
+Formify “Ryomen Sukuna (Vessel)” from your hand or deck onto a character you control. At the end of your turn, if you control “Ryomen Sukuna (Vessel)”, return it to its Core Character and shuffle it into your deck.
+________________
+
+
+046-Black Flash
+3
+Action Card
+A Strong character you control deals damage equal to its Power to a character your opponent controls.
+________________
+
+
+047-Jacob’s Ladder
+5
+Action Card
+If you control a Jujutsu Kaisen series character, defeat a character your opponent controls. This effect can't be prevented or countered. Remove that character from play instead of sending it to the discard pile.
+048-Eren Yeager
+Core Character
+Tough
+Cost 2
+Generates 1
+ Yeager
+Core Character
+Tough
+Cost 2
+Generates 1
+1/2
+Unshakeable - If this card is defeated, resurrect this fallen card tapped. You can only use Unshakeable once per game.
+“But that makes us just like… Just like cattle!”
+________________
+049-Reiner Braun
+Core Character
+Tough
+Cost 2
+Generates 1
+1/2
+“You’re a warrior, aren’t you?”
+Stand Back - (Snap): A character you control gains 2 defense until the end of this turn.
+________________
+
+
+050-Commander Erwin
+Core Character
+Brave
+Cost 3
+Generates 1
+1/1
+Rage - This card gains +1 power and defense for each of your fallen Attack on Titan series characters.
+“What about their lives, were they meaningless? They were not!”
+________________
+
+
+051-Jean Kirstein
+Core Character
+Cowardly
+Cost 1
+Generates 0
+2/1
+“Humanity doesn’t stand a chance against the titans.”
+________________
+
+
+052-Levi Ackerman
+Core Character
+Fast
+Cost 3
+Generates 1
+3/3
+Blitz - When this card defeats another character by battle, it gains +1 power.
+“I choose the hell of humans killing each other over the hell of being eaten.”
+________________
+
+
+053-The Attack Titan
+Character Form
+Strong
+Cost 4
+Generates 2
+3/5
+Form of Eren Yeager
+Frenzy - This card can attack twice before being exhausted.
+“OUUUURAUUGHH!!!”
+________________
+
+
+054-The Armored Titan
+Character Form
+Tough
+Cost 4
+Generates 2
+2/5
+Form of Reiner Braun
+Consciousness Transfer - If this card would be defeated, it returns as Reiner Braun.
+________________
+
+
+055-The Courageous and Anguished
+1
+Action Card
+Add one of your fallen Attack on Titan series characters to your hand.
+056-Erica Slaughter
+Core Character
+Tough
+Cost 3
+Generates 1
+2/3
+Cut Down - (Tap): Deal 3 damage to a character your opponent controls with 3 or greater power.
+“I want to know what you saw.”
+________________
+
+
+057-James
+Core Character
+Cowardly
+Cost 1
+Generates 0
+1/2
+Hide - When a character you control is attacked, deal 1 damage to the attacking character.
+“Can I help?”
+________________
+
+
+058-Tommy Mahoney
+Core Character
+Brave
+Cost 2
+Generates 1
+2/2
+Take the Blame - (Snap): If a character you control would be defeated, Tommy Mahoney is defeated instead. If Tommy Mahoney is defeated this way, gain 2 Core Health.
+“I'm sorry, Mom. I'm sorry I couldn't protect her.”
+________________
+
+
+059-Erica Slaughter (Black Mask)
+Character Form
+Tough
+Cost 5
+Generates 2
+4/6
+Form of Erica Slaughter
+One More Scar - (Tap): Deal 4 damage to a character your opponent controls. Whenever this character defeats a character, you lose 1 Core Health.
+“I’m going to kill it.”
+________________
+
+
+060-Don’t Look
+2
+Action Card
+A SIKTC series character you control can't be blocked or targeted by your opponent's cards until your next turn.
+________________
+
+
+061-It’s Already Here
+2
+Reaction Card
+If an opponent's character attacks you, that character loses all of its abilities until the end of their next turn.
+062-Tony Stark
+Core Character
+Smart
+Cost 1
+Generates 1
+1/2
+Box of Scraps - (Tap): Add an A.P.P.S. card from your deck to your hand.
+“Sometimes you gotta run before you can walk.”
+________________
+
+
+063-Captain America (Steve Rogers)
+Core Character
+Brave
+Cost 2
+Generates 1
+2/3
+First Avenger - All of your other Marvel series characters gain +1 defense.
+“I can do this all day.”
+________________
+
+
+064-Luke Cage
+Core Character
+Strong
+Cost 2
+Generates 1
+3/3
+Unbreakable Skin - The first time this character would take damage, it does not.
+“Sweet Christmas!”
+________________
+
+
+065-Blue Marvel
+Core Character
+Tough
+Cost 4
+Generates 2
+2/5
+Quantum Strength - This character deals damage equal to its Defense instead of its Power.
+“The impossible is where I like to start.”
+________________
+
+
+066-Doctor Strange
+Core Character
+Smart
+Cost 3
+Generates 1
+1/3
+Master of Mystics - (Tap): Add a Marvel series Reaction card from your deck to your hand.
+“I fight those I can win. And make sure the ones I can't win are worth dying for.”
+________________
+
+
+067-Apocalypse
+Core Character
+Strong
+Cost 5
+Generates 2
+5/4
+Survival of the Fittest — (Tap): Defeat a character you control with the lowest power and gain Core Energy equal to that character's cost.
+“Heroes die. Brave hearts break. Paradise lost.”
+________________
+
+
+068-Iron Man Mk. 22
+Character Form
+Fast
+Cost 3
+Generates 2
+3/3
+Form of Tony Stark
+Hot Rod - This character can’t be blocked.
+“You're right, we do need back up.”
+________________
+
+
+069-Iron Man Mk. 38
+Character Form
+Strong
+Cost 5
+Generates 2
+3/6
+Form of Tony Stark
+Igor - (Tap): Prevent all damage a character you control would take this turn.
+“Jarvis! Get Igor to steady this thing!”
+________________
+
+
+070-A.P.P.S
+X
+Action Card
+Formify an Iron Man Character Form from your deck or hand onto a Tony Stark character you control. This card costs X, where X is the energy requirement of the Character Form card you play.
+________________
+
+
+071-Assemble!
+3
+Action Card
+Add a Marvel series character from your deck to your hand.
+________________
+
+
+072-Blue Might
+2
+Reaction Card
+When an opponent’s character attacks a Blue Marvel you control, Blue Marvel gains defense equal to the attacking character’s power.
+________________
+
+
+073-Hosts of Hoggoth
+2
+Reaction Card
+If you control a Doctor Strange character, counter an Action or Reaction card your opponent plays. That card doesn't resolve and goes to their discard pile.
+074-Sans
+Core Character
+Fast
+Costs 3
+Generates 1
+0/4
+While Sans is on your board, you can play Undertale series Action Cards from your hand at any point during either player’s turn.
+Last Breath - When this card is defeated, resurrect it with 1 defense, then add an Action Card from your discard pile to your hand. You can only use Last Breath once per game.
+“what can i say that will change the mind of a being like you...?”
+________________
+
+
+075-Alphys
+Core Character
+Cowardly
+Cost 2
+Generates 1
+2/3
+Passionate - Brave characters you control gain +1 power.
+“B-but... Somehow, I know you can do it!!”
+________________
+
+
+076-Undyne
+Core Character
+Brave
+Cost 4
+Generates 2
+4/3
+Unbreakable Determination - If this card is attacked, at the end of the turn, add “Undyne (True Hero)” from your deck to your hand.
+“If you got past ME, you can do ANYTHING!”
+________________
+
+
+077-Undyne (True Hero)
+Character Form
+Brave
+Cost 3
+Generates 2
+5/4
+Form of Undyne
+Spear of Justice - (Tap): Deal 2 damage to all characters your opponent controls.
+“I, UNDYNE, will strike you down!!”
+________________
+
+
+078-Gaster Blaster
+6
+Action Card
+Deal 4 damage to a character your opponent controls. This card costs 5 Core Energy if you control an Undertale series character.
+________________
+
+
+079-Strongest Attack
+1
+Action Card
+Flip a coin. If heads, deal 2 damage to a character your opponent controls. If tails, exhaust a character you control.
+________________
+
+
+080-False Mercy
+3
+Action Card
+Choose a character your opponent controls. The next time it attacks, it is defeated.
+081-Dante
+Core Character
+Strong
+Cost 3
+Generates 1
+3/3
+Style Switch - (Tap): Choose one, then untap this card:
+This character gets +1 Power until your next turn
+This character gets +1 Defense until your next turn
+This character can't be blocked until your next turn.
+You can only use Style Switch once per turn.
+“Let's rock, baby!”
+________________
+
+
+082-Nero
+Core Character
+Tough
+Cost 2
+Generates 1
+2/3
+Devil Bringer - (Tap): This card gains power equal to the power of one of your opponent’s characters. You can only use Devil Bringer once while Nero is in play.
+“Shall we dance?”
+________________
+
+
+083-Vergil
+Core Character
+Cunning
+Cost 2
+Generates 1
+2/2
+Judgement Cut - (Snap): If this character would be attacked, return it to the hand, then deal damage equal to its Power to the attacking character.
+“Might controls everything. And without strength you cannot protect anything. Let alone yourself.”
+________________
+
+
+084-Kyrie
+Core Character
+Cowardly
+Cost 1
+Generates 0
+0/2
+Come Home Safe - While Kyrie is fallen, you can pay 1 Core Energy to prevent a character you control from taking damage. You can only use Come Home Safe once per turn.
+“You always know which path is right, and which is wrong. There's no need to doubt yourself.”
+________________
+
+
+085-Dante (Sin Devil Trigger)
+Character Form
+Strong
+Cost 6
+Generates 2
+4/5
+Form of Dante
+Sin Devil Trigger - While this character is on your board, whenever a character you control would be defeated, you may pay 3 Core Energy to prevent it instead.
+“You've been chasing this for an eternity... and it's nothing but useless shit.”
+________________
+
+
+086-Vergil (Devil Trigger)
+Character Form
+Cunning
+Cost 6
+Generates 2
+4/5
+Form of Vergil
+Teleport - Choose a character your opponent controls. Remove it from play until the start of your next turn.
+“You will not forget this devil's power! You are not worthy as my opponent!”
+________________
+
+
+087-Trigger
+X
+Action Card
+Formify a Devil Trigger Character Form from your deck or hand onto a character you control. This card costs X, where X is the energy requirement of the Character Form card you play.
+________________
+
+
+088-Rebellion
+Action Card
+3
+A Devil May Cry series character you control permanently gains +1 power. It can only take damage from battle.

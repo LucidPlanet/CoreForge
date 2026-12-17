@@ -1,0 +1,599 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Flame, Lock, Plus, Shield, Sparkles, Swords, ZoomIn } from 'lucide-react';
+import { CardVisual } from '@/src/components/CardVisual';
+import { getCardById } from '@/src/data/cardCatalog';
+import { CARD_BACK_IMAGE_URL, STAT_TOKEN_IMAGE_MAP, decomposeStatTokens } from '@/src/data/cardImages';
+import {
+  areAbilitiesNegated,
+  getEffectiveDefense,
+  getEffectivePower,
+  getRemainingDefense,
+} from '@/src/engine/effects';
+import { isReactionActivatable } from '@/src/engine/reducer';
+import {
+  BoardCharacter,
+  CardId,
+  GameState,
+  PlayerId,
+  SetCard,
+} from '@/src/engine/types';
+
+interface CharacterSlotProps {
+  state: GameState;
+  ownerId: PlayerId;
+  char?: BoardCharacter;
+  tone: 'player' | 'cpu';
+  isLegalTarget?: boolean;
+  isSelectedAttacker?: boolean;
+  isPendingBlocker?: boolean;
+  isSelectedAsBlockerSource?: boolean;
+  attackBadgeNumber?: number;
+  blockerCount?: number;
+  blockingBadgeNumber?: number;
+  canClick?: boolean;
+  hintLabel?: string;
+  canPlaceHere?: boolean;
+  placeLabel?: string;
+  onPlaceHere?: () => void;
+  onDropCard?: () => void;
+  onClick?: () => void;
+  onHoverCard?: (cardId: CardId | null) => void;
+}
+
+export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
+  state,
+  char,
+  tone,
+  isLegalTarget = false,
+  isSelectedAttacker = false,
+  isPendingBlocker = false,
+  isSelectedAsBlockerSource = false,
+  attackBadgeNumber,
+  blockerCount = 0,
+  blockingBadgeNumber,
+  canClick = false,
+  hintLabel,
+  canPlaceHere = false,
+  placeLabel = 'Place Here',
+  onPlaceHere,
+  onDropCard,
+  onClick,
+  onHoverCard,
+}) => {
+  const [isDragOver, setIsDragOver] = useState(false);
+  const prevInstanceIdRef = useRef<string | undefined>(char?.instanceId);
+  const prevDmgRef = useRef<number>(char?.currentDamage ?? 0);
+  const damageTimerRef = useRef<number | null>(null);
+  const [damageDelta, setDamageDelta] = useState<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+        damageTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const nextInstanceId = char?.instanceId;
+    const curr = char?.currentDamage ?? 0;
+
+    if (nextInstanceId !== prevInstanceIdRef.current) {
+      prevInstanceIdRef.current = nextInstanceId;
+      prevDmgRef.current = curr;
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+        damageTimerRef.current = null;
+      }
+      setDamageDelta(null);
+      return;
+    }
+
+    const diff = curr - prevDmgRef.current;
+    prevDmgRef.current = curr;
+
+    if (char && diff > 0) {
+      setDamageDelta(diff);
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+      }
+      damageTimerRef.current = window.setTimeout(() => {
+        damageTimerRef.current = null;
+        setDamageDelta(null);
+      }, 950);
+    } else if (!char || curr === 0) {
+      if (damageTimerRef.current !== null) {
+        window.clearTimeout(damageTimerRef.current);
+        damageTimerRef.current = null;
+      }
+      setDamageDelta(null);
+    }
+  }, [char?.instanceId, char?.currentDamage]);
+
+  useEffect(() => {
+    if (!canPlaceHere) setIsDragOver(false);
+  }, [canPlaceHere]);
+
+  const emptyBorder =
+    tone === 'player'
+      ? 'border-sky-500/35 bg-[#062030]/60 text-sky-300/45'
+      : 'border-rose-500/35 bg-[#240b16]/60 text-rose-300/45';
+
+  if (!char) {
+    if (canPlaceHere) {
+      return (
+        <motion.button
+          type="button"
+          onClick={onPlaceHere}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (!isDragOver) setIsDragOver(true);
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            onDropCard?.();
+          }}
+          animate={{ scale: isDragOver ? 1.05 : 1 }}
+          transition={{ type: 'spring', stiffness: 450, damping: 26 }}
+          className={`flex aspect-[5/7] w-full flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-emerald-400 cursor-pointer ${
+            isDragOver
+              ? 'border-emerald-300 bg-emerald-500/25 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.5)]'
+              : 'border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 shadow-[0_0_14px_rgba(52,211,153,0.22)] animate-pulse'
+          }`}
+          title={`Click or drop card here to place in this Character zone`}
+        >
+          <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
+          <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider leading-tight">
+            {isDragOver ? 'Drop Card' : placeLabel}
+          </span>
+        </motion.button>
+      );
+    }
+
+    return (
+      <div
+        className={`flex aspect-[5/7] w-full items-center justify-center rounded-lg border-2 border-dashed p-1 text-center ${emptyBorder}`}
+      >
+        <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-widest select-none">
+          Character
+        </span>
+      </div>
+    );
+  }
+
+  const card = getCardById(char.cardId);
+  if (!card) return null;
+
+  const effPower = getEffectivePower(state, char);
+  const effDef = getEffectiveDefense(state, char);
+  const remDef = getRemainingDefense(state, char);
+  const basePower = char.copiedPower ?? card.power ?? 0;
+  const baseDef = char.copiedDefense ?? card.defense ?? 0;
+  const powerDelta = effPower - basePower;
+  const defenseDelta = effDef - baseDef;
+  const statTokens = decomposeStatTokens(powerDelta, defenseDelta);
+  const visibleTokens = statTokens.slice(0, 5);
+  const extraTokenCount = Math.max(0, statTokens.length - 5);
+  const silenced = areAbilitiesNegated(state, char);
+  const statsChanged = effPower !== basePower || remDef !== baseDef || effDef !== baseDef;
+
+  const attackEntry = state.pendingAttack.find(
+    (a) =>
+      a.attackerInstanceId === char.instanceId ||
+      a.blockerInstanceIds.includes(char.instanceId)
+  );
+  const isAttacking = attackEntry?.attackerInstanceId === char.instanceId;
+  const isBlocking = Boolean(attackEntry?.blockerInstanceIds.includes(char.instanceId));
+
+  const ringClass = isLegalTarget
+    ? 'ring-2 ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.45)] cursor-pointer'
+    : isSelectedAttacker || isAttacking
+      ? 'ring-2 ring-rose-400 shadow-[0_0_14px_rgba(251,113,133,0.4)]'
+      : isSelectedAsBlockerSource || isBlocking || isPendingBlocker
+        ? 'ring-2 ring-sky-400 shadow-[0_0_14px_rgba(56,189,248,0.4)]'
+        : canClick
+          ? 'hover:ring-2 hover:ring-sky-400/80 cursor-pointer'
+          : '';
+
+  const combatYOffset = isAttacking
+    ? tone === 'player'
+      ? -6
+      : 6
+    : isBlocking
+      ? tone === 'player'
+        ? -3
+        : 3
+      : 0;
+
+  const hideExhaustedDuringCombat =
+    isAttacking &&
+    (state.phase === 'COMBAT_DECLARE_ATTACKERS' || state.phase === 'COMBAT_DECLARE_BLOCKERS');
+  const showExhausted = char.exhausted && !char.tapped && !hideExhaustedDuringCombat;
+
+  return (
+    <motion.div
+      key={char.instanceId}
+      role={onClick ? 'button' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
+      onMouseEnter={() => onHoverCard?.(char.cardId)}
+      onPointerEnter={() => onHoverCard?.(char.cardId)}
+      onMouseLeave={() => onHoverCard?.(null)}
+      initial={{ opacity: 0, scale: 0.84, y: tone === 'player' ? 16 : -16 }}
+      animate={{
+        opacity: 1,
+        scale: 1,
+        y: combatYOffset,
+        x: damageDelta !== null ? [0, -4, 4, -2, 0] : 0,
+      }}
+      whileHover={canClick || isLegalTarget ? { y: combatYOffset - 2, scale: 1.02 } : undefined}
+      whileTap={onClick ? { scale: 0.97 } : undefined}
+      transition={{
+        default: { type: 'spring', stiffness: 420, damping: 26 },
+        x: { type: 'tween', duration: 0.28, ease: 'easeInOut' },
+      }}
+      className={`group relative aspect-[5/7] w-full rounded-lg select-none focus-visible:outline-2 focus-visible:outline-sky-400 ${
+        canClick || isLegalTarget ? 'cursor-pointer' : 'cursor-default'
+      } ${ringClass}`}
+      title={`${card.name} — Power ${effPower} / Defense ${remDef}/${effDef}${
+        char.tapped ? ' (Tapped)' : ''
+      }${showExhausted ? ' (Exhausted)' : ''}`}
+    >
+      <CardVisual
+        card={card}
+        tapped={char.tapped}
+        rotated180={tone === 'cpu'}
+        dimmed={showExhausted}
+        size="sm"
+      />
+
+      {/* Floating Damage Hit Feedback */}
+      <AnimatePresence>
+        {damageDelta !== null && (
+          <motion.span
+            initial={{ opacity: 0, scale: 0.7, y: 4 }}
+            animate={{ opacity: 1, scale: 1.15, y: -14 }}
+            exit={{ opacity: 0, scale: 0.9, y: -24 }}
+            transition={{ duration: 0.35 }}
+            className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded-full border border-rose-400/70 bg-rose-600/95 px-2 py-0.5 font-mono text-xs font-extrabold text-white shadow-lg tabular-nums"
+          >
+            -{damageDelta}
+          </motion.span>
+        )}
+      </AnimatePresence>
+
+      {/* Top status badges */}
+      <div className="pointer-events-none absolute top-1 inset-x-1 flex flex-wrap items-center justify-between gap-1">
+        {char.tapped && (
+          <span className="rounded bg-slate-950/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-200 border border-white/15">
+            Tapped
+          </span>
+        )}
+        {showExhausted && (
+          <span className="rounded bg-slate-950/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-300 border border-white/15">
+            Exhausted
+          </span>
+        )}
+        {isAttacking && (
+          <span className="inline-flex items-center gap-0.5 rounded bg-rose-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
+            <Swords className="h-2.5 w-2.5" />
+            Atk{attackBadgeNumber ? ` #${attackBadgeNumber}` : ''}
+          </span>
+        )}
+        {isAttacking && blockerCount > 0 && (
+          <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
+            <Shield className="h-2.5 w-2.5" />
+            {blockerCount}
+          </span>
+        )}
+        {isBlocking && (
+          <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
+            <Shield className="h-2.5 w-2.5" />
+            Blk{blockingBadgeNumber ? ` → #${blockingBadgeNumber}` : ''}
+          </span>
+        )}
+        {char.blinkDirectDamageActive && (
+          <span className="inline-flex items-center gap-0.5 rounded bg-indigo-600/95 px-1 py-0.5 text-[9px] font-bold text-white">
+            <Flame className="h-2.5 w-2.5" />
+            Blink
+          </span>
+        )}
+        {char.trappedByFalseMercy && (
+          <span className="rounded bg-rose-900/95 px-1 py-0.5 text-[9px] font-bold text-rose-100">
+            Trapped
+          </span>
+        )}
+        {silenced && (
+          <span className="inline-flex items-center gap-0.5 rounded bg-slate-900/95 px-1 py-0.5 text-[9px] font-bold text-rose-300 border border-rose-400/40">
+            <Lock className="h-2.5 w-2.5" />
+          </span>
+        )}
+      </div>
+
+      {/* Stacked Physical Stat Modifier Tokens */}
+      {visibleTokens.length > 0 && (
+        <div
+          className="pointer-events-none absolute bottom-6 left-1 z-10 flex items-center"
+          aria-label={`Stat tokens: ${statTokens.join(', ')}`}
+        >
+          {visibleTokens.map((tokenKey, idx) => (
+            <motion.img
+              key={`${tokenKey}_${idx}`}
+              initial={{ scale: 0.4, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 460, damping: 22 }}
+              src={STAT_TOKEN_IMAGE_MAP[tokenKey]}
+              alt={tokenKey}
+              className={`h-5 w-5 sm:h-6 sm:w-6 rounded-full object-contain shadow-[0_2px_4px_rgba(0,0,0,0.8)] ring-1 ring-slate-950/90 ${
+                idx > 0 ? '-ml-2.5 sm:-ml-3' : ''
+              } ${idx % 2 === 1 ? '-translate-y-0.5' : 'translate-y-0'}`}
+            />
+          ))}
+          {extraTokenCount > 0 && (
+            <span className="-ml-1.5 rounded-full border border-white/20 bg-slate-950/95 px-1 py-0.2 font-mono text-[8px] font-bold text-white shadow tabular-nums">
+              +{extraTokenCount}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Live Power / Remaining Defense Pill */}
+      <div className="pointer-events-none absolute bottom-1 inset-x-1 flex items-center justify-between gap-1">
+        {hintLabel ? (
+          <span className="rounded bg-emerald-500/95 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 truncate">
+            {hintLabel}
+          </span>
+        ) : (
+          <span />
+        )}
+        <span
+          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums border ${
+            statsChanged
+              ? 'bg-slate-950/95 text-white border-sky-400/60'
+              : 'bg-slate-950/85 text-slate-100 border-white/15'
+          }`}
+        >
+          <span className="text-rose-300">{effPower}</span>
+          <span className="text-slate-400">/</span>
+          <span className={remDef < effDef ? 'text-orange-300' : 'text-emerald-300'}>
+            {remDef}
+          </span>
+        </span>
+      </div>
+    </motion.div>
+  );
+};
+
+interface SetSlotProps {
+  state: GameState;
+  ownerId: PlayerId;
+  viewerId: PlayerId;
+  setCard?: SetCard;
+  resolvingCardId?: CardId | null;
+  tone: 'player' | 'cpu';
+  canPlaceHere?: boolean;
+  placeLabel?: string;
+  onPlaceHere?: () => void;
+  onDropCard?: () => void;
+  onActivate?: (setCard: SetCard) => void;
+  onInspectCard?: (cardId: CardId) => void;
+  onHoverCard?: (cardId: CardId | null) => void;
+}
+
+export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
+  state,
+  ownerId,
+  viewerId,
+  setCard,
+  resolvingCardId,
+  tone,
+  canPlaceHere = false,
+  placeLabel = 'Set / Play',
+  onPlaceHere,
+  onDropCard,
+  onActivate,
+  onInspectCard,
+  onHoverCard,
+}) => {
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  useEffect(() => {
+    if (!canPlaceHere) setIsDragOver(false);
+  }, [canPlaceHere]);
+
+  const emptyBorder =
+    tone === 'player'
+      ? 'border-sky-500/35 bg-[#062030]/60 text-sky-300/45'
+      : 'border-rose-500/35 bg-[#240b16]/60 text-rose-300/45';
+
+  if (resolvingCardId && !setCard) {
+    const resolvingCard = getCardById(resolvingCardId);
+    if (resolvingCard) {
+      return (
+        <motion.button
+          key={`resolving_${resolvingCard.id}`}
+          type="button"
+          onClick={() => onInspectCard?.(resolvingCard.id)}
+          initial={{ opacity: 0, scale: 0.86, y: tone === 'player' ? 12 : -12 }}
+          animate={{ opacity: 1, scale: 1.03, y: 0 }}
+          transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+          onMouseEnter={() => onHoverCard?.(resolvingCard.id)}
+          onMouseLeave={() => onHoverCard?.(null)}
+          className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer"
+          title={`${resolvingCard.name} — Click to zoom`}
+        >
+          <CardVisual card={resolvingCard} rotated180={tone === 'cpu'} size="sm" />
+          <span className="absolute bottom-1 inset-x-1 rounded bg-sky-500/95 px-1 py-0.5 text-center text-[9px] font-bold text-slate-950">
+            Resolving
+          </span>
+        </motion.button>
+      );
+    }
+  }
+
+  if (!setCard) {
+    if (canPlaceHere) {
+      return (
+        <motion.button
+          type="button"
+          onClick={onPlaceHere}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (!isDragOver) setIsDragOver(true);
+          }}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            onDropCard?.();
+          }}
+          animate={{ scale: isDragOver ? 1.05 : 1 }}
+          transition={{ type: 'spring', stiffness: 450, damping: 26 }}
+          className={`flex aspect-[5/7] w-full flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 cursor-pointer ${
+            isDragOver
+              ? 'border-sky-300 bg-sky-500/25 text-white shadow-[0_0_20px_rgba(56,189,248,0.5)]'
+              : 'border-sky-400/75 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20 shadow-[0_0_14px_rgba(56,189,248,0.22)] animate-pulse'
+          }`}
+          title="Click or drop card here to place in this Action/Reaction zone"
+        >
+          <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
+          <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider leading-tight">
+            {isDragOver ? 'Drop Card' : placeLabel}
+          </span>
+        </motion.button>
+      );
+    }
+
+    return (
+      <div
+        className={`flex aspect-[5/7] w-full flex-col items-center justify-center rounded-lg border-2 border-dashed p-1 text-center ${emptyBorder}`}
+      >
+        <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider select-none leading-tight">
+          Action / Reaction
+        </span>
+      </div>
+    );
+  }
+
+  const isOwn = ownerId === viewerId;
+  const card = getCardById(setCard.cardId);
+
+  if (!isOwn) {
+    return (
+      <motion.div
+        key={setCard.instanceId}
+        initial={{ opacity: 0, scale: 0.88, y: -10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+        className="relative aspect-[5/7] w-full overflow-hidden rounded-lg border border-rose-500/30 shadow"
+        title={`Face-down Set card (Turn ${setCard.turnSet})`}
+      >
+        <img
+          src={CARD_BACK_IMAGE_URL}
+          alt="Opponent face-down Set card"
+          className="h-full w-full object-cover rotate-180"
+        />
+      </motion.div>
+    );
+  }
+
+  if (!card) return null;
+
+  const activatable = isReactionActivatable(state, ownerId, setCard);
+  const readyNextTurn = setCard.turnSet >= state.turnNumber;
+
+  return (
+    <motion.div
+      key={setCard.instanceId}
+      onMouseEnter={() => onHoverCard?.(setCard.cardId)}
+      onMouseLeave={() => onHoverCard?.(null)}
+      initial={{ opacity: 0, scale: 0.88, y: 12 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      whileHover={{ y: -2, scale: 1.03 }}
+      transition={{ type: 'spring', stiffness: 400, damping: 26 }}
+      className={`group relative aspect-[5/7] w-full rounded-lg ${
+        activatable
+          ? 'ring-2 ring-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.45)]'
+          : 'hover:ring-2 hover:ring-sky-400/80'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          if (activatable) {
+            onActivate?.(setCard);
+          } else {
+            onInspectCard?.(setCard.cardId);
+          }
+        }}
+        className="block h-full w-full cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-sky-400"
+        title={`${card.name} (Set Turn ${setCard.turnSet})${
+          activatable
+            ? ' — Click to activate! (Or click top-right icon to zoom)'
+            : readyNextTurn
+              ? ' — Ready next turn · Click to zoom'
+              : ' — Waiting for trigger · Click to zoom'
+        }`}
+      >
+        {/* Hidden cards always show card back on the table! */}
+        <CardVisual card={card} faceDown={true} size="sm" />
+      </button>
+
+      {/* Always-available Zoom Button for own Set cards */}
+      {onInspectCard && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onInspectCard(setCard.cardId);
+          }}
+          className="absolute right-1 top-1 z-20 flex h-5 w-5 items-center justify-center rounded-md border border-sky-400/50 bg-[#041520]/90 text-sky-200 opacity-85 shadow transition-opacity hover:border-sky-300 hover:bg-sky-500 hover:text-slate-950 group-hover:opacity-100"
+          title={`Inspect ${card.name}`}
+          aria-label={`Inspect ${card.name}`}
+        >
+          <ZoomIn className="h-3 w-3" />
+        </button>
+      )}
+
+      <div className="pointer-events-none absolute inset-x-1 bottom-1 flex flex-col items-center gap-0.5">
+        <span className="truncate max-w-full rounded bg-slate-950/90 px-1.5 py-0.5 text-[8px] font-semibold text-sky-100 border border-white/15">
+          {card.name}
+        </span>
+        {activatable ? (
+          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1.5 py-0.5 text-[8px] font-bold uppercase text-slate-950">
+            <Sparkles className="h-2.5 w-2.5" />
+            Activate
+          </span>
+        ) : readyNextTurn ? (
+          <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[8px] text-slate-300">
+            Next Turn
+          </span>
+        ) : null}
+      </div>
+    </motion.div>
+  );
+};

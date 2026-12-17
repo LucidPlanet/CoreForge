@@ -1,0 +1,2569 @@
+[
+  {
+    "id": "001",
+    "name": "Formify",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": null,
+    "costExpression": "X",
+    "abilities": [
+      {
+        "text": "Formify a Character Form card from your hand on top of a Core Character on your board. This card costs X, where X is the energy requirement of the Character Form card you play. You can play this card at any point during your turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "001_formify",
+        "trigger": "ON_PLAY",
+        "action": "FORMIFY",
+        "target": "SELF_CORE_CHARACTER",
+        "value": "X",
+        "duration": "INSTANT",
+        "notes": "Can be played at any point during your turn."
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "002",
+    "name": "Reanimation",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 4,
+    "abilities": [
+      {
+        "text": "Resurrect one of your fallen Core Characters to your board tapped."
+      }
+    ],
+    "effects": [
+      {
+        "id": "002_reanimation",
+        "trigger": "ON_PLAY",
+        "action": "RESURRECT",
+        "target": "SELF_FALLEN_CORE_CHARACTER",
+        "value": "TAPPED",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "003",
+    "name": "Second Wind",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 4,
+    "abilities": [
+      {
+        "text": "Untap a character you control."
+      }
+    ],
+    "effects": [
+      {
+        "id": "003_second_wind",
+        "trigger": "ON_PLAY",
+        "action": "UNTAP",
+        "target": "SELF_CHARACTER",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "004",
+    "name": "Hand-Me-Down",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": null,
+    "costExpression": "X + 2",
+    "abilities": [
+      {
+        "text": "Play one of your fallen Character Form cards on top of a Core Character on your board. This card costs X, where X is the energy requirement of the Character Form card you play."
+      }
+    ],
+    "effects": [
+      {
+        "id": "004_hand_me_down",
+        "trigger": "ON_PLAY",
+        "action": "FORMIFY",
+        "target": "SELF_FALLEN_FORM_ONTO_CORE",
+        "value": "X + 2",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "005",
+    "name": "Power of the Ancestors",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 5,
+    "abilities": [
+      {
+        "text": "Add up to 3 Action and/or Reaction cards from your discard pile to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "005_power_ancestors",
+        "trigger": "ON_PLAY",
+        "action": "RETURN_TO_HAND",
+        "target": "SELF_DISCARD_ACTION_OR_REACTION",
+        "value": 3,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "006",
+    "name": "The Fang of Leviathan",
+    "type": "Reaction Card",
+    "series": "Core",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "Choose an opponent’s attacking character and tap it. It doesn't untap during its controller's next untap step."
+      }
+    ],
+    "effects": [
+      {
+        "id": "006_fang_leviathan",
+        "trigger": "REACTION",
+        "action": "TAP_AND_FREEZE",
+        "target": "OPPONENT_ATTACKING_CHARACTER",
+        "value": 1,
+        "duration": "UNTIL_NEXT_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "007",
+    "name": "Sleight of Hand",
+    "type": "Reaction Card",
+    "series": "Core",
+    "cost": 0,
+    "abilities": [
+      {
+        "text": "If a Cunning character you control would be defeated, it is returned to your hand instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "007_sleight_of_hand",
+        "trigger": "WOULD_BE_DEFEATED",
+        "action": "RETURN_TO_HAND",
+        "target": "SELF_CUNNING_CHARACTER",
+        "condition": "WOULD_BE_DEFEATED",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "008",
+    "name": "Bravado",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "A Brave character you control can’t be blocked this turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "008_bravado",
+        "trigger": "ON_PLAY",
+        "action": "UNBLOCKABLE",
+        "target": "SELF_BRAVE_CHARACTER",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "009",
+    "name": "Expert Planning",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "If you control a Smart character, draw 2 cards."
+      }
+    ],
+    "effects": [
+      {
+        "id": "009_expert_planning",
+        "trigger": "ON_PLAY",
+        "action": "DRAW",
+        "condition": "CONTROLS_SMART_CHARACTER",
+        "value": 2,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "010",
+    "name": "Blink and You'll Miss It",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "A Fast character you control deals damage to the defending player equal to its Power, even if blocked."
+      }
+    ],
+    "effects": [
+      {
+        "id": "010_blink",
+        "trigger": "ON_PLAY",
+        "action": "DEAL_CORE_DAMAGE",
+        "target": "SELF_FAST_CHARACTER_DIRECT",
+        "duration": "UNTIL_SOURCE_DEFEATED",
+        "notes": "Applies to the chosen Fast character until it is defeated."
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "011",
+    "name": "Law of Nature",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "Choose:\nIf you control a Brave character, add a Cowardly character from your deck to your hand.\nIf you control a Cowardly character, add a Brave character from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "011_law_of_nature",
+        "trigger": "ON_PLAY",
+        "action": "CHOOSE_ONE",
+        "branches": [
+          {
+            "id": "011_branch_1",
+            "trigger": "ON_PLAY",
+            "action": "SEARCH_DECK",
+            "condition": "CONTROLS_BRAVE_CHARACTER",
+            "target": "DECK_COWARDLY_CHARACTER",
+            "value": 1
+          },
+          {
+            "id": "011_branch_2",
+            "trigger": "ON_PLAY",
+            "action": "SEARCH_DECK",
+            "condition": "CONTROLS_COWARDLY_CHARACTER",
+            "target": "DECK_BRAVE_CHARACTER",
+            "value": 1
+          }
+        ],
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "012",
+    "name": "Body Guard",
+    "type": "Reaction Card",
+    "series": "Core",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "A Tough character you control may block this turn even if it’s tapped or exhausted."
+      }
+    ],
+    "effects": [
+      {
+        "id": "012_body_guard",
+        "trigger": "REACTION",
+        "action": "ALLOW_EXHAUSTED_BLOCK",
+        "target": "SELF_TOUGH_CHARACTER",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "013",
+    "name": "Over-Power",
+    "type": "Action Card",
+    "series": "Core",
+    "cost": null,
+    "costExpression": "X",
+    "abilities": [
+      {
+        "text": "A Strong character you control gets +X Power until end of turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "013_over_power",
+        "trigger": "ON_PLAY",
+        "action": "MODIFY_STATS",
+        "target": "SELF_STRONG_CHARACTER",
+        "value": "+X/+0",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "014",
+    "name": "Max Caulfield",
+    "type": "Core Character",
+    "series": "Life is Strange",
+    "class": "Smart",
+    "cost": 2,
+    "generates": 1,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Focus",
+        "triggerLabel": "Tap",
+        "text": "Look at the top card of your deck and either add it to your hand or discard it."
+      }
+    ],
+    "effects": [
+      {
+        "id": "014_focus",
+        "name": "Focus",
+        "trigger": "TAP",
+        "action": "LOOK_TOP_DECK",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I’m so glad you’re my partner in crime.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "015",
+    "name": "Chloe Price",
+    "type": "Core Character",
+    "series": "Life is Strange",
+    "class": "Brave",
+    "cost": 2,
+    "generates": 0,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Everybody Lies",
+        "triggerLabel": "Tap",
+        "text": "Look at a random card in your opponent’s hand, then, if it is an Action Card, discard that card."
+      }
+    ],
+    "effects": [
+      {
+        "id": "015_everybody_lies",
+        "name": "Everybody Lies",
+        "trigger": "TAP",
+        "action": "HAND_INSPECT_DISCARD",
+        "target": "OPPONENT_RANDOM_HAND",
+        "condition": "IS_ACTION_CARD",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“As long as you’re my partner in time.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "016",
+    "name": "Frank Bowers",
+    "type": "Core Character",
+    "series": "Life is Strange",
+    "class": "Tough",
+    "cost": 3,
+    "generates": 2,
+    "power": 3,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Good Man",
+        "triggerLabel": "Tap",
+        "text": "Discard a card, then add 1 Life is Strange series Action or Reaction card from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "016_good_man",
+        "name": "Good Man",
+        "trigger": "TAP",
+        "action": "SEARCH_DECK",
+        "condition": "DISCARD_1_CARD",
+        "target": "DECK_LIFE_IS_STRANGE_ACTION_OR_REACTION",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I WAS EATING THOSE BEANS!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "017",
+    "name": "Max Caulfield (Adult)",
+    "type": "Character Form",
+    "series": "Life is Strange",
+    "class": "Smart",
+    "cost": 3,
+    "generates": 2,
+    "power": 4,
+    "defense": 4,
+    "formOf": "Max Caulfield",
+    "abilities": [
+      {
+        "name": "Photo Jump",
+        "triggerLabel": "Tap",
+        "text": "If a Brave character was defeated last turn, play 1 fallen Brave character from your discard pile to your board untapped, but defeat it at the end of your turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "017_photo_jump",
+        "name": "Photo Jump",
+        "trigger": "TAP",
+        "action": "RESURRECT",
+        "condition": "BRAVE_DEFEATED_LAST_TURN",
+        "target": "SELF_FALLEN_BRAVE_CHARACTER",
+        "value": "UNTAPPED_TEMPORARY",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“I’m letting my personality shine.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "018",
+    "name": "Chloe Price (Ariel)",
+    "type": "Character Form",
+    "series": "Life is Strange",
+    "class": "Brave",
+    "cost": 3,
+    "generates": 1,
+    "power": 4,
+    "defense": 3,
+    "formOf": "Chloe Price",
+    "abilities": [
+      {
+        "name": "Off the Top",
+        "triggerLabel": "Tap",
+        "text": "Remove 1 of your discarded Action cards from play, then use that card’s effect, if possible. You can only use Off the Top once while this card is in play."
+      },
+      {
+        "name": "Costar",
+        "triggerLabel": "Untap",
+        "text": "If you do not control a Rachel Amber card, add 1 Rachel Amber card from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "018_off_the_top",
+        "name": "Off the Top",
+        "trigger": "TAP",
+        "action": "REPLAY_DISCARDED_ACTION",
+        "frequency": "ONCE_WHILE_IN_PLAY",
+        "duration": "INSTANT"
+      },
+      {
+        "id": "018_costar",
+        "name": "Costar",
+        "trigger": "UNTAP",
+        "action": "SEARCH_DECK",
+        "condition": "NO_RACHEL_AMBER_ON_BOARD",
+        "target": "DECK_NAME_RACHEL_AMBER",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I come to answer thy best pleasure.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "019",
+    "name": "Rachel Amber",
+    "type": "Core Character",
+    "series": "Life is Strange",
+    "class": "Tough",
+    "cost": 2,
+    "generates": 1,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Trust",
+        "triggerLabel": "Passive",
+        "text": "This card gains +2 Power and Defense if you control a Chloe Price card."
+      }
+    ],
+    "effects": [
+      {
+        "id": "019_trust",
+        "name": "Trust",
+        "trigger": "PASSIVE",
+        "action": "MODIFY_STATS",
+        "condition": "CONTROLS_NAME_CHLOE_PRICE",
+        "target": "SELF",
+        "value": "+2/+2",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“Don't you just feel like everything's possible?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "020",
+    "name": "Rewind Time",
+    "type": "Reaction Card",
+    "series": "Life is Strange",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "If you control a Max Caulfield card, undo your opponent’s last action (they still pay the cost)."
+      }
+    ],
+    "effects": [
+      {
+        "id": "020_rewind_time",
+        "trigger": "REACTION",
+        "action": "COUNTER_OR_UNDO",
+        "condition": "CONTROLS_NAME_MAX_CAULFIELD",
+        "target": "LAST_OPPONENT_ACTION",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "021",
+    "name": "Polarized",
+    "type": "Action Card",
+    "series": "Life is Strange",
+    "cost": 7,
+    "abilities": [
+      {
+        "text": "Choose:\nReturn all of your fallen characters to your hand.\nDefeat all character forms your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "021_polarized",
+        "trigger": "ON_PLAY",
+        "action": "CHOOSE_ONE",
+        "branches": [
+          {
+            "id": "021_branch_1",
+            "trigger": "ON_PLAY",
+            "action": "RETURN_TO_HAND",
+            "target": "SELF_ALL_FALLEN_CHARACTERS"
+          },
+          {
+            "id": "021_branch_2",
+            "trigger": "ON_PLAY",
+            "action": "DEFEAT_ALL_MATCHING",
+            "target": "OPPONENT_ALL_CHARACTER_FORMS"
+          }
+        ],
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "022",
+    "name": "Light Yagami",
+    "type": "Core Character",
+    "series": "Death Note",
+    "class": "Cunning",
+    "cost": 1,
+    "generates": 1,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "A+ Student",
+        "triggerLabel": "Snap",
+        "text": "Return Light Yagami to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "022_a_plus_student",
+        "name": "A+ Student",
+        "trigger": "SNAP",
+        "action": "RETURN_TO_HAND",
+        "target": "SELF",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Humans aren’t perfect.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "023",
+    "name": "L Lawliet",
+    "type": "Core Character",
+    "series": "Death Note",
+    "class": "Smart",
+    "cost": 3,
+    "generates": 2,
+    "power": 1,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Confinement",
+        "triggerLabel": "Snap",
+        "text": "Choose an attacking character. It doesn’t deal damage this turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "023_confinement",
+        "name": "Confinement",
+        "trigger": "SNAP",
+        "action": "PREVENT_DAMAGE",
+        "target": "ATTACKING_CHARACTER_DEALT_DAMAGE",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“An eye for an eye my friend.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "024",
+    "name": "Misa Amane",
+    "type": "Core Character",
+    "series": "Death Note",
+    "class": "Brave",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Devotion",
+        "triggerLabel": "Passive",
+        "text": "If a Cunning character you control would be defeated, defeat Misa Amane instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "024_devotion",
+        "name": "Devotion",
+        "trigger": "WOULD_BE_DEFEATED",
+        "action": "SACRIFICE_FOR_ALLY",
+        "target": "SELF_CUNNING_CHARACTER",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“What a beautiful way to kill.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "025",
+    "name": "Light Yagami & Ryuk",
+    "type": "Character Form",
+    "series": "Death Note",
+    "class": "Cunning",
+    "cost": 6,
+    "generates": 3,
+    "power": 6,
+    "defense": 5,
+    "formOf": "Light Yagami",
+    "abilities": [
+      {
+        "triggerLabel": "On Play",
+        "text": "When you play this card, defeat all other characters you control."
+      },
+      {
+        "name": "Shinigami Eyes",
+        "triggerLabel": "Tap",
+        "text": "Look at your opponent's hand and choose one card. That card cannot be used until your next turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "025_on_play",
+        "trigger": "ON_PLAY",
+        "action": "DEFEAT_ALL_MATCHING",
+        "target": "SELF_OTHER_CHARACTERS",
+        "duration": "INSTANT"
+      },
+      {
+        "id": "025_shinigami_eyes",
+        "name": "Shinigami Eyes",
+        "trigger": "TAP",
+        "action": "LOCK_HAND_CARD",
+        "target": "OPPONENT_HAND_CARD",
+        "duration": "UNTIL_NEXT_TURN"
+      }
+    ],
+    "flavorText": "“I am justice. I protect the innocent and those who fear evil.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "026",
+    "name": "The Death Note",
+    "type": "Action Card",
+    "series": "Death Note",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "If you control a Light Yagami card, defeat a character your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "026_death_note",
+        "trigger": "ON_PLAY",
+        "action": "DEFEAT_CHARACTER",
+        "condition": "CONTROLS_NAME_LIGHT_YAGAMI",
+        "target": "OPPONENT_CHARACTER",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "027",
+    "name": "Rewritten",
+    "type": "Action Card",
+    "series": "Death Note",
+    "cost": 4,
+    "abilities": [
+      {
+        "text": "Return a character to its owner's hand. If it's a Character Form, it returns as its Core Character instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "027_rewritten",
+        "trigger": "ON_PLAY",
+        "action": "RETURN_TO_HAND",
+        "target": "ANY_CHARACTER",
+        "notes": "Character Forms return as their base Core Character instead.",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "028",
+    "name": "In My New World",
+    "type": "Action Card",
+    "series": "Death Note",
+    "cost": 4,
+    "abilities": [
+      {
+        "text": "If you control a Light Yagami card and have a “The Death Note” in your discard pile, defeat all characters your opponent controls with 3 or less Power."
+      }
+    ],
+    "effects": [
+      {
+        "id": "028_new_world",
+        "trigger": "ON_PLAY",
+        "action": "DEFEAT_ALL_MATCHING",
+        "condition": "CONTROLS_LIGHT_YAGAMI_AND_DEATH_NOTE_IN_DISCARD",
+        "target": "OPPONENT_CHARACTERS_POWER_LE_3",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "029",
+    "name": "Ruby Rose",
+    "type": "Core Character",
+    "series": "RWBY",
+    "class": "Fast",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Scythe Form",
+        "triggerLabel": "Tap",
+        "text": "Deal 2 damage to a character your opponent controls."
+      },
+      {
+        "name": "Sniper Form",
+        "triggerLabel": "Passive",
+        "text": "If an opponent's character attacks you, this character deals 1 damage to it before damage is dealt."
+      }
+    ],
+    "effects": [
+      {
+        "id": "029_scythe_form",
+        "name": "Scythe Form",
+        "trigger": "TAP",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_CHARACTER",
+        "value": 2,
+        "duration": "INSTANT"
+      },
+      {
+        "id": "029_sniper_form",
+        "name": "Sniper Form",
+        "trigger": "ON_ATTACKED",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "ATTACKING_CHARACTER",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Are you... robbing me?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "030",
+    "name": "Jaune Arc",
+    "type": "Core Character",
+    "series": "RWBY",
+    "class": "Cowardly",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Aura Share",
+        "triggerLabel": "Snap",
+        "text": "Another character you control gains +2 Defense until end of turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "030_aura_share",
+        "name": "Aura Share",
+        "trigger": "SNAP",
+        "action": "MODIFY_STATS",
+        "target": "SELF_OTHER_CHARACTER",
+        "value": "+0/+2",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“Short, sweet, rolls off the tongue, ladies love it.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "031",
+    "name": "Cinder Fall",
+    "type": "Core Character",
+    "series": "RWBY",
+    "class": "Cunning",
+    "cost": 3,
+    "generates": 2,
+    "power": 3,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Scorch",
+        "triggerLabel": "Tap",
+        "text": "Discard the top card of your opponent’s deck."
+      }
+    ],
+    "effects": [
+      {
+        "id": "031_scorch",
+        "name": "Scorch",
+        "trigger": "TAP",
+        "action": "MILL_OPPONENT",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Do not miss what happens next.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "032",
+    "name": "Neopolitan",
+    "type": "Core Character",
+    "series": "RWBY",
+    "class": "Cunning",
+    "cost": 1,
+    "generates": 0,
+    "power": 0,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Illusory",
+        "triggerLabel": "Passive",
+        "text": "When a character you control would take damage, Neopolitan takes that damage instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "032_illusory",
+        "name": "Illusory",
+        "trigger": "WOULD_TAKE_DAMAGE",
+        "action": "REDIRECT_DAMAGE",
+        "target": "SELF",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“...”",
+    "deckBuildable": true
+  },
+  {
+    "id": "033",
+    "name": "Ozpin",
+    "type": "Core Character",
+    "series": "RWBY",
+    "class": "Cunning",
+    "cost": 3,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Forever Fall",
+        "triggerLabel": "On Defeat",
+        "text": "When this card is defeated, shuffle it back into your deck, then add a character with cost 3 from your deck to your hand, except Ozpin."
+      }
+    ],
+    "effects": [
+      {
+        "id": "033_forever_fall",
+        "name": "Forever Fall",
+        "trigger": "ON_DEFEAT",
+        "action": "SHUFFLE_AND_SEARCH",
+        "target": "DECK_CHARACTER_COST_3_EXCEPT_OZPIN",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“It's funny then, that as common as fear is... we so easily underestimate its power.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "034",
+    "name": "Ruby Rose (Silver Eyed)",
+    "type": "Character Form",
+    "series": "RWBY",
+    "class": "Fast",
+    "cost": 4,
+    "generates": 2,
+    "power": 3,
+    "defense": 4,
+    "formOf": "Ruby Rose",
+    "abilities": [
+      {
+        "name": "Silver Eyes",
+        "triggerLabel": "Snap",
+        "text": "Your opponent’s characters lose 2 Power until the end of this turn. Any characters whose Power becomes 0 from this effect are defeated."
+      }
+    ],
+    "effects": [
+      {
+        "id": "034_silver_eyes",
+        "name": "Silver Eyes",
+        "trigger": "SNAP",
+        "action": "MODIFY_STATS",
+        "target": "OPPONENT_ALL_CHARACTERS",
+        "value": "-2/+0",
+        "duration": "THIS_TURN",
+        "notes": "Any characters whose Power becomes 0 from this effect are defeated."
+      }
+    ],
+    "flavorText": "“What happens if I choose me?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "035",
+    "name": "The Rusted Knight",
+    "type": "Character Form",
+    "series": "RWBY",
+    "class": "Brave",
+    "cost": 5,
+    "generates": 2,
+    "power": 3,
+    "defense": 5,
+    "formOf": "Jaune Arc",
+    "abilities": [
+      {
+        "name": "Still Standing",
+        "triggerLabel": "Passive",
+        "text": "If this character would be defeated, it survives with 1 defense instead. Still Standing can only be used once while The Rusted Knight is in play."
+      }
+    ],
+    "effects": [
+      {
+        "id": "035_still_standing",
+        "name": "Still Standing",
+        "trigger": "WOULD_BE_DEFEATED",
+        "action": "PREVENT_DEFEAT",
+        "target": "SELF",
+        "value": 1,
+        "frequency": "ONCE_WHILE_IN_PLAY",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Team RWBY… you finally made it.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "036",
+    "name": "Combat Ready",
+    "type": "Action Card",
+    "series": "RWBY",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "Choose a character you control. It gains +1 Power and +1 Defense until end of turn. If it's a RWBY series character, it gains +2 Power and +2 Defense instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "036_combat_ready",
+        "trigger": "ON_PLAY",
+        "action": "MODIFY_STATS",
+        "target": "SELF_CHARACTER",
+        "value": "+1/+1_OR_RWBY_+2/+2",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "037",
+    "name": "The Long Memory",
+    "type": "Action Card",
+    "series": "RWBY",
+    "cost": 4,
+    "abilities": [
+      {
+        "text": "If you control an Oz- character, deal damage equal to 20 minus your current Core Health, divided as you choose among any number of characters your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "037_long_memory",
+        "trigger": "ON_PLAY",
+        "action": "DEAL_DIVIDED_DAMAGE",
+        "condition": "CONTROLS_NAME_PREFIX_OZ",
+        "target": "OPPONENT_CHARACTERS",
+        "value": "20 - SELF_CORE_HEALTH",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "038",
+    "name": "Dust Shopping",
+    "type": "Action Card",
+    "series": "RWBY",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "Add a RWBY series card from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "038_dust_shopping",
+        "trigger": "ON_PLAY",
+        "action": "SEARCH_DECK",
+        "target": "DECK_RWBY_CARD",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "039",
+    "name": "Yuji Itadori",
+    "type": "Core Character",
+    "series": "Jujutsu Kaisen",
+    "class": "Strong",
+    "cost": 3,
+    "generates": 1,
+    "power": 3,
+    "defense": 4,
+    "abilities": [
+      {
+        "name": "Divergent Fist",
+        "triggerLabel": "Passive",
+        "text": "If this card attacks an opponent’s character and defeats it, deal 1 damage to your opponent’s Core Health."
+      }
+    ],
+    "effects": [
+      {
+        "id": "039_divergent_fist",
+        "name": "Divergent Fist",
+        "trigger": "ON_BATTLE_DEFEAT_OPPONENT",
+        "action": "DEAL_CORE_DAMAGE",
+        "target": "OPPONENT_CORE",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Oppappi!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "040",
+    "name": "Aoi Todo",
+    "type": "Core Character",
+    "series": "Jujutsu Kaisen",
+    "class": "Smart",
+    "cost": 3,
+    "generates": 1,
+    "power": 3,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Boogie Woogie",
+        "triggerLabel": "Tap",
+        "text": "Give control of Aoi Todo to your opponent. Take control of one character your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "040_boogie_woogie",
+        "name": "Boogie Woogie",
+        "trigger": "TAP",
+        "action": "SWAP_CONTROL",
+        "target": "OPPONENT_CHARACTER",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“Now, let’s start cooking!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "041",
+    "name": "Hana Kurusu",
+    "type": "Core Character",
+    "series": "Jujutsu Kaisen",
+    "class": "Brave",
+    "cost": 3,
+    "generates": 1,
+    "power": 3,
+    "defense": 4,
+    "abilities": [
+      {
+        "name": "Technique Extinguishment",
+        "triggerLabel": "Tap",
+        "text": "Choose an opponent’s character, it loses its abilities until Hana Kurusu is defeated."
+      }
+    ],
+    "effects": [
+      {
+        "id": "041_technique_extinguishment",
+        "name": "Technique Extinguishment",
+        "trigger": "TAP",
+        "action": "REMOVE_ABILITIES",
+        "target": "OPPONENT_CHARACTER",
+        "duration": "UNTIL_SOURCE_DEFEATED"
+      }
+    ],
+    "flavorText": "\"O' Light. O' all-purifying light. Erase his sin, guilt, and sorrow. And guide him.\"",
+    "deckBuildable": true
+  },
+  {
+    "id": "042",
+    "name": "Toji Fushiguro",
+    "type": "Core Character",
+    "series": "Jujutsu Kaisen",
+    "class": "Fast",
+    "cost": 3,
+    "generates": 2,
+    "power": 4,
+    "defense": 4,
+    "abilities": [],
+    "effects": [],
+    "flavorText": "“But you guys, with all your blessed talents, lost to a monkey like me who can’t even use Jujutsu.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "043",
+    "name": "Mahito",
+    "type": "Core Character",
+    "series": "Jujutsu Kaisen",
+    "class": "Cunning",
+    "cost": 2,
+    "generates": 1,
+    "power": 1,
+    "defense": 1,
+    "abilities": [
+      {
+        "name": "Soul Manipulation",
+        "triggerLabel": "Tap",
+        "text": "Remove 1 of your fallen Core Characters from play, then Mahito copies that character’s stats and abilities."
+      }
+    ],
+    "effects": [
+      {
+        "id": "043_soul_manipulation",
+        "name": "Soul Manipulation",
+        "trigger": "TAP",
+        "action": "COPY_FALLEN_CHARACTER",
+        "target": "SELF_FALLEN_CORE_CHARACTER",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“Do you believe human beings have hearts?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "044",
+    "name": "Ryomen Sukuna (Vessel)",
+    "type": "Character Form",
+    "series": "Jujutsu Kaisen",
+    "class": "Strong",
+    "cost": 8,
+    "generates": 3,
+    "power": 5,
+    "defense": 6,
+    "formOf": "Yuji Itadori",
+    "abilities": [
+      {
+        "name": "Dismantle",
+        "triggerLabel": "Tap",
+        "text": "Deal 4 damage to a character your opponent controls. If that character is defeated this way, this character is untapped. Dismantle can only be used once per turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "044_dismantle",
+        "name": "Dismantle",
+        "trigger": "TAP",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_CHARACTER",
+        "value": 4,
+        "frequency": "ONCE_PER_TURN",
+        "notes": "If that character is defeated this way, untap this character.",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I knew it! The light feels best in the flesh!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "045",
+    "name": "Enchain",
+    "type": "Action Card",
+    "series": "Jujutsu Kaisen",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "Formify “Ryomen Sukuna (Vessel)” from your hand or deck onto a character you control. At the end of your turn, if you control “Ryomen Sukuna (Vessel)”, return it to its Core Character and shuffle it into your deck."
+      }
+    ],
+    "effects": [
+      {
+        "id": "045_enchain",
+        "trigger": "ON_PLAY",
+        "action": "FORMIFY",
+        "target": "HAND_OR_DECK_RYOMEN_SUKUNA_VESSEL",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "046",
+    "name": "Black Flash",
+    "type": "Action Card",
+    "series": "Jujutsu Kaisen",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "A Strong character you control deals damage equal to its Power to a character your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "046_black_flash",
+        "trigger": "ON_PLAY",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "condition": "SELF_STRONG_CHARACTER",
+        "target": "OPPONENT_CHARACTER",
+        "value": "SOURCE_POWER",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "047",
+    "name": "Jacob’s Ladder",
+    "type": "Action Card",
+    "series": "Jujutsu Kaisen",
+    "cost": 5,
+    "abilities": [
+      {
+        "text": "If you control a Jujutsu Kaisen series character, defeat a character your opponent controls. This effect can't be prevented or countered. Remove that character from play instead of sending it to the discard pile."
+      }
+    ],
+    "effects": [
+      {
+        "id": "047_jacobs_ladder",
+        "trigger": "ON_PLAY",
+        "action": "DEFEAT_CHARACTER",
+        "condition": "CONTROLS_SERIES_JUJUTSU_KAISEN",
+        "target": "OPPONENT_CHARACTER",
+        "notes": "Cannot be prevented or countered. Removed from play instead of discard pile.",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "048",
+    "name": "Eren Yeager",
+    "type": "Core Character",
+    "series": "Attack on Titan",
+    "class": "Tough",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Unshakeable",
+        "triggerLabel": "On Defeat",
+        "text": "If this card is defeated, resurrect this fallen card tapped. You can only use Unshakeable once per game."
+      }
+    ],
+    "effects": [
+      {
+        "id": "048_unshakeable",
+        "name": "Unshakeable",
+        "trigger": "ON_DEFEAT",
+        "action": "RESURRECT",
+        "target": "SELF",
+        "value": "TAPPED",
+        "frequency": "ONCE_PER_GAME",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“But that makes us just like… Just like cattle!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "049",
+    "name": "Reiner Braun",
+    "type": "Core Character",
+    "series": "Attack on Titan",
+    "class": "Tough",
+    "cost": 2,
+    "generates": 1,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Stand Back",
+        "triggerLabel": "Snap",
+        "text": "A character you control gains 2 defense until the end of this turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "049_stand_back",
+        "name": "Stand Back",
+        "trigger": "SNAP",
+        "action": "MODIFY_STATS",
+        "target": "SELF_CHARACTER",
+        "value": "+0/+2",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“You’re a warrior, aren’t you?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "050",
+    "name": "Commander Erwin",
+    "type": "Core Character",
+    "series": "Attack on Titan",
+    "class": "Brave",
+    "cost": 3,
+    "generates": 1,
+    "power": 1,
+    "defense": 1,
+    "abilities": [
+      {
+        "name": "Rage",
+        "triggerLabel": "Passive",
+        "text": "This card gains +1 power and defense for each of your fallen Attack on Titan series characters."
+      }
+    ],
+    "effects": [
+      {
+        "id": "050_rage",
+        "name": "Rage",
+        "trigger": "PASSIVE",
+        "action": "MODIFY_STATS",
+        "target": "SELF",
+        "value": "+1/+1_PER_FALLEN_AOT",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“What about their lives, were they meaningless? They were not!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "051",
+    "name": "Jean Kirstein",
+    "type": "Core Character",
+    "series": "Attack on Titan",
+    "class": "Cowardly",
+    "cost": 1,
+    "generates": 0,
+    "power": 2,
+    "defense": 1,
+    "abilities": [],
+    "effects": [],
+    "flavorText": "“Humanity doesn’t stand a chance against the titans.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "052",
+    "name": "Levi Ackerman",
+    "type": "Core Character",
+    "series": "Attack on Titan",
+    "class": "Fast",
+    "cost": 3,
+    "generates": 1,
+    "power": 3,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Blitz",
+        "triggerLabel": "Passive",
+        "text": "When this card defeats another character by battle, it gains +1 power permanently."
+      }
+    ],
+    "effects": [
+      {
+        "id": "052_blitz",
+        "name": "Blitz",
+        "trigger": "ON_BATTLE_DEFEAT_OPPONENT",
+        "action": "MODIFY_STATS",
+        "target": "SELF",
+        "value": "+1/+0",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“I choose the hell of humans killing each other over the hell of being eaten.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "053",
+    "name": "The Attack Titan",
+    "type": "Character Form",
+    "series": "Attack on Titan",
+    "class": "Strong",
+    "cost": 4,
+    "generates": 2,
+    "power": 3,
+    "defense": 5,
+    "formOf": "Eren Yeager",
+    "abilities": [
+      {
+        "name": "Frenzy",
+        "triggerLabel": "Passive",
+        "text": "This card can attack twice before being exhausted."
+      }
+    ],
+    "effects": [
+      {
+        "id": "053_frenzy",
+        "name": "Frenzy",
+        "trigger": "PASSIVE",
+        "action": "ATTACK_TWICE",
+        "target": "SELF",
+        "value": 2,
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“OUUUURAUUGHH!!!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "054",
+    "name": "The Armored Titan",
+    "type": "Character Form",
+    "series": "Attack on Titan",
+    "class": "Tough",
+    "cost": 4,
+    "generates": 2,
+    "power": 3,
+    "defense": 4,
+    "formOf": "Reiner Braun",
+    "abilities": [
+      {
+        "name": "Consciousness Transfer",
+        "triggerLabel": "Passive",
+        "text": "If this card would be defeated, it returns as Reiner Braun."
+      }
+    ],
+    "effects": [
+      {
+        "id": "054_consciousness_transfer",
+        "name": "Consciousness Transfer",
+        "trigger": "WOULD_BE_DEFEATED",
+        "action": "PREVENT_DEFEAT",
+        "target": "SELF_REVERT_TO_BASE",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "055",
+    "name": "The Courageous and Anguished",
+    "type": "Action Card",
+    "series": "Attack on Titan",
+    "cost": 1,
+    "abilities": [
+      {
+        "text": "Add one of your fallen Attack on Titan series characters to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "055_courageous_anguished",
+        "trigger": "ON_PLAY",
+        "action": "RETURN_TO_HAND",
+        "target": "SELF_FALLEN_AOT_CHARACTER",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "056",
+    "name": "Erica Slaughter",
+    "type": "Core Character",
+    "series": "SIKTC",
+    "class": "Tough",
+    "cost": 3,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Cut Down",
+        "triggerLabel": "Tap",
+        "text": "Deal 3 damage to a character your opponent controls with 3 or greater power."
+      }
+    ],
+    "effects": [
+      {
+        "id": "056_cut_down",
+        "name": "Cut Down",
+        "trigger": "TAP",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_CHARACTER_POWER_GE_3",
+        "value": 3,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I want to know what you saw.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "057",
+    "name": "James",
+    "type": "Core Character",
+    "series": "SIKTC",
+    "class": "Cowardly",
+    "cost": 1,
+    "generates": 0,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Hide",
+        "triggerLabel": "Passive",
+        "text": "When a character you control is attacked, deal 1 damage to the attacking character."
+      }
+    ],
+    "effects": [
+      {
+        "id": "057_hide",
+        "name": "Hide",
+        "trigger": "ON_ATTACKED",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "ATTACKING_CHARACTER",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Can I help?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "058",
+    "name": "Tommy Mahoney",
+    "type": "Core Character",
+    "series": "SIKTC",
+    "class": "Brave",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Take the Blame",
+        "triggerLabel": "Snap",
+        "text": "If a character you control would be defeated, Tommy Mahoney is defeated instead. If Tommy Mahoney is defeated this way, gain 2 Core Health."
+      }
+    ],
+    "effects": [
+      {
+        "id": "058_take_the_blame",
+        "name": "Take the Blame",
+        "trigger": "SNAP",
+        "action": "SACRIFICE_FOR_ALLY",
+        "target": "SELF_CHARACTER_WOULD_BE_DEFEATED",
+        "value": 2,
+        "notes": "Gain 2 Core Health if Tommy Mahoney is defeated this way.",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I'm sorry, Mom. I'm sorry I couldn't protect her.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "059",
+    "name": "Erica Slaughter (Black Mask)",
+    "type": "Character Form",
+    "series": "SIKTC",
+    "class": "Tough",
+    "cost": 5,
+    "generates": 2,
+    "power": 4,
+    "defense": 6,
+    "formOf": "Erica Slaughter",
+    "abilities": [
+      {
+        "name": "One More Scar",
+        "triggerLabel": "Tap",
+        "text": "Deal 4 damage to a character your opponent controls. Whenever this character defeats a character, you lose 1 Core Health."
+      }
+    ],
+    "effects": [
+      {
+        "id": "059_one_more_scar",
+        "name": "One More Scar",
+        "trigger": "TAP",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_CHARACTER",
+        "value": 4,
+        "duration": "INSTANT"
+      },
+      {
+        "id": "059_scar_drawback",
+        "trigger": "ON_BATTLE_DEFEAT_OPPONENT",
+        "action": "LOSE_CORE_HEALTH",
+        "target": "SELF_CORE",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I’m going to kill it.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "060",
+    "name": "Don’t Look",
+    "type": "Action Card",
+    "series": "SIKTC",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "A SIKTC series character you control can't be blocked or targeted by your opponent's cards until your next turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "060_dont_look",
+        "trigger": "ON_PLAY",
+        "action": "UNBLOCKABLE",
+        "target": "SELF_SIKTC_CHARACTER",
+        "duration": "UNTIL_NEXT_TURN",
+        "notes": "Also cannot be targeted by opponent's cards until your next turn."
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "061",
+    "name": "It’s Already Here",
+    "type": "Reaction Card",
+    "series": "SIKTC",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "If an opponent's character attacks you, that character loses all of its abilities until the end of their next turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "061_already_here",
+        "trigger": "REACTION",
+        "action": "REMOVE_ABILITIES",
+        "target": "ATTACKING_CHARACTER",
+        "duration": "UNTIL_NEXT_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "062",
+    "name": "Tony Stark",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Smart",
+    "cost": 1,
+    "generates": 1,
+    "power": 1,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Box of Scraps",
+        "triggerLabel": "Tap",
+        "text": "Add an A.P.P.S. card from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "062_box_of_scraps",
+        "name": "Box of Scraps",
+        "trigger": "TAP",
+        "action": "SEARCH_DECK",
+        "target": "DECK_NAME_APPS",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Sometimes you gotta run before you can walk.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "063",
+    "name": "Captain America (Steve Rogers)",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Brave",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "First Avenger",
+        "triggerLabel": "Passive",
+        "text": "All of your other Marvel series characters gain +1 defense."
+      }
+    ],
+    "effects": [
+      {
+        "id": "063_first_avenger",
+        "name": "First Avenger",
+        "trigger": "PASSIVE",
+        "action": "MODIFY_STATS",
+        "target": "SELF_OTHER_MARVEL_CHARACTERS",
+        "value": "+0/+1",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“I can do this all day.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "064",
+    "name": "Luke Cage",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Strong",
+    "cost": 2,
+    "generates": 1,
+    "power": 3,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Unbreakable Skin",
+        "triggerLabel": "Passive",
+        "text": "The first time this character would take damage, it does not."
+      }
+    ],
+    "effects": [
+      {
+        "id": "064_unbreakable_skin",
+        "name": "Unbreakable Skin",
+        "trigger": "WOULD_TAKE_DAMAGE",
+        "action": "PREVENT_DAMAGE",
+        "target": "SELF",
+        "frequency": "ONCE_WHILE_IN_PLAY",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Sweet Christmas!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "065",
+    "name": "Blue Marvel",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Tough",
+    "cost": 4,
+    "generates": 2,
+    "power": 2,
+    "defense": 5,
+    "abilities": [
+      {
+        "name": "Quantum Strength",
+        "triggerLabel": "Passive",
+        "text": "This character deals damage equal to its Defense instead of its Power."
+      }
+    ],
+    "effects": [
+      {
+        "id": "065_quantum_strength",
+        "name": "Quantum Strength",
+        "trigger": "PASSIVE",
+        "action": "DAMAGE_BY_DEFENSE",
+        "target": "SELF",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“The impossible is where I like to start.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "066",
+    "name": "Doctor Strange",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Smart",
+    "cost": 3,
+    "generates": 1,
+    "power": 1,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Master of Mystics",
+        "triggerLabel": "Tap",
+        "text": "Add a Marvel series Reaction card from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "066_master_of_mystics",
+        "name": "Master of Mystics",
+        "trigger": "TAP",
+        "action": "SEARCH_DECK",
+        "target": "DECK_MARVEL_REACTION",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I fight those I can win. And make sure the ones I can't win are worth dying for.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "067",
+    "name": "Apocalypse",
+    "type": "Core Character",
+    "series": "Marvel",
+    "class": "Strong",
+    "cost": 5,
+    "generates": 2,
+    "power": 5,
+    "defense": 4,
+    "abilities": [
+      {
+        "name": "Survival of the Fittest",
+        "triggerLabel": "Tap",
+        "text": "Defeat a character you control with the lowest power and gain Core Energy equal to that character's cost."
+      }
+    ],
+    "effects": [
+      {
+        "id": "067_survival_of_the_fittest",
+        "name": "Survival of the Fittest",
+        "trigger": "TAP",
+        "action": "GAIN_CORE_ENERGY",
+        "target": "SELF_LOWEST_POWER_CHARACTER",
+        "value": "DEFEATED_COST",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Heroes die. Brave hearts break. Paradise lost.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "068",
+    "name": "Iron Man Mk. 22",
+    "type": "Character Form",
+    "series": "Marvel",
+    "class": "Fast",
+    "cost": 3,
+    "generates": 2,
+    "power": 3,
+    "defense": 3,
+    "formOf": "Tony Stark",
+    "abilities": [
+      {
+        "name": "Hot Rod",
+        "triggerLabel": "Passive",
+        "text": "This character can’t be blocked."
+      }
+    ],
+    "effects": [
+      {
+        "id": "068_hot_rod",
+        "name": "Hot Rod",
+        "trigger": "PASSIVE",
+        "action": "UNBLOCKABLE",
+        "target": "SELF",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“You're right, we do need back up.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "069",
+    "name": "Iron Man Mk. 38",
+    "type": "Character Form",
+    "series": "Marvel",
+    "class": "Strong",
+    "cost": 5,
+    "generates": 2,
+    "power": 3,
+    "defense": 6,
+    "formOf": "Tony Stark",
+    "abilities": [
+      {
+        "name": "Igor",
+        "triggerLabel": "Tap",
+        "text": "Prevent all damage a character you control would take this turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "069_igor",
+        "name": "Igor",
+        "trigger": "TAP",
+        "action": "PREVENT_DAMAGE",
+        "target": "SELF_CHARACTER",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“Jarvis! Get Igor to steady this thing!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "070",
+    "name": "A.P.P.S",
+    "type": "Action Card",
+    "series": "Marvel",
+    "cost": null,
+    "costExpression": "X",
+    "abilities": [
+      {
+        "text": "Formify an Iron Man Character Form from your deck or hand onto a Tony Stark character you control. This card costs X, where X is the energy requirement of the Character Form card you play."
+      }
+    ],
+    "effects": [
+      {
+        "id": "070_apps",
+        "trigger": "ON_PLAY",
+        "action": "FORMIFY",
+        "target": "HAND_OR_DECK_IRON_MAN_ONTO_TONY_STARK",
+        "value": "X",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "071",
+    "name": "Assemble!",
+    "type": "Action Card",
+    "series": "Marvel",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "Add a Marvel series character from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "071_assemble",
+        "trigger": "ON_PLAY",
+        "action": "SEARCH_DECK",
+        "target": "DECK_MARVEL_CHARACTER",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "072",
+    "name": "Blue Might",
+    "type": "Reaction Card",
+    "series": "Marvel",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "When an opponent’s character attacks a Blue Marvel you control, Blue Marvel gains defense equal to the attacking character’s power."
+      }
+    ],
+    "effects": [
+      {
+        "id": "072_blue_might",
+        "trigger": "REACTION",
+        "action": "MODIFY_STATS",
+        "target": "SELF_BLUE_MARVEL",
+        "value": "+0/+ATTACKER_POWER",
+        "duration": "THIS_TURN"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "073",
+    "name": "Hosts of Hoggoth",
+    "type": "Reaction Card",
+    "series": "Marvel",
+    "cost": 2,
+    "abilities": [
+      {
+        "text": "If you control a Doctor Strange character, counter an Action or Reaction card your opponent plays. That card doesn't resolve and goes to their discard pile."
+      }
+    ],
+    "effects": [
+      {
+        "id": "073_hosts_of_hoggoth",
+        "trigger": "REACTION",
+        "action": "COUNTER_OR_UNDO",
+        "condition": "CONTROLS_NAME_DOCTOR_STRANGE",
+        "target": "OPPONENT_ACTION_OR_REACTION",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "074",
+    "name": "Sans",
+    "type": "Core Character",
+    "series": "Undertale",
+    "class": "Fast",
+    "cost": 3,
+    "generates": 1,
+    "power": 0,
+    "defense": 4,
+    "abilities": [
+      {
+        "triggerLabel": "Passive",
+        "text": "While Sans is on your board, you can play Undertale series Action Cards from your hand at any point during either player’s turn."
+      },
+      {
+        "name": "Last Breath",
+        "triggerLabel": "On Defeat",
+        "text": "When this card is defeated, resurrect it with 1 defense, then add an Action Card from your discard pile to your hand. You can only use Last Breath once per game."
+      }
+    ],
+    "effects": [
+      {
+        "id": "074_sans_flash",
+        "trigger": "PASSIVE",
+        "action": "PLAY_ACTION_ANY_TIME",
+        "target": "UNDERTALE_ACTION_CARDS",
+        "duration": "PERMANENT"
+      },
+      {
+        "id": "074_last_breath",
+        "name": "Last Breath",
+        "trigger": "ON_DEFEAT",
+        "action": "RESURRECT",
+        "target": "SELF",
+        "value": 1,
+        "frequency": "ONCE_PER_GAME",
+        "notes": "Also return 1 Action Card from your discard pile to your hand.",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“what can i say that will change the mind of a being like you...?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "075",
+    "name": "Alphys",
+    "type": "Core Character",
+    "series": "Undertale",
+    "class": "Cowardly",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Passionate",
+        "triggerLabel": "Passive",
+        "text": "Brave characters you control gain +1 power."
+      }
+    ],
+    "effects": [
+      {
+        "id": "075_passionate",
+        "name": "Passionate",
+        "trigger": "PASSIVE",
+        "action": "MODIFY_STATS",
+        "target": "SELF_BRAVE_CHARACTERS",
+        "value": "+1/+0",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“B-but... Somehow, I know you can do it!!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "076",
+    "name": "Undyne",
+    "type": "Core Character",
+    "series": "Undertale",
+    "class": "Brave",
+    "cost": 4,
+    "generates": 2,
+    "power": 4,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Unbreakable Determination",
+        "triggerLabel": "Passive",
+        "text": "If this card is attacked, at the end of the turn, add “Undyne (True Hero)” from your deck to your hand."
+      }
+    ],
+    "effects": [
+      {
+        "id": "076_unbreakable_determination",
+        "name": "Unbreakable Determination",
+        "trigger": "ON_ATTACKED",
+        "action": "SEARCH_DECK",
+        "target": "DECK_EXACT_UNDYNE_TRUE_HERO",
+        "value": 1,
+        "duration": "THIS_TURN"
+      }
+    ],
+    "flavorText": "“If you got past ME, you can do ANYTHING!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "077",
+    "name": "Undyne (True Hero)",
+    "type": "Character Form",
+    "series": "Undertale",
+    "class": "Brave",
+    "cost": 3,
+    "generates": 2,
+    "power": 5,
+    "defense": 4,
+    "formOf": "Undyne",
+    "abilities": [
+      {
+        "name": "Spear of Justice",
+        "triggerLabel": "Tap",
+        "text": "Deal 2 damage to all characters your opponent controls."
+      }
+    ],
+    "effects": [
+      {
+        "id": "077_spear_of_justice",
+        "name": "Spear of Justice",
+        "trigger": "TAP",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_ALL_CHARACTERS",
+        "value": 2,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“I, UNDYNE, will strike you down!!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "078",
+    "name": "Gaster Blaster",
+    "type": "Action Card",
+    "series": "Undertale",
+    "cost": 6,
+    "abilities": [
+      {
+        "text": "Deal 4 damage to a character your opponent controls. This card costs 5 Core Energy if you control an Undertale series character."
+      }
+    ],
+    "effects": [
+      {
+        "id": "078_gaster_blaster",
+        "trigger": "ON_PLAY",
+        "action": "DEAL_CHARACTER_DAMAGE",
+        "target": "OPPONENT_CHARACTER",
+        "value": 4,
+        "duration": "INSTANT"
+      },
+      {
+        "id": "078_gaster_blaster_discount",
+        "trigger": "PASSIVE",
+        "action": "COST_REDUCTION",
+        "condition": "CONTROLS_SERIES_UNDERTALE",
+        "value": 1,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "079",
+    "name": "Strongest Attack",
+    "type": "Action Card",
+    "series": "Undertale",
+    "cost": 1,
+    "abilities": [
+      {
+        "text": "Flip a coin. If heads, deal 2 damage to a character your opponent controls. If tails, exhaust a character you control."
+      }
+    ],
+    "effects": [
+      {
+        "id": "079_strongest_attack",
+        "trigger": "ON_PLAY",
+        "action": "COIN_FLIP",
+        "target": "OPPONENT_CHARACTER_OR_SELF_EXHAUST",
+        "value": 2,
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "080",
+    "name": "False Mercy",
+    "type": "Action Card",
+    "series": "Undertale",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "Choose a character your opponent controls. The next time it attacks, it is defeated."
+      }
+    ],
+    "effects": [
+      {
+        "id": "080_false_mercy",
+        "trigger": "ON_PLAY",
+        "action": "TRAP_NEXT_ATTACK",
+        "target": "OPPONENT_CHARACTER",
+        "duration": "PERMANENT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "081",
+    "name": "Dante",
+    "type": "Core Character",
+    "series": "Devil May Cry",
+    "class": "Strong",
+    "cost": 3,
+    "generates": 1,
+    "power": 3,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Style Switch",
+        "triggerLabel": "Tap",
+        "text": "Choose one, then untap this card:\n• This character gets +1 Power until your next turn\n• This character gets +1 Defense until your next turn\n• This character can't be blocked until your next turn.\nYou can only use Style Switch once per turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "081_style_switch",
+        "name": "Style Switch",
+        "trigger": "TAP",
+        "action": "CHOOSE_ONE",
+        "frequency": "ONCE_PER_TURN",
+        "branches": [
+          {
+            "id": "081_swordmaster",
+            "trigger": "TAP",
+            "action": "MODIFY_STATS",
+            "target": "SELF",
+            "value": "+1/+0",
+            "duration": "UNTIL_NEXT_TURN"
+          },
+          {
+            "id": "081_royalguard",
+            "trigger": "TAP",
+            "action": "MODIFY_STATS",
+            "target": "SELF",
+            "value": "+0/+1",
+            "duration": "UNTIL_NEXT_TURN"
+          },
+          {
+            "id": "081_trickster",
+            "trigger": "TAP",
+            "action": "UNBLOCKABLE",
+            "target": "SELF",
+            "duration": "UNTIL_NEXT_TURN"
+          }
+        ],
+        "notes": "Untaps Dante after choosing."
+      }
+    ],
+    "flavorText": "“Let's rock, baby!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "082",
+    "name": "Nero",
+    "type": "Core Character",
+    "series": "Devil May Cry",
+    "class": "Tough",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 3,
+    "abilities": [
+      {
+        "name": "Devil Bringer",
+        "triggerLabel": "Tap",
+        "text": "This card gains power equal to the power of one of your opponent’s characters. You can only use Devil Bringer once while Nero is in play."
+      }
+    ],
+    "effects": [
+      {
+        "id": "082_devil_bringer",
+        "name": "Devil Bringer",
+        "trigger": "TAP",
+        "action": "MODIFY_STATS",
+        "target": "SELF_COPY_OPPONENT_POWER",
+        "frequency": "ONCE_WHILE_IN_PLAY",
+        "duration": "PERMANENT"
+      }
+    ],
+    "flavorText": "“Shall we dance?”",
+    "deckBuildable": true
+  },
+  {
+    "id": "083",
+    "name": "Vergil",
+    "type": "Core Character",
+    "series": "Devil May Cry",
+    "class": "Cunning",
+    "cost": 2,
+    "generates": 1,
+    "power": 2,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Judgement Cut",
+        "triggerLabel": "Snap",
+        "text": "If this character would be attacked, return it to the hand, then deal damage equal to its Power to the attacking character."
+      }
+    ],
+    "effects": [
+      {
+        "id": "083_judgement_cut",
+        "name": "Judgement Cut",
+        "trigger": "SNAP",
+        "action": "RETURN_TO_HAND",
+        "condition": "IS_BEING_ATTACKED",
+        "target": "SELF_AND_DAMAGE_ATTACKER",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“Might controls everything. And without strength you cannot protect anything. Let alone yourself.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "084",
+    "name": "Kyrie",
+    "type": "Core Character",
+    "series": "Devil May Cry",
+    "class": "Cowardly",
+    "cost": 1,
+    "generates": 0,
+    "power": 0,
+    "defense": 2,
+    "abilities": [
+      {
+        "name": "Come Home Safe",
+        "triggerLabel": "While Fallen",
+        "text": "While Kyrie is fallen, you can pay 1 Core Energy to prevent a character you control from taking damage. You can only use Come Home Safe once per turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "084_come_home_safe",
+        "name": "Come Home Safe",
+        "trigger": "WHILE_FALLEN",
+        "action": "PREVENT_DAMAGE",
+        "target": "SELF_CHARACTER",
+        "value": 1,
+        "frequency": "ONCE_PER_TURN",
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“You always know which path is right, and which is wrong. There's no need to doubt yourself.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "085",
+    "name": "Dante (Sin Devil Trigger)",
+    "type": "Character Form",
+    "series": "Devil May Cry",
+    "class": "Strong",
+    "cost": 6,
+    "generates": 2,
+    "power": 4,
+    "defense": 5,
+    "formOf": "Dante",
+    "abilities": [
+      {
+        "name": "Sin Devil Trigger",
+        "triggerLabel": "Passive",
+        "text": "While this character is on your board, whenever a character you control would be defeated, you may pay 3 Core Energy to prevent it instead."
+      }
+    ],
+    "effects": [
+      {
+        "id": "085_sin_devil_trigger",
+        "name": "Sin Devil Trigger",
+        "trigger": "WOULD_BE_DEFEATED",
+        "action": "PREVENT_DEFEAT",
+        "target": "SELF_ANY_CHARACTER",
+        "value": 3,
+        "duration": "INSTANT"
+      }
+    ],
+    "flavorText": "“You've been chasing this for an eternity... and it's nothing but useless shit.”",
+    "deckBuildable": true
+  },
+  {
+    "id": "086",
+    "name": "Vergil (Devil Trigger)",
+    "type": "Character Form",
+    "series": "Devil May Cry",
+    "class": "Cunning",
+    "cost": 6,
+    "generates": 2,
+    "power": 4,
+    "defense": 5,
+    "formOf": "Vergil",
+    "abilities": [
+      {
+        "name": "Teleport",
+        "triggerLabel": "Tap",
+        "text": "Choose a character your opponent controls. Remove it from play until the start of your next turn."
+      }
+    ],
+    "effects": [
+      {
+        "id": "086_teleport",
+        "name": "Teleport",
+        "trigger": "TAP",
+        "action": "REMOVE_FROM_PLAY_TEMP",
+        "target": "OPPONENT_CHARACTER",
+        "duration": "UNTIL_NEXT_TURN"
+      }
+    ],
+    "flavorText": "“You will not forget this devil's power! You are not worthy as my opponent!”",
+    "deckBuildable": true
+  },
+  {
+    "id": "087",
+    "name": "Trigger",
+    "type": "Action Card",
+    "series": "Devil May Cry",
+    "cost": null,
+    "costExpression": "X",
+    "abilities": [
+      {
+        "text": "Formify a Devil Trigger Character Form from your deck or hand onto a character you control. This card costs X, where X is the energy requirement of the Character Form card you play."
+      }
+    ],
+    "effects": [
+      {
+        "id": "087_trigger",
+        "trigger": "ON_PLAY",
+        "action": "FORMIFY",
+        "target": "HAND_OR_DECK_DEVIL_TRIGGER",
+        "value": "X",
+        "duration": "INSTANT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "088",
+    "name": "Rebellion",
+    "type": "Action Card",
+    "series": "Devil May Cry",
+    "cost": 3,
+    "abilities": [
+      {
+        "text": "A Devil May Cry series character you control permanently gains +1 power. It can only take damage from battle."
+      }
+    ],
+    "effects": [
+      {
+        "id": "088_rebellion",
+        "trigger": "ON_PLAY",
+        "action": "PERMANENT_BATTLE_ONLY_DAMAGE",
+        "target": "SELF_DMC_CHARACTER",
+        "value": "+1/+0",
+        "duration": "PERMANENT"
+      }
+    ],
+    "deckBuildable": true
+  },
+  {
+    "id": "089",
+    "name": "Core Energy",
+    "type": "Energy",
+    "series": "Core",
+    "cost": null,
+    "abilities": [
+      {
+        "text": "This card is used as 1 Core Energy."
+      }
+    ],
+    "effects": [],
+    "deckBuildable": false
+  },
+  {
+    "id": "090",
+    "name": "Core Health",
+    "type": "Health",
+    "series": "Core",
+    "cost": null,
+    "abilities": [
+      {
+        "text": "This card is used as 1 Core Health."
+      }
+    ],
+    "effects": [],
+    "deckBuildable": false
+  }
+]

@@ -1,0 +1,6 @@
+{
+  "name": "Core Forge",
+  "description": "Deckbuilder and rules engine for the Core trading card game.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

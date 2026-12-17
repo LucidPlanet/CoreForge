@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Firlest";
+  src: url("/fonts/Firlest.otf") format("opentype");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-logo: "Firlest", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-card: "Noto Serif", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    background-color: #041520;
+    color: #f1f5f9;
+  }
+}
+
+.font-logo {
+  font-family: var(--font-logo);
+}
+
+.font-card {
+  font-family: var(--font-card);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for card browser and deck list */
+.cf-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cf-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cf-scroll::-webkit-scrollbar-thumb {
+  background: rgba(125, 211, 252, 0.22);
+  border-radius: 9999px;
+}
+
+.cf-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(125, 211, 252, 0.38);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

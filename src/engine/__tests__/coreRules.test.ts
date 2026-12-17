@@ -1,0 +1,2218 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CARD_ABILITY_FILTERS,
+  cardMatchesAbilityFilter,
+  countCardsByAbility,
+} from '@/src/data/cardAbilityFilters';
+import { BUILDABLE_CARDS, getCardById } from '@/src/data/cardCatalog';
+import { PRESET_DECKS } from '@/src/data/presetDecks';
+import { chooseCpuAction } from '@/src/engine/cpu';
+import { validateDeck } from '@/src/engine/deckValidation';
+import { detectBattleTransitions } from '@/src/components/play/BattleAnimationLayer';
+import {
+  applyDamageToCharacter,
+  createBoardCharacterFromCard,
+  getEffectiveDefense,
+  getEffectivePower,
+  getRemainingDefense,
+  performFormify,
+  resolveSlotAssignments,
+} from '@/src/engine/effects';
+import {
+  HAND_DISCARD_TARGET,
+  MAX_CORE_ENERGY,
+  STARTING_CORE_ENERGY,
+  STARTING_CORE_HEALTH,
+  STARTING_HAND_SIZE,
+  applyAction,
+  createGameState,
+  hasAnyLegalBlocker,
+  isReactionActivatable,
+} from '@/src/engine/reducer';
+import { HIDDEN_CARD_ID, sanitizeGameStateForPlayer } from '@/src/engine/sanitize';
+import { Deck, GameState } from '@/src/engine/types';
+import {
+  mergeDecks,
+  mergeStats,
+  parseAndValidateBackup,
+  serializeAllAppData,
+} from '@/src/utils/backupSerialization';
+import { sanitizePreferences } from '@/src/utils/preferencesStorage';
+import { DEFAULT_USER_PREFERENCES } from '@/src/utils/preferencesStorage';
+import {
+  ReplayRecordedAction,
+  buildReplayFromSession,
+  buildReplayTimeline,
+  parseAndValidateReplay,
+  serializeReplayJson,
+} from '@/src/utils/replayStorage';
+import { computeDeckExportMetrics } from '@/src/utils/deckImageExport';
+import { createEmptyStats, recordMatchResult } from '@/src/utils/statsStorage';
+
+function advanceToMain(state: GameState): GameState {
+  let s = state;
+  if (s.phase === 'SETUP') {
+    s = applyAction(s, { type: 'ADVANCE_PHASE', playerId: s.activePlayerId });
+  }
+  if (s.phase === 'DRAW') {
+    s = applyAction(s, { type: 'ADVANCE_PHASE', playerId: s.activePlayerId });
+  }
+  return s;
+}
+
+describe('Core Deck Validation', () => {
+  it('validates all 5 preset decks cleanly', () => {
+    for (const deck of PRESET_DECKS) {
+      const res = validateDeck(deck);
+      expect(res.issues).toEqual([]);
+      expect(res.isValid).toBe(true);
+      expect(res.totalCards).toBe(30);
+    }
+  });
+
+  it('requires leader to be inside the deck and counts Core A/R toward the 8 off-series limit', () => {
+    const deckWithoutLeader: Deck = {
+      ...PRESET_DECKS[0],
+      entries: PRESET_DECKS[0].entries.map((e) =>
+        e.cardId === '063' ? { cardId: '058', quantity: 2 } : e
+      ),
+    };
+    const res1 = validateDeck(deckWithoutLeader);
+    expect(res1.isValid).toBe(false);
+    expect(res1.issues.some((i) => i.code === 'LEADER_NOT_IN_DECK')).toBe(true);
+
+    // 10 Core A/R cards should exceed 8 off-series limit for a non-Core leader
+    const tooManyCoreAR: Deck = {
+      id: 'bad_core',
+      name: 'Too Many Core AR',
+      leaderId: '063',
+      updatedAt: '',
+      entries: [
+        { cardId: '063', quantity: 2 },
+        { cardId: '062', quantity: 2 },
+        { cardId: '064', quantity: 2 },
+        { cardId: '065', quantity: 2 },
+        { cardId: '066', quantity: 2 },
+        { cardId: '015', quantity: 2 },
+        { cardId: '024', quantity: 2 },
+        { cardId: '050', quantity: 2 },
+        { cardId: '076', quantity: 2 },
+        { cardId: '058', quantity: 2 },
+        // 10 Core A/R cards
+        { cardId: '001', quantity: 2 },
+        { cardId: '002', quantity: 2 },
+        { cardId: '003', quantity: 2 },
+        { cardId: '005', quantity: 2 },
+        { cardId: '006', quantity: 2 },
+      ],
+    };
+    const res2 = validateDeck(tooManyCoreAR);
+    expect(res2.offSeriesActionReactionCount).toBe(10);
+    expect(res2.issues.some((i) => i.code === 'OFF_SERIES_LIMIT')).toBe(true);
+  });
+});
+
+describe('Core Turn Structure, Setup, and Win Conditions', () => {
+  it('starts with 20 Core Health, 2 Energy, 4 cards, draws on Turn 1, and skips Combat on Turn 1', () => {
+    const state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 101 });
+    expect(state.players.player1.coreHealth).toBe(STARTING_CORE_HEALTH);
+    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
+    expect(state.players.player1.coreEnergy).toBe(STARTING_CORE_ENERGY);
+    expect(state.players.player1.hand.length).toBe(STARTING_HAND_SIZE);
+    expect(state.players.player1.deck.length).toBe(26);
+
+    const afterSetup = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(afterSetup.phase).toBe('DRAW');
+    expect(afterSetup.players.player1.coreEnergy).toBe(3);
+
+    const afterDraw = applyAction(afterSetup, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(afterDraw.phase).toBe('MAIN');
+    expect(afterDraw.players.player1.hand.length).toBe(5);
+
+    // Turn 1 skips Combat -> goes straight to END
+    const afterMain = applyAction(afterDraw, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(afterMain.phase).toBe('END');
+  });
+
+  it('caps Core Energy at 10 and deducts 2 Core Health in Setup when deck has 0 cards', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 42 });
+    state = {
+      ...state,
+      turnNumber: 2,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 9,
+          deck: [],
+        },
+      },
+    };
+    const afterSetup = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(afterSetup.players.player1.coreEnergy).toBe(MAX_CORE_ENERGY);
+    expect(afterSetup.players.player1.coreHealth).toBe(18);
+  });
+
+  it('enforces hand limit: if > 7 cards at End step, must discard down to 6 before advancing', () => {
+    let state = advanceToMain(createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 7 }));
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // Turn 1 MAIN -> END
+    expect(state.phase).toBe('END');
+
+    const extraHand = [...state.players.player1.hand, '062', '063', '064', '065']; // 9 cards
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, hand: extraHand },
+      },
+    };
+
+    // Cannot advance END while > 7 cards
+    const blocked = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(blocked.phase).toBe('END');
+
+    // Discard 3 cards (9 -> 6)
+    const discarded = applyAction(state, {
+      type: 'DISCARD_FOR_HAND_LIMIT',
+      playerId: 'player1',
+      cardIds: extraHand.slice(0, 3),
+    });
+    expect(discarded.players.player1.hand.length).toBe(HAND_DISCARD_TARGET);
+
+    const passed = applyAction(discarded, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(passed.activePlayerId).toBe('player2');
+    expect(passed.phase).toBe('SETUP');
+  });
+});
+
+describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
+  it('declaring an attack exhausts (does not tap) and blocking takes zero excess damage', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 9 });
+    // Put a 4-Power attacker on P1 board and 3-Defense blocker on P2 board on Turn 2
+    const p1Char = createBoardCharacterFromCard(state, '042', 'player1', 'player1'); // Toji 4/4
+    state = p1Char.state;
+    const p2Char = createBoardCharacterFromCard(state, '049', 'player2', 'player2'); // Reiner 1/2
+    state = p2Char.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [p1Char.character] },
+        player2: { ...state.players.player2, board: [p2Char.character], setRow: [], hand: [] },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: p1Char.character.instanceId,
+    });
+    const attackerOnBoard = state.players.player1.board[0];
+    expect(attackerOnBoard.exhausted).toBe(true);
+    expect(attackerOnBoard.tapped).toBe(false);
+
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    // Reiner Braun (049) has a ready Snap ability, opening a ResponseWindow for player2
+    expect(state.responseWindow).not.toBeNull();
+    expect(state.responseWindow?.priorityPlayerId).toBe('player2');
+    state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player2' });
+    expect(state.phase).toBe('COMBAT_DECLARE_BLOCKERS');
+
+    // Tapped/exhausted cannot block
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player2: {
+          ...state.players.player2,
+          board: [{ ...p2Char.character, exhausted: true }],
+        },
+      },
+    };
+    const illegalBlock = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: p1Char.character.instanceId,
+      blockerInstanceId: p2Char.character.instanceId,
+    });
+    expect(illegalBlock.pendingAttack[0].blockerInstanceIds).toEqual([]);
+
+    // Ready blocker CAN block, and takes 0 excess Core Health damage even though 4 > 2
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player2: {
+          ...state.players.player2,
+          board: [{ ...p2Char.character, exhausted: false }],
+        },
+      },
+    };
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: p1Char.character.instanceId,
+      blockerInstanceId: p2Char.character.instanceId,
+    });
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([p2Char.character.instanceId]);
+
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    if (state.responseWindow) {
+      state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player2' });
+    }
+    expect(state.players.player2.coreHealth).toBe(20); // No excess damage!
+    expect(state.players.player2.board.length).toBe(0);
+    expect(state.players.player2.discardPile).toContain('049');
+    expect(getRemainingDefense(state, state.players.player1.board[0])).toBe(3); // Took 1 damage
+  });
+
+  it('allows Blink and Youll Miss It (010) to deal direct Core damage even when blocked', () => {
+    let state = createGameState(PRESET_DECKS[4], PRESET_DECKS[1], { seed: 12 });
+    const fastChar = createBoardCharacterFromCard(state, '052', 'player1', 'player1'); // Levi 3/3 Fast
+    state = fastChar.state;
+    const blocker = createBoardCharacterFromCard(state, '049', 'player2', 'player2'); // Reiner 1/2
+    state = blocker.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 5,
+          hand: ['010'],
+          board: [fastChar.character],
+        },
+        player2: {
+          ...state.players.player2,
+          hand: [],
+          setRow: [],
+          board: [blocker.character],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '010',
+      targetIds: [fastChar.character.instanceId],
+    });
+    if (state.responseWindow) {
+      state = applyAction(state, {
+        type: 'PASS_PRIORITY',
+        playerId: state.responseWindow.priorityPlayerId,
+      });
+    }
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // MAIN -> ATTACKERS
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: fastChar.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    if (state.responseWindow) {
+      state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player2' });
+    }
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: fastChar.character.instanceId,
+      blockerInstanceId: blocker.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    if (state.responseWindow) {
+      state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player2' });
+    }
+    expect(state.players.player2.coreHealth).toBe(17); // 3 Power dealt even though blocked!
+  });
+
+  it('allows The Attack Titan (053) to attack twice before exhausting', () => {
+    let state = createGameState(PRESET_DECKS[1], PRESET_DECKS[0], { seed: 14 });
+    const titan = createBoardCharacterFromCard(state, '053', 'player1', 'player1', {
+      baseCoreCardId: '048',
+    });
+    state = titan.state;
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [titan.character] },
+        player2: { ...state.players.player2, board: [], hand: [], setRow: [] },
+      },
+    };
+
+    // First attack
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: titan.character.instanceId,
+    });
+    expect(state.players.player1.board[0].exhausted).toBe(false);
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    expect(state.players.player2.coreHealth).toBe(17);
+    expect(state.phase).toBe('COMBAT_DECLARE_ATTACKERS');
+
+    // Second attack
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: titan.character.instanceId,
+    });
+    expect(state.players.player1.board[0].exhausted).toBe(true);
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    expect(state.players.player2.coreHealth).toBe(14);
+    expect(state.phase).toBe('END');
+  });
+
+  it('prevents playing Character Form directly from hand, supports Formify & Armored Titan (054) exception', () => {
+    let state = createGameState(PRESET_DECKS[1], PRESET_DECKS[0], { seed: 22 });
+    const reiner = createBoardCharacterFromCard(state, '049', 'player1', 'player1');
+    state = reiner.state;
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 8,
+          hand: ['001', '054'],
+          board: [reiner.character],
+        },
+        player2: { ...state.players.player2, hand: [], setRow: [], board: [] },
+      },
+    };
+
+    // Cannot play Character Form directly from hand
+    const illegalPlay = applyAction(state, {
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '054',
+    });
+    expect(illegalPlay.players.player1.board.length).toBe(1);
+
+    // Formify 054 onto Reiner Braun (049)
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '001',
+      targetIds: ['054', reiner.character.instanceId],
+    });
+    expect(state.players.player1.board[0].cardId).toBe('054');
+    expect(state.players.player1.board[0].baseCoreCardId).toBe('049');
+    expect(state.players.player1.coreEnergy).toBe(4);
+
+    // Play Gaster Blaster / lethal damage onto Armored Titan -> reverts to Reiner Braun while 054 goes to discard!
+    state = {
+      ...state,
+      activePlayerId: 'player2',
+      players: {
+        ...state.players,
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 6,
+          hand: ['078'],
+        },
+      },
+    };
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player2',
+      cardId: '078',
+      targetIds: [reiner.character.instanceId],
+    });
+    expect(state.players.player1.board.length).toBe(1);
+    expect(state.players.player1.board[0].cardId).toBe('049');
+    expect(state.players.player1.board[0].baseCoreCardId).toBeUndefined();
+    expect(state.players.player1.discardPile).toContain('054');
+  });
+
+  it('handles Reaction turn-delay and ResponseWindow countering (Hosts of Hoggoth)', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 33 });
+    const strange = createBoardCharacterFromCard(state, '066', 'player2', 'player2');
+    state = strange.state;
+    const p1Char = createBoardCharacterFromCard(state, '063', 'player1', 'player1');
+    state = p1Char.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 6,
+          hand: ['078'],
+          board: [p1Char.character],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 4,
+          hand: ['073'],
+          board: [strange.character],
+        },
+      },
+    };
+
+    // P2 sets Hosts of Hoggoth (073) on Turn 2
+    state = applyAction(state, { type: 'SET_CARD', playerId: 'player2', cardId: '073' });
+    expect(state.players.player2.setRow.length).toBe(1);
+    // Cannot activate on the same turn it was set
+    expect(isReactionActivatable(state, 'player2', state.players.player2.setRow[0])).toBe(false);
+
+    // Advance to P1's Turn 3
+    state = {
+      ...state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+    };
+
+    // P1 plays Gaster Blaster targeting Doctor Strange -> opens ResponseWindow!
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '078',
+      targetIds: [strange.character.instanceId],
+    });
+    expect(state.responseWindow).not.toBeNull();
+    expect(state.responseWindow?.priorityPlayerId).toBe('player2');
+    expect(isReactionActivatable(state, 'player2', state.players.player2.setRow[0])).toBe(true);
+
+    // P2 activates Hosts of Hoggoth to counter
+    state = applyAction(state, {
+      type: 'ACTIVATE_REACTION',
+      playerId: 'player2',
+      instanceId: state.players.player2.setRow[0].instanceId,
+    });
+    expect(state.responseWindow?.priorityPlayerId).toBe('player1');
+
+    // P1 passes priority -> stack resolves LIFO, Gaster Blaster is countered!
+    state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player1' });
+    expect(state.responseWindow).toBeNull();
+    expect(getRemainingDefense(state, state.players.player2.board[0])).toBe(3); // Strange took 0 damage!
+  });
+
+  it('preserves Mahito copied stats while Hana Kurusu negates its copied abilities', () => {
+    let state = createGameState(PRESET_DECKS[2], PRESET_DECKS[4], { seed: 55 });
+    const mahito = createBoardCharacterFromCard(state, '043', 'player1', 'player1');
+    state = mahito.state;
+    const hana = createBoardCharacterFromCard(state, '041', 'player2', 'player2');
+    state = hana.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [mahito.character],
+          discardPile: ['042'], // Toji 4/4
+        },
+        player2: {
+          ...state.players.player2,
+          board: [hana.character],
+          hand: [],
+          setRow: [],
+        },
+      },
+    };
+
+    // Mahito copies Toji (4 Power / 4 Defense)
+    state = applyAction(state, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: mahito.character.instanceId,
+      abilityId: '043_soul_manipulation',
+      targetIds: ['042'],
+    });
+    expect(getEffectivePower(state, state.players.player1.board[0])).toBe(4);
+    expect(getEffectiveDefense(state, state.players.player1.board[0])).toBe(4);
+
+    // Switch to P2 Main -> Hana Kurusu removes Mahito's abilities
+    state = { ...state, activePlayerId: 'player2', phase: 'MAIN' };
+    state = applyAction(state, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player2',
+      instanceId: hana.character.instanceId,
+      abilityId: '041_technique_extinguishment',
+      targetIds: [mahito.character.instanceId],
+    });
+    // Stats remain!
+    expect(getEffectivePower(state, state.players.player1.board[0])).toBe(4);
+    expect(getEffectiveDefense(state, state.players.player1.board[0])).toBe(4);
+    expect(state.players.player1.board[0].abilitiesNegatedByInstanceId).toBe(
+      hana.character.instanceId
+    );
+  });
+
+  it('runs a full multi-turn CPU vs CPU match without errors or deadlocks', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 2026 });
+    let steps = 0;
+    while (!state.winnerId && steps < 400 && state.turnNumber <= 12) {
+      const actor = state.pendingInteraction
+        ? state.pendingInteraction.playerId
+        : state.responseWindow
+          ? state.responseWindow.priorityPlayerId
+          : state.phase === 'COMBAT_DECLARE_BLOCKERS'
+            ? state.activePlayerId === 'player1'
+              ? 'player2'
+              : 'player1'
+            : state.activePlayerId;
+      const action = chooseCpuAction(state, actor);
+      expect(action).not.toBeNull();
+      const next = applyAction(state, action!);
+      expect(next).not.toBe(state); // CPU should never stall on an illegal no-op
+      state = next;
+      steps++;
+    }
+    expect(steps).toBeGreaterThan(20);
+  });
+
+  it('handles Rewritten (027) on Character Form, Rusted Knight (035) Still Standing, and Vergil DT (086) Teleport', () => {
+    let state = createGameState(PRESET_DECKS[1], PRESET_DECKS[3], { seed: 77 });
+    const rusted = createBoardCharacterFromCard(state, '035', 'player1', 'player1', {
+      baseCoreCardId: '030',
+    });
+    state = rusted.state;
+    const vergilDt = createBoardCharacterFromCard(state, '086', 'player2', 'player2', {
+      baseCoreCardId: '083',
+    });
+    state = vergilDt.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 8,
+          hand: ['027'],
+          board: [rusted.character],
+          setRow: [],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 8,
+          hand: ['078'],
+          board: [vergilDt.character],
+          setRow: [],
+        },
+      },
+    };
+
+    // Rewritten returns Vergil DT's Core Character (083) to P2's hand and discards the Form (086)
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '027',
+      targetIds: [vergilDt.character.instanceId],
+    });
+    expect(state.players.player2.board.length).toBe(0);
+    expect(state.players.player2.hand).toContain('083');
+    expect(state.players.player2.discardPile).toContain('086');
+
+    // Rusted Knight (035, 3 Def) survives fatal 4 damage once with 1 Defense remaining (2 damage)
+    state = { ...state, activePlayerId: 'player2', phase: 'MAIN' };
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player2',
+      cardId: '078',
+      targetIds: [rusted.character.instanceId],
+    });
+    expect(state.players.player1.board.length).toBe(1);
+    expect(getRemainingDefense(state, state.players.player1.board[0])).toBe(1);
+
+    // Vergil DT (086) Tap Teleport removes opponent character until start of P2's next turn
+    const vergil2 = createBoardCharacterFromCard(state, '086', 'player2', 'player2', {
+      baseCoreCardId: '083',
+    });
+    state = {
+      ...vergil2.state,
+      players: {
+        ...vergil2.state.players,
+        player2: { ...vergil2.state.players.player2, board: [vergil2.character] },
+      },
+    };
+    state = applyAction(state, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player2',
+      instanceId: vergil2.character.instanceId,
+      abilityId: '086_teleport',
+      targetIds: [rusted.character.instanceId],
+    });
+    expect(state.players.player1.board.length).toBe(0);
+    expect(state.players.player1.tempRemovedCharacters.length).toBe(1);
+
+    // End P2's turn -> P1's turn (still removed), then end P1's turn -> P2's Setup returns Rusted Knight!
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // MAIN -> COMBAT
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // COMBAT -> END
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // END -> P1 SETUP
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // P1 SETUP -> DRAW
+    expect(state.players.player1.board.length).toBe(0);
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // P1 DRAW -> MAIN
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // P1 MAIN -> COMBAT
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // P1 COMBAT -> END
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // P1 END -> P2 SETUP
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // P2 SETUP -> returns!
+    expect(state.players.player1.board.length).toBe(1);
+    expect(state.players.player1.board[0].cardId).toBe('035');
+  });
+
+  it('allows Rewind Time (020) to counter attacks, action cards, and Core Character plays', () => {
+    let state = createGameState(PRESET_DECKS[2], PRESET_DECKS[1], { seed: 91 });
+    const maxChar = createBoardCharacterFromCard(state, '014', 'player2', 'player2'); // Max Caulfield
+    state = maxChar.state;
+    const attacker = createBoardCharacterFromCard(state, '052', 'player1', 'player1'); // Levi 3/3
+    state = attacker.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 8,
+          hand: ['051', '078'],
+          board: [attacker.character],
+          setRow: [],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 8,
+          hand: ['020', '020'],
+          board: [maxChar.character],
+          setRow: [],
+        },
+      },
+    };
+
+    // P2 sets 2 copies of Rewind Time on Turn 2
+    state = applyAction(state, { type: 'SET_CARD', playerId: 'player2', cardId: '020' });
+    state = applyAction(state, { type: 'SET_CARD', playerId: 'player2', cardId: '020' });
+
+    // Advance to P1's Turn 3 MAIN
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'MAIN' };
+
+    // 1. P1 plays Core Character (051 Jean) -> Rewind Time ResponseWindow opens -> counters & returns to hand!
+    state = applyAction(state, { type: 'PLAY_CORE_CHARACTER', playerId: 'player1', cardId: '051' });
+    expect(state.responseWindow).not.toBeNull();
+    expect(state.responseWindow?.priorityPlayerId).toBe('player2');
+    state = applyAction(state, {
+      type: 'ACTIVATE_REACTION',
+      playerId: 'player2',
+      instanceId: state.players.player2.setRow[0].instanceId,
+    });
+    state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player1' });
+    expect(state.responseWindow).toBeNull();
+    expect(state.players.player1.board.length).toBe(1); // Only Levi remains
+    expect(state.players.player1.hand).toContain('051');
+
+    // 2. P1 declares attack with Levi -> Rewind Time counters the attack and skips to END!
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' }); // MAIN -> COMBAT_DECLARE_ATTACKERS
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: attacker.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    expect(state.responseWindow).not.toBeNull();
+    state = applyAction(state, {
+      type: 'ACTIVATE_REACTION',
+      playerId: 'player2',
+      instanceId: state.players.player2.setRow[0].instanceId,
+    });
+    state = applyAction(state, { type: 'PASS_PRIORITY', playerId: 'player1' });
+    expect(state.responseWindow).toBeNull();
+    expect(state.pendingAttack.length).toBe(0);
+    expect(state.phase).toBe('END');
+    expect(state.players.player2.coreHealth).toBe(20);
+  });
+
+  it('sanitizes GameState for remote peer without leaking opponent hand, deck, or set cards', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 42 });
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          hand: ['001', '072', '063'],
+          deck: ['064', '065'],
+          setRow: [
+            { instanceId: 'set_1', cardId: '073', ownerId: 'player1', turnSet: 2 },
+          ],
+        },
+        player2: {
+          ...state.players.player2,
+          hand: ['048', '055'],
+          deck: ['049', '050'],
+        },
+      },
+      pendingInteraction: {
+        id: 'int_1',
+        kind: 'SEARCH_DECK',
+        playerId: 'player1',
+        sourceCardId: '016',
+        title: 'Private Search',
+        description: 'Pick a card',
+        candidateIds: ['064', '065'],
+      },
+    };
+
+    const guestView = sanitizeGameStateForPlayer(state, 'player2');
+    expect(guestView.players.player1.hand).toEqual([
+      HIDDEN_CARD_ID,
+      HIDDEN_CARD_ID,
+      HIDDEN_CARD_ID,
+    ]);
+    expect(guestView.players.player1.deck).toEqual([HIDDEN_CARD_ID, HIDDEN_CARD_ID]);
+    expect(guestView.players.player1.setRow[0].cardId).toBe(HIDDEN_CARD_ID);
+    expect(guestView.pendingInteraction?.candidateIds).toEqual([]);
+    expect(guestView.players.player2.hand).toEqual(['048', '055']);
+    expect(guestView.players.player2.deck).toEqual(['049', '050']);
+  });
+
+  it('places Core Characters and Set cards into explicitly chosen zone slots', () => {
+    const deck = PRESET_DECKS[0];
+    let state = createGameState(deck, PRESET_DECKS[1], { seed: 404 });
+    state = advanceToMain(state);
+    state = {
+      ...state,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 10,
+          hand: ['063', '064', '073'],
+          board: [],
+          setRow: [],
+        },
+      },
+    };
+
+    // Play Captain America (063) into character zone 2 and Thor (064) into zone 0
+    state = applyAction(state, {
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '063',
+      slotIndex: 2,
+    });
+    state = applyAction(state, {
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '064',
+      slotIndex: 0,
+    });
+    // Set Hosts of Hoggoth (073) into Action/Reaction zone 1
+    state = applyAction(state, {
+      type: 'SET_CARD',
+      playerId: 'player1',
+      cardId: '073',
+      slotIndex: 1,
+    });
+
+    const boardSlots = resolveSlotAssignments(state.players.player1.board, 4);
+    expect(boardSlots[0]?.cardId).toBe('064');
+    expect(boardSlots[1]).toBeUndefined();
+    expect(boardSlots[2]?.cardId).toBe('063');
+    expect(boardSlots[3]).toBeUndefined();
+
+    // Attempting to place into an occupied slot is rejected
+    const unchanged = applyAction(state, {
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '064',
+      slotIndex: 2,
+    });
+    expect(unchanged).toBe(state);
+
+    const setSlots = resolveSlotAssignments(state.players.player1.setRow, 2);
+    expect(setSlots[0]).toBeUndefined();
+    expect(setSlots[1]?.cardId).toBe('073');
+  });
+
+  it('toggles turn timer via SET_TURN_TIMER and safely forces turn end on TIMEOUT_TURN', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 909,
+      turnTimerSeconds: 90,
+    });
+    expect(state.turnTimerSeconds).toBe(90);
+
+    // Disable and re-enable timer
+    state = applyAction(state, {
+      type: 'SET_TURN_TIMER',
+      playerId: 'player1',
+      turnTimerSeconds: null,
+    });
+    expect(state.turnTimerSeconds).toBeNull();
+
+    state = applyAction(state, {
+      type: 'SET_TURN_TIMER',
+      playerId: 'player1',
+      turnTimerSeconds: 120,
+    });
+    expect(state.turnTimerSeconds).toBe(120);
+
+    // Give active player 9 cards in hand (>7 limit) during MAIN phase
+    state = advanceToMain(state);
+    const active = state.activePlayerId;
+    const other = active === 'player1' ? 'player2' : 'player1';
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        [active]: {
+          ...state.players[active],
+          hand: ['063', '064', '065', '066', '067', '068', '069', '070', '071'],
+        },
+      },
+    };
+
+    // Timeout should enforce hand limit down to 6 and advance turn to opponent
+    state = applyAction(state, { type: 'TIMEOUT_TURN', playerId: active });
+    expect(state.activePlayerId).toBe(other);
+    expect(state.phase).toBe('SETUP');
+    expect(state.players[active].hand.length).toBe(HAND_DISCARD_TARGET);
+    expect(state.responseWindow).toBeNull();
+    expect(state.pendingInteraction).toBeNull();
+  });
+
+  it('serializes, validates, deserializes, and merges decks, stats, and preferences', () => {
+    let statsA = createEmptyStats();
+    statsA = recordMatchResult(statsA, {
+      id: 'match_1',
+      playerDeckId: 'deck_a',
+      mode: 'cpu',
+      result: 'win',
+      turns: 7,
+      durationSeconds: 185,
+      playerDeckName: 'Alpha',
+      playerLeaderId: '063',
+      opponentName: 'CPU',
+      opponentDeckName: 'Starter',
+      opponentLeaderId: '001',
+      playerFinalHealth: 11,
+      opponentFinalHealth: 0,
+      cardsPlayed: 12,
+      coreDamageDealt: 15,
+      charactersDefeated: 4,
+    });
+    expect(statsA.wins).toBe(1);
+    expect(statsA.currentWinStreak).toBe(1);
+    expect(statsA.fastestWinTurns).toBe(7);
+
+    const deckA: Deck = {
+      id: 'deck_a',
+      name: 'Alpha Deck',
+      leaderId: '063',
+      entries: [{ cardId: '063', quantity: 2 }],
+      updatedAt: '2026-01-02T00:00:00.000Z',
+    };
+    const prefsA = {
+      ...DEFAULT_USER_PREFERENCES,
+      playerName: '  Forger One  ',
+      defaultTurnTimerEnabled: false,
+      defaultTurnTimerSeconds: 150,
+      gridDensity: 'compact' as const,
+      battleScale: {
+        ...DEFAULT_USER_PREFERENCES.battleScale,
+        handCardScale: 135,
+        boardScale: 112,
+      },
+      altArtCards: {
+        '022': true,
+        '044': true,
+      },
+    };
+
+    const raw = serializeAllAppData(prefsA, [deckA], statsA);
+    const parsed = parseAndValidateBackup(raw);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.savedDecks).toHaveLength(1);
+      expect(parsed.data.savedDecks[0].name).toBe('Alpha Deck');
+      expect(parsed.data.stats.wins).toBe(1);
+      expect(parsed.data.preferences.playerName).toBe('Forger One');
+      expect(parsed.data.preferences.gridDensity).toBe('compact');
+      expect(parsed.data.preferences.defaultTurnTimerEnabled).toBe(false);
+      expect(parsed.data.preferences.defaultTurnTimerSeconds).toBe(150);
+      expect(parsed.data.preferences.battleScale.handCardScale).toBe(135);
+      expect(parsed.data.preferences.battleScale.boardScale).toBe(112);
+      expect(parsed.data.preferences.altArtCards['022']).toBe(true);
+      expect(parsed.data.preferences.altArtCards['044']).toBe(true);
+
+      // Merging another deck and stat preserves both
+      const deckB: Deck = {
+        id: 'deck_b',
+        name: 'Beta Deck',
+        leaderId: '001',
+        entries: [{ cardId: '001', quantity: 1 }],
+        updatedAt: '2026-01-03T00:00:00.000Z',
+      };
+      const mergedDecks = mergeDecks([deckB], parsed.data.savedDecks);
+      expect(mergedDecks.map((d) => d.id)).toEqual(['deck_b', 'deck_a']);
+
+      const statsB = recordMatchResult(createEmptyStats(), {
+        id: 'match_2',
+        playerDeckId: 'deck_b',
+        mode: 'online',
+        result: 'loss',
+        turns: 9,
+        durationSeconds: 300,
+        playerDeckName: 'Beta',
+        playerLeaderId: '001',
+        opponentName: 'Rival',
+        opponentDeckName: 'Omega',
+        opponentLeaderId: '064',
+        playerFinalHealth: 0,
+        opponentFinalHealth: 4,
+        cardsPlayed: 10,
+        coreDamageDealt: 11,
+        charactersDefeated: 2,
+      });
+      const mergedStats = mergeStats(statsB, parsed.data.stats);
+      expect(mergedStats.recentMatches).toHaveLength(2);
+      expect(Object.keys(mergedStats.deckStats)).toContain('deck_a');
+      expect(Object.keys(mergedStats.deckStats)).toContain('deck_b');
+    }
+
+    // Invalid inputs are cleanly rejected
+    expect(parseAndValidateBackup('{not json').ok).toBe(false);
+    expect(parseAndValidateBackup(JSON.stringify({ format: 'wrong', version: 1 })).ok).toBe(false);
+  });
+
+  it('supports multiple defenders blocking the same attacker, reassignment, and UNDECLARE_BLOCKER', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 314 });
+    // P1 attacks with Toji (042: 4 Power / 4 Defense) and Jean (051: 1 Power / 2 Defense)
+    const atk1 = createBoardCharacterFromCard(state, '042', 'player1', 'player1');
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '051', 'player1', 'player1');
+    state = atk2.state;
+    // P2 defends with two Levi (052: 3 Power / 3 Defense each)
+    const blk1 = createBoardCharacterFromCard(state, '052', 'player2', 'player2');
+    state = blk1.state;
+    const blk2 = createBoardCharacterFromCard(state, '052', 'player2', 'player2');
+    state = blk2.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [blk1.character, blk2.character],
+          hand: [],
+          setRow: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    expect(state.phase).toBe('COMBAT_DECLARE_BLOCKERS');
+
+    // Assign blk1 to atk2 first, then move it to atk1 and add blk2 to atk1 as well
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blk1.character.instanceId,
+    });
+    expect(state.pendingAttack[1].blockerInstanceIds).toEqual([blk1.character.instanceId]);
+
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk1.character.instanceId,
+    });
+    expect(state.pendingAttack[1].blockerInstanceIds).toEqual([]);
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([blk1.character.instanceId]);
+
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk2.character.instanceId,
+    });
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([
+      blk1.character.instanceId,
+      blk2.character.instanceId,
+    ]);
+
+    // UNDECLARE_BLOCKER removes only blk2, keeping blk1 assigned, then re-assign blk2
+    state = applyAction(state, {
+      type: 'UNDECLARE_BLOCKER',
+      playerId: 'player2',
+      blockerInstanceId: blk2.character.instanceId,
+    });
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([blk1.character.instanceId]);
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk2.character.instanceId,
+    });
+
+    // Confirm blockers -> combined 6 blocker power defeats Toji (4 Def);
+    // Toji's 4 Power defeats blk1 (3 Def) and deals 1 remaining damage to blk2 (3 -> 2 Def)!
+    // Unblocked atk2 (Jean Kirstein, 2 Power) deals 2 Core Health damage (20 -> 18).
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    expect(state.players.player1.board.some((c) => c.instanceId === atk1.character.instanceId)).toBe(false);
+    expect(state.players.player2.board.some((c) => c.instanceId === blk1.character.instanceId)).toBe(false);
+    const survivingBlk2 = state.players.player2.board.find(
+      (c) => c.instanceId === blk2.character.instanceId
+    );
+    expect(survivingBlk2).toBeDefined();
+    expect(getRemainingDefense(state, survivingBlk2!)).toBe(2);
+    expect(state.players.player2.coreHealth).toBe(18);
+  });
+
+  it('awards immediate victory to the opponent on FORFEIT', () => {
+    const state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 515,
+      player1Name: 'Host',
+      player2Name: 'Guest',
+    });
+    const forfeited = applyAction(state, {
+      type: 'FORFEIT',
+      playerId: 'player1',
+      reason: 'left the room',
+    });
+    expect(forfeited.winnerId).toBe('player2');
+    expect(forfeited.responseWindow).toBeNull();
+    expect(forfeited.pendingInteraction).toBeNull();
+    expect(forfeited.lastEvent?.summary).toContain('forfeit');
+  });
+
+  it('Neopolitan (032) redirects blocking damage, respects preventAllDamageThisTurn, and is order-independent on multi-block & AoE', () => {
+    // 1. Protected Neopolitan prevents redirected damage from a blocking ally
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 601 });
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'COMBAT_DECLARE_ATTACKERS' };
+    const atk = createBoardCharacterFromCard(state, '042', 'player1', 'player1', {
+      tapped: false,
+    }); // Toji 4/4
+    state = atk.state;
+    const neo = createBoardCharacterFromCard(state, '032', 'player2', 'player2', {
+      tapped: false,
+    }); // Neopolitan 0/2 protected by Kyrie/Igor
+    state = neo.state;
+    const ally = createBoardCharacterFromCard(state, '030', 'player2', 'player2', {
+      tapped: false,
+    }); // Jaune 2/3
+    state = ally.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [atk.character], setRow: [], hand: [] },
+        player2: {
+          ...state.players.player2,
+          board: [{ ...neo.character, preventAllDamageThisTurn: true }, ally.character],
+          setRow: [],
+          hand: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk.character.instanceId,
+      blockerInstanceId: ally.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    // Pass response window if Jaune Snap opened it
+    while (state.responseWindow) {
+      state = applyAction(state, {
+        type: 'PASS_PRIORITY',
+        playerId: state.responseWindow.priorityPlayerId,
+      });
+    }
+    expect(state.players.player2.board).toHaveLength(2);
+    expect(state.players.player2.board.every((c) => c.currentDamage === 0)).toBe(true);
+
+    // 2. Multi-block order independence: [Neopolitan, Ally] absorbs all simultaneous damage onto Neopolitan
+    let mbState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 602 });
+    mbState = {
+      ...mbState,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+    };
+    const mbAtk = createBoardCharacterFromCard(mbState, '042', 'player1', 'player1', {
+      tapped: false,
+    }); // Toji 4/4
+    mbState = mbAtk.state;
+    const mbNeo = createBoardCharacterFromCard(mbState, '032', 'player2', 'player2', {
+      tapped: false,
+    }); // Neopolitan 0/2
+    mbState = mbNeo.state;
+    const mbAlly = createBoardCharacterFromCard(mbState, '051', 'player2', 'player2', {
+      tapped: false,
+    }); // Jean 2/3
+    mbState = mbAlly.state;
+    mbState = {
+      ...mbState,
+      players: {
+        ...mbState.players,
+        player1: { ...mbState.players.player1, board: [mbAtk.character], setRow: [], hand: [] },
+        player2: {
+          ...mbState.players.player2,
+          board: [mbNeo.character, mbAlly.character],
+          setRow: [],
+          hand: [],
+        },
+      },
+    };
+    mbState = applyAction(mbState, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: mbAtk.character.instanceId,
+    });
+    mbState = applyAction(mbState, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    // Declare Neopolitan FIRST, then Ally SECOND
+    mbState = applyAction(mbState, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: mbAtk.character.instanceId,
+      blockerInstanceId: mbNeo.character.instanceId,
+    });
+    mbState = applyAction(mbState, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: mbAtk.character.instanceId,
+      blockerInstanceId: mbAlly.character.instanceId,
+    });
+    mbState = applyAction(mbState, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    // Neopolitan absorbs ALL simultaneous combat damage (2 + 2) and dies; Ally survives at 0 damage!
+    expect(mbState.players.player2.board.some((c) => c.instanceId === mbNeo.character.instanceId)).toBe(false);
+    const survivor = mbState.players.player2.board.find(
+      (c) => c.instanceId === mbAlly.character.instanceId
+    );
+    expect(survivor).toBeDefined();
+    expect(survivor!.currentDamage).toBe(0);
+
+    // 3. Spear of Justice (077) simultaneous AoE with Neopolitan in slot 0 still protects slot 1 ally
+    let aoeState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 603 });
+    aoeState = { ...aoeState, turnNumber: 3, activePlayerId: 'player1', phase: 'MAIN' };
+    const undyneTh = createBoardCharacterFromCard(aoeState, '077', 'player1', 'player1', {
+      tapped: false,
+    });
+    aoeState = undyneTh.state;
+    const aoeNeo = createBoardCharacterFromCard(aoeState, '032', 'player2', 'player2', {
+      tapped: false,
+    });
+    aoeState = aoeNeo.state;
+    const aoeAlly = createBoardCharacterFromCard(aoeState, '051', 'player2', 'player2', {
+      tapped: false,
+    });
+    aoeState = aoeAlly.state;
+    aoeState = {
+      ...aoeState,
+      players: {
+        ...aoeState.players,
+        player1: { ...aoeState.players.player1, board: [undyneTh.character], setRow: [], hand: [] },
+        player2: {
+          ...aoeState.players.player2,
+          board: [aoeNeo.character, aoeAlly.character],
+          setRow: [],
+          hand: [],
+        },
+      },
+    };
+    aoeState = applyAction(aoeState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: undyneTh.character.instanceId,
+      abilityId: '077_spear_of_justice',
+    });
+    expect(aoeState.players.player2.board.some((c) => c.instanceId === aoeNeo.character.instanceId)).toBe(false);
+    const aoeSurvivor = aoeState.players.player2.board.find(
+      (c) => c.instanceId === aoeAlly.character.instanceId
+    );
+    expect(aoeSurvivor).toBeDefined();
+    expect(aoeSurvivor!.currentDamage).toBe(0);
+  });
+
+  it('Kyrie (084) while fallen: declining on Attacker #1 allows saving Blocker #2, prompts for blocked attackers, and responds to Gaster Blaster', () => {
+    // 1. Declining Kyrie on Pair #1 does NOT lock Kyrie out for Pair #2; and Attacker's fallen Kyrie prompts too
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 604 });
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'COMBAT_DECLARE_ATTACKERS' };
+    const atk1 = createBoardCharacterFromCard(state, '051', 'player1', 'player1', {
+      tapped: false,
+    }); // Jean 2/3
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '042', 'player1', 'player1', {
+      tapped: false,
+    }); // Toji 4/4
+    state = atk2.state;
+    const blk1 = createBoardCharacterFromCard(state, '051', 'player2', 'player2', {
+      tapped: false,
+    }); // Jean 2/3
+    state = blk1.state;
+    const blk2 = createBoardCharacterFromCard(state, '051', 'player2', 'player2', {
+      tapped: false,
+    }); // Jean 2/3
+    state = blk2.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 3,
+          discardPile: ['084'],
+          board: [atk1.character, atk2.character],
+          setRow: [],
+          hand: [],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 3,
+          discardPile: ['084'],
+          board: [blk1.character, blk2.character],
+          setRow: [],
+          hand: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+
+    // Pair #1: defender prompted for blk1 -> DECLINE
+    expect(state.pendingInteraction?.kind).toBe('PREVENT_DAMAGE_CHOICE');
+    expect(state.pendingInteraction?.playerId).toBe('player2');
+    expect(state.pendingInteraction?.targetInstanceId).toBe(blk1.character.instanceId);
+    state = applyAction(state, { type: 'RESOLVE_INTERACTION', playerId: 'player2', accept: false });
+    // Declining must NOT mark Kyrie used!
+    expect(state.players.player2.usedKyrieOnTurnNumber).toBeUndefined();
+    expect(state.players.player2.coreEnergy).toBe(3);
+
+    // Pair #1: attacker prompted for atk1 -> ACCEPT (prevents 2 dmg to atk1)
+    expect(state.pendingInteraction?.kind).toBe('PREVENT_DAMAGE_CHOICE');
+    expect(state.pendingInteraction?.playerId).toBe('player1');
+    expect(state.pendingInteraction?.targetInstanceId).toBe(atk1.character.instanceId);
+    state = applyAction(state, { type: 'RESOLVE_INTERACTION', playerId: 'player1', accept: true });
+    expect(state.players.player1.coreEnergy).toBe(2);
+    expect(state.players.player1.usedKyrieOnTurnNumber).toBe(3);
+
+    // Pair #2: defender STILL gets prompted for blk2 because they only declined Pair #1! -> ACCEPT
+    expect(state.pendingInteraction?.kind).toBe('PREVENT_DAMAGE_CHOICE');
+    expect(state.pendingInteraction?.playerId).toBe('player2');
+    expect(state.pendingInteraction?.targetInstanceId).toBe(blk2.character.instanceId);
+    state = applyAction(state, { type: 'RESOLVE_INTERACTION', playerId: 'player2', accept: true });
+
+    expect(state.pendingInteraction).toBeNull();
+    expect(state.players.player2.coreEnergy).toBe(2);
+    expect(state.players.player2.usedKyrieOnTurnNumber).toBe(3);
+    // atk1 took 0 dmg (saved), blk1 (2/1) took 2 dmg (declined -> defeated), blk2 took 0 dmg (saved from Toji's 4 dmg!)
+    const finalAtk1 = state.players.player1.board.find(
+      (c) => c.instanceId === atk1.character.instanceId
+    )!;
+    const finalBlk1 = state.players.player2.board.find(
+      (c) => c.instanceId === blk1.character.instanceId
+    );
+    const finalBlk2 = state.players.player2.board.find(
+      (c) => c.instanceId === blk2.character.instanceId
+    )!;
+    expect(finalAtk1.currentDamage).toBe(0);
+    expect(finalBlk1).toBeUndefined();
+    expect(finalBlk2.currentDamage).toBe(0);
+
+    // 2. Fallen Kyrie opens a ResponseWindow against Gaster Blaster (078) and saves the target
+    let spellState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 605 });
+    spellState = { ...spellState, turnNumber: 3, activePlayerId: 'player1', phase: 'MAIN' };
+    const p2Target = createBoardCharacterFromCard(spellState, '051', 'player2', 'player2', {
+      tapped: false,
+    });
+    spellState = p2Target.state;
+    spellState = {
+      ...spellState,
+      players: {
+        ...spellState.players,
+        player1: { ...spellState.players.player1, coreEnergy: 6, hand: ['078'], setRow: [] },
+        player2: {
+          ...spellState.players.player2,
+          coreEnergy: 2,
+          discardPile: ['084'],
+          board: [p2Target.character],
+          setRow: [],
+          hand: [],
+        },
+      },
+    };
+    spellState = applyAction(spellState, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '078',
+      targetIds: [p2Target.character.instanceId],
+    });
+    expect(spellState.responseWindow?.priorityPlayerId).toBe('player2');
+    spellState = applyAction(spellState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player2',
+      instanceId: 'fallen:084',
+      abilityId: '084_come_home_safe',
+      targetIds: [p2Target.character.instanceId],
+    });
+    spellState = applyAction(spellState, { type: 'PASS_PRIORITY', playerId: 'player2' });
+    // Target survives 4-damage Gaster Blaster at 0 damage!
+    const savedChar = spellState.players.player2.board.find(
+      (c) => c.instanceId === p2Target.character.instanceId
+    );
+    expect(savedChar).toBeDefined();
+    expect(savedChar!.currentDamage).toBe(0);
+    expect(spellState.players.player2.coreEnergy).toBe(1);
+  });
+
+  it("Tommy Mahoney (058) sacrifices for an ally (+2 Core Health), while Jacob's Ladder (047) bypasses prevention and cannot be countered", () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 606 });
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'MAIN' };
+    const jjkAlly = createBoardCharacterFromCard(state, '039', 'player1', 'player1', {
+      tapped: false,
+    });
+    state = jjkAlly.state;
+    const tommy = createBoardCharacterFromCard(state, '058', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = tommy.state;
+    const ally = createBoardCharacterFromCard(state, '051', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = ally.state;
+    const strange = createBoardCharacterFromCard(state, '066', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = strange.state;
+    const maxChar = createBoardCharacterFromCard(state, '016', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = maxChar.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          coreEnergy: 10,
+          board: [jjkAlly.character],
+          hand: ['078', '047'],
+          setRow: [],
+        },
+        player2: {
+          ...state.players.player2,
+          coreHealth: 15,
+          coreEnergy: 10,
+          board: [tommy.character, ally.character, strange.character, maxChar.character],
+          setRow: [
+            { instanceId: 'set_hosts', cardId: '073', ownerId: 'player2', turnSet: 1 },
+            { instanceId: 'set_rewind', cardId: '020', ownerId: 'player2', turnSet: 1 },
+          ],
+          hand: [],
+        },
+      },
+    };
+
+    // 1. Gaster Blaster (4 dmg) would defeat Jean (3 DEF) -> Tommy Mahoney sacrifices himself and grants +2 Core Health!
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '078',
+      targetIds: [ally.character.instanceId],
+    });
+    // Pass response window so Gaster Blaster resolves
+    while (state.responseWindow) {
+      state = applyAction(state, {
+        type: 'PASS_PRIORITY',
+        playerId: state.responseWindow.priorityPlayerId,
+      });
+    }
+    expect(state.players.player2.board.some((c) => c.instanceId === tommy.character.instanceId)).toBe(false);
+    expect(state.players.player2.board.some((c) => c.instanceId === ally.character.instanceId)).toBe(true);
+    expect(state.players.player2.coreHealth).toBe(17);
+
+    // 2. Jacob's Ladder (047, cost 5) cannot be countered by Hosts of Hoggoth (073) or Rewind Time (020) and bypasses prevention
+    const tommy2 = createBoardCharacterFromCard(state, '058', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = tommy2.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, coreEnergy: 6 },
+        player2: {
+          ...state.players.player2,
+          board: [...state.players.player2.board, tommy2.character],
+        },
+      },
+    };
+    state = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '047',
+      targetIds: [ally.character.instanceId],
+    });
+    // Neither 073 nor 020 can counter 047, and Tommy #2 cannot prevent it — Jean is removed from play!
+    expect(state.responseWindow).toBeNull();
+    expect(state.players.player2.board.some((c) => c.instanceId === ally.character.instanceId)).toBe(false);
+    expect(state.players.player2.board.some((c) => c.instanceId === tommy2.character.instanceId)).toBe(true);
+    expect(state.players.player2.removedFromPlay).toContain('051');
+  });
+
+  it('Levi Ackerman (052) and Erica Black Mask (059) trigger when defeating an attacker while blocking', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 607 });
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'COMBAT_DECLARE_ATTACKERS' };
+    const atk1 = createBoardCharacterFromCard(state, '051', 'player1', 'player1', {
+      tapped: false,
+    }); // Jean 2/3
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '051', 'player1', 'player1', {
+      tapped: false,
+    }); // Jean 2/3
+    state = atk2.state;
+    const levi = createBoardCharacterFromCard(state, '052', 'player2', 'player2', {
+      tapped: false,
+    }); // Levi 3/4
+    state = levi.state;
+    const erica = createBoardCharacterFromCard(state, '059', 'player2', 'player2', {
+      tapped: false,
+    }); // Erica Black Mask 5/5
+    state = erica.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [atk1.character, atk2.character], setRow: [], hand: [] },
+        player2: { ...state.players.player2, board: [levi.character, erica.character], setRow: [], hand: [] },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: levi.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: erica.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+
+    const finalLevi = state.players.player2.board.find(
+      (c) => c.instanceId === levi.character.instanceId
+    )!;
+    expect(finalLevi.permanentPowerMod).toBe(1);
+    expect(state.players.player2.coreHealth).toBe(19);
+  });
+
+  it('braveDefeatedLastTurn rolls over accurately for Max Caulfield Adult (017) and clears on the following turn', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 608 });
+    state = {
+      ...state,
+      turnNumber: 1,
+      activePlayerId: 'player1',
+      phase: 'END',
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, hand: [], braveDefeatedThisTurn: false },
+        player2: { ...state.players.player2, hand: [], braveDefeatedThisTurn: true },
+      },
+    };
+
+    // End Turn 1 -> Turn 2 (player2) SETUP -> DRAW -> MAIN
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(state.activePlayerId).toBe('player2');
+    expect(state.players.player2.braveDefeatedLastTurn).toBe(true);
+    expect(state.players.player2.braveDefeatedThisTurn).toBe(false);
+
+    // Advance Turn 2 completely with NO Brave characters defeated -> Turn 3 (player1)
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // SETUP -> DRAW
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // DRAW -> MAIN
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // MAIN -> COMBAT
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // COMBAT -> END
+    state = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player2' }); // END -> Turn 3 player1
+    expect(state.activePlayerId).toBe('player1');
+    expect(state.players.player1.braveDefeatedLastTurn).toBe(false);
+  });
+
+  it('Mahito (043) inherits copied Core Character passive abilities such as Luke Cage Unbreakable Skin', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 609 });
+    state = { ...state, turnNumber: 3, activePlayerId: 'player1', phase: 'MAIN' };
+    const mahito = createBoardCharacterFromCard(state, '043', 'player1', 'player1', {
+      tapped: false,
+    });
+    state = mahito.state;
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [mahito.character],
+          discardPile: ['064'], // Luke Cage
+          setRow: [],
+          hand: [],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 6,
+          board: [],
+          setRow: [],
+          hand: ['078'],
+        },
+      },
+    };
+    state = applyAction(state, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: mahito.character.instanceId,
+      abilityId: '043_soul_manipulation',
+      targetIds: ['064'],
+    });
+    expect(state.players.player1.board[0].copiedFromCardId).toBe('064');
+
+    // First hit of 4 damage should be prevented by copied Luke Cage's Unbreakable Skin!
+    const dmgRes = applyDamageToCharacter(state, mahito.character.instanceId, 4, {
+      reason: 'Gaster Blaster',
+    });
+    expect(dmgRes.defeated).toBe(false);
+    expect(dmgRes.state.players.player1.board[0].currentDamage).toBe(0);
+    expect(dmgRes.state.players.player1.board[0].usedOnceWhileInPlayAbilities).toContain(
+      '064_unbreakable_skin'
+    );
+  });
+
+  it('runs Easy, Medium, and Hard CPU matches cleanly without errors or deadlocks', () => {
+    const difficulties = ['easy', 'medium', 'hard'] as const;
+    for (let dIdx = 0; dIdx < difficulties.length; dIdx++) {
+      const diff = difficulties[dIdx];
+      let state = createGameState(PRESET_DECKS[dIdx % PRESET_DECKS.length], PRESET_DECKS[(dIdx + 2) % PRESET_DECKS.length], {
+        seed: 4000 + dIdx * 31,
+      });
+      let steps = 0;
+      while (!state.winnerId && steps < 400 && state.turnNumber <= 12) {
+        const actor = state.pendingInteraction
+          ? state.pendingInteraction.playerId
+          : state.responseWindow
+            ? state.responseWindow.priorityPlayerId
+            : state.phase === 'COMBAT_DECLARE_BLOCKERS'
+              ? state.activePlayerId === 'player1'
+                ? 'player2'
+                : 'player1'
+              : state.activePlayerId;
+        const action = chooseCpuAction(state, actor, diff);
+        expect(action).not.toBeNull();
+        const next = applyAction(state, action!);
+        expect(next).not.toBe(state);
+        state = next;
+        steps++;
+      }
+      expect(steps).toBeGreaterThan(20);
+    }
+  });
+
+  it('Hard CPU prioritizes Sukuna Dismantle kill target for untap and spots guaranteed lethal attack', () => {
+    // 1. Sukuna Dismantle target selection: 4-def killable enemy vs 6-def unkillable tank
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[2], { seed: 701 });
+    const sukuna = createBoardCharacterFromCard(state, '044', 'player2', 'player2', {
+      tapped: false,
+      baseCoreCardId: '040',
+    });
+    state = sukuna.state;
+    const bigTank = createBoardCharacterFromCard(state, '064', 'player1', 'player1', {
+      tapped: false,
+    });
+    state = bigTank.state;
+    const killableThreat = createBoardCharacterFromCard(state, '067', 'player1', 'player1', {
+      tapped: false,
+    });
+    state = killableThreat.state;
+
+    state = {
+      ...state,
+      turnNumber: 4,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [bigTank.character, killableThreat.character],
+        },
+        player2: {
+          ...state.players.player2,
+          coreEnergy: 0,
+          hand: [],
+          board: [sukuna.character],
+        },
+      },
+    };
+
+    const hardDismantle = chooseCpuAction(state, 'player2', 'hard');
+    expect(hardDismantle?.type).toBe('ACTIVATE_ABILITY');
+    if (hardDismantle?.type === 'ACTIVATE_ABILITY') {
+      expect(hardDismantle.abilityId).toBe('044_dismantle');
+      expect(hardDismantle.targetIds).toEqual([killableThreat.character.instanceId]);
+    }
+
+    // 2. Guaranteed lethal attack: two 3-power attackers vs one 5/5 blocker when player1 has 3 Core Health
+    let lethalState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 702 });
+    const atk1 = createBoardCharacterFromCard(lethalState, '040', 'player2', 'player2', {
+      tapped: false,
+    });
+    lethalState = atk1.state;
+    const atk2 = createBoardCharacterFromCard(lethalState, '040', 'player2', 'player2', {
+      tapped: false,
+    });
+    lethalState = atk2.state;
+    const blocker = createBoardCharacterFromCard(lethalState, '044', 'player1', 'player1', {
+      tapped: false,
+      baseCoreCardId: '040',
+    });
+    lethalState = blocker.state;
+
+    lethalState = {
+      ...lethalState,
+      turnNumber: 4,
+      activePlayerId: 'player2',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      pendingAttack: [],
+      players: {
+        ...lethalState.players,
+        player1: {
+          ...lethalState.players.player1,
+          coreHealth: 3,
+          board: [blocker.character],
+        },
+        player2: {
+          ...lethalState.players.player2,
+          board: [atk1.character, atk2.character],
+        },
+      },
+    };
+
+    const hardAtk = chooseCpuAction(lethalState, 'player2', 'hard');
+    expect(hardAtk?.type).toBe('DECLARE_ATTACKER');
+  });
+
+  it('Sleight of Hand (007) is optional on defeat: accepting returns character to hand, declining defeats normally without leaking hidden set card', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 811 });
+    // 031 Cinder Fall is a Cunning character (3/3)
+    const cinder = createBoardCharacterFromCard(state, '031', 'player1', 'player1', {
+      tapped: false,
+    });
+    state = cinder.state;
+    state = {
+      ...state,
+      turnNumber: 3,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      log: [],
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          hand: [],
+          discardPile: [],
+          board: [cinder.character],
+          setRow: [
+            {
+              instanceId: 'set_sleight_1',
+              cardId: '007',
+              ownerId: 'player1',
+              turnSet: 1,
+              slotIndex: 0,
+            },
+          ],
+        },
+      },
+    };
+
+    // Deal lethal damage (3) to Cinder Fall
+    const damaged = applyDamageToCharacter(state, cinder.character.instanceId, 3, {
+      reason: 'Test Lethal Damage',
+    });
+    const promptedState = damaged.state;
+
+    expect(promptedState.pendingInteraction?.kind).toBe('PREVENT_DEFEAT_CHOICE');
+    expect(promptedState.pendingInteraction?.preventionKind).toBe('SLEIGHT_OF_HAND');
+    expect(promptedState.pendingInteraction?.playerId).toBe('player1');
+    expect(promptedState.pendingInteraction?.targetInstanceId).toBe(cinder.character.instanceId);
+    // Character is still on board until the player decides
+    expect(promptedState.players.player1.board).toHaveLength(1);
+
+    // Opponent view must not leak Sleight of Hand identity
+    const oppView = sanitizeGameStateForPlayer(promptedState, 'player2');
+    expect(oppView.pendingInteraction?.sourceCardId).toBeUndefined();
+    expect(oppView.pendingInteraction?.preventionKind).toBeUndefined();
+    expect(oppView.pendingInteraction?.title).not.toContain('Sleight');
+
+    // Branch A: Player accepts Sleight of Hand -> Cinder returns to hand, 007 discarded
+    const accepted = applyAction(promptedState, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      accept: true,
+    });
+    expect(accepted.pendingInteraction).toBeNull();
+    expect(accepted.players.player1.board).toHaveLength(0);
+    expect(accepted.players.player1.hand).toContain('031');
+    expect(accepted.players.player1.setRow).toHaveLength(0);
+    expect(accepted.players.player1.discardPile).toContain('007');
+    expect(accepted.players.player1.discardPile).not.toContain('031');
+
+    // Branch B: Player declines Sleight of Hand -> 007 stays set, Cinder defeated, no Sleight log leak
+    const declined = applyAction(promptedState, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      accept: false,
+    });
+    expect(declined.pendingInteraction).toBeNull();
+    expect(declined.players.player1.board).toHaveLength(0);
+    expect(declined.players.player1.hand).not.toContain('031');
+    expect(declined.players.player1.setRow).toHaveLength(1);
+    expect(declined.players.player1.setRow[0].cardId).toBe('007');
+    expect(declined.players.player1.discardPile).toContain('031');
+    expect(declined.players.player1.discardPile).not.toContain('007');
+    expect(declined.log.some((entry) => entry.includes('Sleight of Hand'))).toBe(false);
+  });
+
+  it('Sleight of Hand (007) pauses and resumes combat damage cleanly for both accept and decline', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 812 });
+    // Attacker: 040 Aoi Todo (3/3), Blocker: 031 Cinder Fall (Cunning 3/3)
+    const attacker = createBoardCharacterFromCard(state, '040', 'player1', 'player1', {
+      tapped: true,
+    });
+    state = attacker.state;
+    const blocker = createBoardCharacterFromCard(state, '031', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = blocker.state;
+
+    state = {
+      ...state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DAMAGE',
+      pendingAttack: [
+        {
+          attackerInstanceId: attacker.character.instanceId,
+          blockerInstanceIds: [blocker.character.instanceId],
+          wasBlocked: true,
+        },
+      ],
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [attacker.character],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          hand: [],
+          board: [blocker.character],
+          discardPile: [],
+          setRow: [
+            {
+              instanceId: 'set_sleight_2',
+              cardId: '007',
+              ownerId: 'player2',
+              turnSet: 2,
+              slotIndex: 0,
+            },
+          ],
+        },
+      },
+    };
+
+    const combatPrompt = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    expect(combatPrompt.pendingInteraction?.kind).toBe('PREVENT_DEFEAT_CHOICE');
+    expect(combatPrompt.pendingInteraction?.playerId).toBe('player2');
+    expect(combatPrompt.pendingInteraction?.resumeStep).toBe('COMBAT_DAMAGE');
+    expect(combatPrompt.phase).toBe('COMBAT_DAMAGE');
+
+    // Accept returns Cinder Fall to hand and advances cleanly to END
+    const afterAccept = applyAction(combatPrompt, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: true,
+    });
+    expect(afterAccept.pendingInteraction).toBeNull();
+    expect(afterAccept.phase).toBe('END');
+    expect(afterAccept.players.player2.hand).toContain('031');
+    expect(afterAccept.players.player2.discardPile).toContain('007');
+    expect(afterAccept.players.player1.board).toHaveLength(0);
+
+    // Decline defeats Cinder Fall, keeps 007 set, and advances cleanly to END
+    const afterDecline = applyAction(combatPrompt, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: false,
+    });
+    expect(afterDecline.pendingInteraction).toBeNull();
+    expect(afterDecline.phase).toBe('END');
+    expect(afterDecline.players.player2.discardPile).toContain('031');
+    expect(afterDecline.players.player2.setRow).toHaveLength(1);
+    expect(afterDecline.players.player1.board).toHaveLength(0);
+  });
+
+  it('detects card zone movements, Formify bursts, and cardMoveSpeed preference defaults cleanly', () => {
+    expect(sanitizePreferences({}).cardMoveSpeed).toBe('normal');
+    expect(sanitizePreferences({ cardMoveSpeed: 'off' }).cardMoveSpeed).toBe('off');
+    expect(sanitizePreferences({ cardMoveSpeed: 'fast' }).cardMoveSpeed).toBe('fast');
+    expect(sanitizePreferences({ cardMoveSpeed: 'invalid' }).cardMoveSpeed).toBe('normal');
+
+    // 1. Deck -> Hand draw (player face-up flip reveal; opponent stays face-down)
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 910 });
+    state = { ...state, phase: 'DRAW', activePlayerId: 'player1' };
+    const afterDraw = applyAction(state, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    const drawDiff = detectBattleTransitions(state, afterDraw, 'player1');
+    expect(drawDiff.movements.some((m) => m.kind === 'draw' && m.fromAnchor === 'player1:deck' && m.toAnchor === 'player1:hand' && !m.faceDown)).toBe(true);
+
+    const oppPerspectiveDiff = detectBattleTransitions(
+      sanitizeGameStateForPlayer(state, 'player2'),
+      sanitizeGameStateForPlayer(afterDraw, 'player2'),
+      'player2'
+    );
+    expect(oppPerspectiveDiff.movements.some((m) => m.kind === 'draw' && m.faceDown && m.cardId === null)).toBe(true);
+
+    // 2. Formify detection (hand -> board + Formify burst)
+    let formBase = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 911 });
+    // 049 Reiner Braun -> 054 The Armored Titan (Character Form)
+    const reiner = createBoardCharacterFromCard(formBase, '049', 'player1', 'player1', {
+      slotIndex: 1,
+    });
+    formBase = {
+      ...reiner.state,
+      players: {
+        ...reiner.state.players,
+        player1: {
+          ...reiner.state.players.player1,
+          hand: ['054'],
+          board: [reiner.character],
+        },
+      },
+    };
+    const afterFormify = performFormify(formBase, 'player1', '054', reiner.character.instanceId, 'hand');
+    const formDiff = detectBattleTransitions(formBase, afterFormify, 'player1');
+    expect(formDiff.formifies).toHaveLength(1);
+    expect(formDiff.formifies[0].formCardId).toBe('054');
+    expect(formDiff.formifies[0].slotAnchor).toBe('player1:board:1');
+    expect(formDiff.movements.some((m) => m.kind === 'formify_in' && m.fromAnchor === 'player1:hand' && m.toAnchor === 'player1:board:1')).toBe(true);
+
+    // 3. Board -> Discard (defeat)
+    const defeated = applyDamageToCharacter(formBase, reiner.character.instanceId, 10, {
+      reason: 'Test defeat',
+    }).state;
+    const defeatDiff = detectBattleTransitions(formBase, defeated, 'player1');
+    expect(defeatDiff.movements.some((m) => m.kind === 'defeat' && m.fromAnchor === 'player1:board:1' && m.toAnchor === 'player1:discard')).toBe(true);
+  });
+
+  it('hasAnyLegalBlocker detects when the defending player has no eligible blockers so block step can auto-skip', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 950 });
+    const atk = createBoardCharacterFromCard(state, '067', 'player2', 'player2', {
+      tapped: false,
+    });
+    state = {
+      ...atk.state,
+      activePlayerId: 'player2',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      pendingAttack: [
+        {
+          attackerInstanceId: atk.character.instanceId,
+          blockerInstanceIds: [],
+          wasBlocked: false,
+          damageResolved: false,
+        },
+      ],
+      players: {
+        ...atk.state.players,
+        player1: { ...atk.state.players.player1, board: [] },
+        player2: { ...atk.state.players.player2, board: [atk.character] },
+      },
+    };
+
+    // Empty defender board -> cannot block
+    expect(hasAnyLegalBlocker(state, 'player1')).toBe(false);
+
+    // Only tapped/exhausted defender -> cannot block
+    const tappedDef = createBoardCharacterFromCard(state, '064', 'player1', 'player1', {
+      tapped: true,
+    });
+    const withTapped = {
+      ...tappedDef.state,
+      players: {
+        ...tappedDef.state.players,
+        player1: { ...tappedDef.state.players.player1, board: [tappedDef.character] },
+      },
+    };
+    expect(hasAnyLegalBlocker(withTapped, 'player1')).toBe(false);
+
+    // Tapped defender granted Body Guard exemption -> CAN block
+    const withBodyGuard = {
+      ...withTapped,
+      players: {
+        ...withTapped.players,
+        player1: {
+          ...withTapped.players.player1,
+          board: [{ ...tappedDef.character, canBlockTappedOrExhaustedThisTurn: true }],
+        },
+      },
+    };
+    expect(hasAnyLegalBlocker(withBodyGuard, 'player1')).toBe(true);
+
+    // Ready untapped defender -> CAN block
+    const readyDef = createBoardCharacterFromCard(state, '064', 'player1', 'player1', {
+      tapped: false,
+    });
+    const withReady = {
+      ...readyDef.state,
+      players: {
+        ...readyDef.state.players,
+        player1: { ...readyDef.state.players.player1, board: [readyDef.character] },
+      },
+    };
+    expect(hasAnyLegalBlocker(withReady, 'player1')).toBe(true);
+  });
+
+  it('deterministically exports, validates, imports, and reconstructs full match replay timelines', () => {
+    const setup = {
+      player1Deck: PRESET_DECKS[0],
+      player2Deck: PRESET_DECKS[1],
+      player1Name: 'Tester',
+      player2Name: 'CPU (Medium)',
+      startingPlayerId: 'player1' as const,
+      seed: 424242,
+      turnTimerSeconds: 90,
+    };
+
+    let state = createGameState(setup.player1Deck, setup.player2Deck, {
+      player1Name: setup.player1Name,
+      player2Name: setup.player2Name,
+      startingPlayerId: setup.startingPlayerId,
+      seed: setup.seed,
+      turnTimerSeconds: setup.turnTimerSeconds,
+    });
+
+    const recorded: ReplayRecordedAction[] = [];
+    let guard = 0;
+    while (!state.winnerId && guard < 120 && state.turnNumber <= 5) {
+      const actor = state.pendingInteraction
+        ? state.pendingInteraction.playerId
+        : state.responseWindow
+          ? state.responseWindow.priorityPlayerId
+          : state.phase === 'COMBAT_DECLARE_BLOCKERS'
+            ? state.activePlayerId === 'player1'
+              ? 'player2'
+              : 'player1'
+            : state.activePlayerId;
+      const action = chooseCpuAction(state, actor);
+      expect(action).not.toBeNull();
+      const next = applyAction(state, action!);
+      if (next !== state) {
+        recorded.push({ action: action!, elapsedMs: (guard + 1) * 350 });
+        state = next;
+      }
+      guard++;
+    }
+
+    const replay = buildReplayFromSession({
+      id: 'replay_test_1',
+      mode: 'cpu',
+      viewerPerspective: 'player1',
+      setup,
+      actions: recorded,
+      finalState: state,
+      durationSeconds: 45,
+    });
+
+    const json = serializeReplayJson(replay);
+    const parsed = parseAndValidateReplay(json);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.replay.actions).toHaveLength(recorded.length);
+      const timeline = buildReplayTimeline(parsed.replay);
+      expect(timeline).toHaveLength(recorded.length + 1);
+      expect(timeline[0].summary).toContain('Match started');
+      const finalStep = timeline[timeline.length - 1];
+      expect(finalStep.state.turnNumber).toBe(state.turnNumber);
+      expect(finalStep.state.winnerId).toBe(state.winnerId);
+      expect(finalStep.state.players.player1.coreHealth).toBe(state.players.player1.coreHealth);
+      expect(finalStep.state.players.player2.coreHealth).toBe(state.players.player2.coreHealth);
+      expect(finalStep.state.players.player1.board).toEqual(state.players.player1.board);
+      expect(finalStep.state.players.player2.board).toEqual(state.players.player2.board);
+    }
+
+    // Rejects invalid JSON, wrong format, and malformed actions
+    expect(parseAndValidateReplay('{broken json').ok).toBe(false);
+    expect(parseAndValidateReplay(JSON.stringify({ format: 'other', version: 1 })).ok).toBe(false);
+    expect(
+      parseAndValidateReplay(
+        JSON.stringify({
+          ...replay,
+          actions: [{ action: { type: 'NOT_A_REAL_ACTION', playerId: 'player1' }, elapsedMs: 10 }],
+        })
+      ).ok
+    ).toBe(false);
+  });
+
+  it('computes sorted deck grid metrics, brief stats, and energy curve for image export', () => {
+    const sampleDeck = PRESET_DECKS[0];
+    const metrics = computeDeckExportMetrics(sampleDeck);
+    expect(metrics.validation.isValid).toBe(true);
+    expect(metrics.validation.totalCards).toBe(30);
+    expect(metrics.leader?.id).toBe(sampleDeck.leaderId);
+    expect(metrics.sortedItems.length).toBeGreaterThan(0);
+    expect(metrics.sortedItems[0].isLeader).toBe(true);
+    expect(metrics.averageCost).not.toBeNull();
+    const bucketSum = metrics.costBuckets.reduce((sum, b) => sum + b.count, 0);
+    expect(bucketSum).toBe(30);
+    const seriesSum = metrics.seriesBreakdown.reduce((sum, s) => sum + s.count, 0);
+    expect(seriesSum).toBe(30);
+  });
+
+  it('categorizes buildable cards across deckbuilder ability filter categories accurately', () => {
+    const counts = countCardsByAbility(BUILDABLE_CARDS);
+    for (const meta of CARD_ABILITY_FILTERS) {
+      expect(counts[meta.id]).toBeGreaterThan(0);
+    }
+
+    const expectCardMatches = (cardId: string, category: (typeof CARD_ABILITY_FILTERS)[number]['id']) => {
+      const card = getCardById(cardId);
+      expect(card).toBeDefined();
+      expect(cardMatchesAbilityFilter(card!, category)).toBe(true);
+    };
+
+    expectCardMatches('010', 'direct_core_damage');
+    expectCardMatches('039', 'direct_core_damage');
+    expectCardMatches('013', 'stat_buff');
+    expectCardMatches('036', 'stat_buff');
+    expectCardMatches('034', 'stat_debuff');
+    expectCardMatches('034', 'removal');
+    expectCardMatches('011', 'deck_search');
+    expectCardMatches('038', 'deck_search');
+    expectCardMatches('071', 'deck_search');
+    expectCardMatches('009', 'draw');
+    expectCardMatches('014', 'draw');
+    expectCardMatches('014', 'milling');
+    expectCardMatches('031', 'milling');
+    expectCardMatches('074', 'discard_recovery');
+    expectCardMatches('005', 'discard_recovery');
+    expectCardMatches('017', 'discard_recovery');
+    expectCardMatches('002', 'discard_recovery');
+    expectCardMatches('032', 'damage_prevention');
+    expectCardMatches('064', 'damage_prevention');
+    expectCardMatches('035', 'damage_prevention');
+    expectCardMatches('069', 'damage_prevention');
+    expectCardMatches('085', 'damage_prevention');
+    expectCardMatches('026', 'removal');
+    expectCardMatches('047', 'removal');
+    expectCardMatches('027', 'removal');
+    expectCardMatches('027', 'bounce');
+    expectCardMatches('083', 'bounce');
+    expectCardMatches('015', 'hand_disruption');
+    expectCardMatches('025', 'hand_disruption');
+    expectCardMatches('020', 'counters');
+    expectCardMatches('073', 'counters');
+    expectCardMatches('001', 'formify');
+    expectCardMatches('004', 'formify');
+    expectCardMatches('045', 'formify');
+    expectCardMatches('070', 'formify');
+    expectCardMatches('087', 'formify');
+  });
+});

@@ -1,0 +1,291 @@
+import type { CpuDifficulty } from '@/src/engine/cpu';
+
+export type { CpuDifficulty };
+export type ReduceAnimationsMode = 'system' | 'always' | 'never';
+export type CardMoveAnimationSpeed = 'off' | 'normal' | 'fast';
+export type CpuSpeedPreset = 'fast' | 'normal' | 'relaxed';
+export type DeckbuilderGridDensity = 'comfortable' | 'compact';
+
+export interface BattleScalePreferences {
+  boardScale: number;      // 75 - 130 (%)
+  handCardScale: number;   // 80 - 150 (%)
+  characterScale: number;  // 75 - 135 (%)
+  actionZoneScale: number; // 75 - 135 (%)
+  sideZonesScale: number;  // 75 - 135 (%)
+  hudScale: number;        // 80 - 125 (%)
+}
+
+export const TURN_TIMER_STEP_SECONDS = 30;
+export const MIN_TURN_TIMER_SECONDS = 30;
+export const MAX_TURN_TIMER_SECONDS = 600;
+export const DEFAULT_TURN_TIMER_SECONDS = 90;
+export const MAX_PLAYER_NAME_LENGTH = 20;
+
+export function sanitizePlayerName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, MAX_PLAYER_NAME_LENGTH);
+}
+
+export function sanitizeTurnTimerSeconds(raw: unknown, fallback = DEFAULT_TURN_TIMER_SECONDS): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  const snapped = Math.round(raw / TURN_TIMER_STEP_SECONDS) * TURN_TIMER_STEP_SECONDS;
+  return Math.max(MIN_TURN_TIMER_SECONDS, Math.min(MAX_TURN_TIMER_SECONDS, snapped));
+}
+
+export function formatTurnTimer(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export const DEFAULT_BATTLE_SCALE: BattleScalePreferences = {
+  boardScale: 100,
+  handCardScale: 115,
+  characterScale: 100,
+  actionZoneScale: 100,
+  sideZonesScale: 100,
+  hudScale: 100,
+};
+
+export interface UserPreferences {
+  // Visuals
+  reduceAnimations: ReduceAnimationsMode;
+  cardMoveSpeed: CardMoveAnimationSpeed;
+  showPlayableGlow: boolean;
+  showHandCostBubble: boolean;
+  showEventBanners: boolean;
+  autoZoomDelayMs: 150 | 260 | 450;
+
+  // Battle Screen Sizing
+  battleScale: BattleScalePreferences;
+
+  // Per-card Full Art toggles (cardId -> enabled)
+  altArtCards: Record<string, boolean>;
+
+  // Profile & Gameplay
+  playerName: string;
+  defaultTurnTimerEnabled: boolean;
+  defaultTurnTimerSeconds: number;
+  soundEffectsEnabled: boolean;
+  defaultCpuDifficulty: CpuDifficulty;
+  cpuSpeed: CpuSpeedPreset;
+  autoStepSetupDraw: boolean;
+
+  // Deckbuilder
+  autoZoomOnHover: boolean;
+  hideStarterDecks: boolean;
+  defaultLegalOnly: boolean;
+  gridDensity: DeckbuilderGridDensity;
+}
+
+const PREFS_STORAGE_KEY = 'core_forge_preferences_v1';
+const LEGACY_AUTO_ZOOM_KEY = 'core_forge_auto_zoom_v1';
+const LEGACY_HIDE_STARTERS_KEY = 'core_forge_hide_starter_decks_v1';
+
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  reduceAnimations: 'system',
+  cardMoveSpeed: 'normal',
+  showPlayableGlow: true,
+  showHandCostBubble: true,
+  showEventBanners: true,
+  autoZoomDelayMs: 260,
+  battleScale: { ...DEFAULT_BATTLE_SCALE },
+  altArtCards: {},
+  playerName: '',
+  defaultTurnTimerEnabled: true,
+  defaultTurnTimerSeconds: DEFAULT_TURN_TIMER_SECONDS,
+  soundEffectsEnabled: true,
+  defaultCpuDifficulty: 'medium',
+  cpuSpeed: 'normal',
+  autoStepSetupDraw: true,
+  autoZoomOnHover: false,
+  hideStarterDecks: false,
+  defaultLegalOnly: false,
+  gridDensity: 'comfortable',
+};
+
+function clampPercent(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function sanitizeBattleScale(raw: unknown): BattleScalePreferences {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_BATTLE_SCALE };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    boardScale: clampPercent(obj.boardScale, 75, 130, DEFAULT_BATTLE_SCALE.boardScale),
+    handCardScale: clampPercent(obj.handCardScale, 80, 150, DEFAULT_BATTLE_SCALE.handCardScale),
+    characterScale: clampPercent(obj.characterScale, 75, 135, DEFAULT_BATTLE_SCALE.characterScale),
+    actionZoneScale: clampPercent(obj.actionZoneScale, 75, 135, DEFAULT_BATTLE_SCALE.actionZoneScale),
+    sideZonesScale: clampPercent(obj.sideZonesScale, 75, 135, DEFAULT_BATTLE_SCALE.sideZonesScale),
+    hudScale: clampPercent(obj.hudScale, 80, 125, DEFAULT_BATTLE_SCALE.hudScale),
+  };
+}
+
+function sanitizeAltArtCards(raw: unknown): Record<string, boolean> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof k === 'string' && typeof v === 'boolean' && v) {
+      result[k] = true;
+    }
+  }
+  return result;
+}
+
+export function sanitizePreferences(raw: unknown): UserPreferences {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_USER_PREFERENCES,
+      battleScale: { ...DEFAULT_BATTLE_SCALE },
+      altArtCards: {},
+    };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  const reduceAnimations: ReduceAnimationsMode =
+    obj.reduceAnimations === 'always' || obj.reduceAnimations === 'never' || obj.reduceAnimations === 'system'
+      ? obj.reduceAnimations
+      : DEFAULT_USER_PREFERENCES.reduceAnimations;
+
+  const cardMoveSpeed: CardMoveAnimationSpeed =
+    obj.cardMoveSpeed === 'off' || obj.cardMoveSpeed === 'normal' || obj.cardMoveSpeed === 'fast'
+      ? obj.cardMoveSpeed
+      : DEFAULT_USER_PREFERENCES.cardMoveSpeed;
+
+  const autoZoomDelayMs: 150 | 260 | 450 =
+    obj.autoZoomDelayMs === 150 || obj.autoZoomDelayMs === 260 || obj.autoZoomDelayMs === 450
+      ? obj.autoZoomDelayMs
+      : DEFAULT_USER_PREFERENCES.autoZoomDelayMs;
+
+  const defaultCpuDifficulty: CpuDifficulty =
+    obj.defaultCpuDifficulty === 'easy' ||
+    obj.defaultCpuDifficulty === 'medium' ||
+    obj.defaultCpuDifficulty === 'hard'
+      ? obj.defaultCpuDifficulty
+      : DEFAULT_USER_PREFERENCES.defaultCpuDifficulty;
+
+  const cpuSpeed: CpuSpeedPreset =
+    obj.cpuSpeed === 'fast' || obj.cpuSpeed === 'normal' || obj.cpuSpeed === 'relaxed'
+      ? obj.cpuSpeed
+      : DEFAULT_USER_PREFERENCES.cpuSpeed;
+
+  const gridDensity: DeckbuilderGridDensity =
+    obj.gridDensity === 'comfortable' || obj.gridDensity === 'compact'
+      ? obj.gridDensity
+      : DEFAULT_USER_PREFERENCES.gridDensity;
+
+  return {
+    reduceAnimations,
+    cardMoveSpeed,
+    showPlayableGlow:
+      typeof obj.showPlayableGlow === 'boolean'
+        ? obj.showPlayableGlow
+        : DEFAULT_USER_PREFERENCES.showPlayableGlow,
+    showHandCostBubble:
+      typeof obj.showHandCostBubble === 'boolean'
+        ? obj.showHandCostBubble
+        : DEFAULT_USER_PREFERENCES.showHandCostBubble,
+    showEventBanners:
+      typeof obj.showEventBanners === 'boolean'
+        ? obj.showEventBanners
+        : DEFAULT_USER_PREFERENCES.showEventBanners,
+    autoZoomDelayMs,
+    battleScale: sanitizeBattleScale(obj.battleScale),
+    altArtCards: sanitizeAltArtCards(obj.altArtCards),
+    playerName: sanitizePlayerName(obj.playerName),
+    defaultTurnTimerEnabled:
+      typeof obj.defaultTurnTimerEnabled === 'boolean'
+        ? obj.defaultTurnTimerEnabled
+        : DEFAULT_USER_PREFERENCES.defaultTurnTimerEnabled,
+    defaultTurnTimerSeconds: sanitizeTurnTimerSeconds(
+      obj.defaultTurnTimerSeconds,
+      DEFAULT_USER_PREFERENCES.defaultTurnTimerSeconds
+    ),
+    soundEffectsEnabled:
+      typeof obj.soundEffectsEnabled === 'boolean'
+        ? obj.soundEffectsEnabled
+        : DEFAULT_USER_PREFERENCES.soundEffectsEnabled,
+    defaultCpuDifficulty,
+    cpuSpeed,
+    autoStepSetupDraw:
+      typeof obj.autoStepSetupDraw === 'boolean'
+        ? obj.autoStepSetupDraw
+        : DEFAULT_USER_PREFERENCES.autoStepSetupDraw,
+    autoZoomOnHover:
+      typeof obj.autoZoomOnHover === 'boolean'
+        ? obj.autoZoomOnHover
+        : DEFAULT_USER_PREFERENCES.autoZoomOnHover,
+    hideStarterDecks:
+      typeof obj.hideStarterDecks === 'boolean'
+        ? obj.hideStarterDecks
+        : DEFAULT_USER_PREFERENCES.hideStarterDecks,
+    defaultLegalOnly:
+      typeof obj.defaultLegalOnly === 'boolean'
+        ? obj.defaultLegalOnly
+        : DEFAULT_USER_PREFERENCES.defaultLegalOnly,
+    gridDensity,
+  };
+}
+
+export function loadPreferences(): UserPreferences {
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (raw) {
+      return sanitizePreferences(JSON.parse(raw));
+    }
+    // Migrate legacy flags if first time loading unified preferences
+    const legacyAutoZoom = window.localStorage.getItem(LEGACY_AUTO_ZOOM_KEY) === 'true';
+    const legacyHideStarters = window.localStorage.getItem(LEGACY_HIDE_STARTERS_KEY) === 'true';
+    return {
+      ...DEFAULT_USER_PREFERENCES,
+      battleScale: { ...DEFAULT_BATTLE_SCALE },
+      altArtCards: {},
+      autoZoomOnHover: legacyAutoZoom,
+      hideStarterDecks: legacyHideStarters,
+    };
+  } catch {
+    return {
+      ...DEFAULT_USER_PREFERENCES,
+      battleScale: { ...DEFAULT_BATTLE_SCALE },
+      altArtCards: {},
+    };
+  }
+}
+
+export function persistPreferences(prefs: UserPreferences): void {
+  try {
+    window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    window.localStorage.setItem(LEGACY_AUTO_ZOOM_KEY, String(prefs.autoZoomOnHover));
+    window.localStorage.setItem(LEGACY_HIDE_STARTERS_KEY, String(prefs.hideStarterDecks));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getCpuDelayMs(speed: CpuSpeedPreset): number {
+  if (speed === 'fast') return 320;
+  if (speed === 'relaxed') return 1350;
+  return 750;
+}
+
+export function getPhaseStepDelayMs(speed: CpuSpeedPreset): number {
+  if (speed === 'fast') return 220;
+  if (speed === 'relaxed') return 800;
+  return 450;
+}
+
+export function getCardMoveDurationMs(speed: CardMoveAnimationSpeed): number {
+  if (speed === 'off') return 0;
+  if (speed === 'fast') return 250;
+  return 460;
+}
+
+export function getFormifyDurationMs(speed: CardMoveAnimationSpeed): number {
+  if (speed === 'off') return 0;
+  if (speed === 'fast') return 680;
+  return 1150;
+}
