@@ -205,23 +205,12 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         {/* Left: Deck Selector */}
-        <section className="rounded-xl border border-[#14394f] bg-[#072030] p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                <Crown className="h-4 w-4 text-sky-400" />
-                Your Online Deck
-              </h2>
-              <span className="text-xs text-sky-200/70">
-                {validSaved.length > 0
-                  ? hideStarterDecks
-                    ? `${validSaved.length} valid saved deck${validSaved.length === 1 ? '' : 's'}`
-                    : `${validSaved.length} valid saved · ${PRESET_DECKS.length} starters`
-                  : hideStarterDecks
-                    ? '0 valid saved decks'
-                    : 'Showing 5 legal starter decks'}
-              </span>
-            </div>
+        <section className="flex flex-col rounded-xl border border-[#14394f] bg-[#072030] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <h2 className="flex items-center gap-2 text-base font-bold text-white">
+              <Crown className="h-4 w-4 text-sky-400" />
+              Your Online Deck
+            </h2>
 
             <button
               type="button"
@@ -245,7 +234,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
           </div>
 
           {deckChoices.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#1b4965] bg-[#041520]/60 p-8 text-center">
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#1b4965] bg-[#041520]/60 p-8 text-center">
               <p className="text-sm font-semibold text-white">No valid saved decks found</p>
               <p className="mt-1 max-w-xs text-xs text-sky-200/70">
                 Build and save a legal 30-card deck in the Deckbuilder, or show starter decks to
@@ -262,7 +251,8 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid max-h-[380px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 cf-scroll">
+            <div className="relative flex-1 lg:min-h-[380px]">
+              <div className="grid max-h-[380px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 cf-scroll lg:absolute lg:inset-0 lg:max-h-none lg:content-start">
               {deckChoices.map(({ deck, badge }) => {
                 const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
                 const selected = selectedDeck?.id === deck.id;
@@ -311,6 +301,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                   </button>
                 );
               })}
+              </div>
             </div>
           )}
         </section>
@@ -392,12 +383,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                         ) : (
                           <TimerOff className="h-4 w-4 text-sky-200/50 shrink-0" />
                         )}
-                        <div>
-                          <div className="text-xs font-semibold text-white">Turn Timer</div>
-                          <div className="text-[11px] text-sky-200/65">
-                            Host-controlled · 30s increments
-                          </div>
-                        </div>
+                        <div className="text-xs font-semibold text-white">Turn Timer</div>
                       </div>
                       <div className="flex items-center gap-2">
                         {peer.roomTurnTimerSeconds && (

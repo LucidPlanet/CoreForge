@@ -149,22 +149,11 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
         {/* Player Deck Selector */}
-        <section className="rounded-xl border border-[#14394f] bg-[#072030] p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-white">
-                Your Deck
-              </h2>
-              <span className="text-xs text-sky-200/70">
-                {validSaved.length > 0
-                  ? hideStarterDecks
-                    ? `${validSaved.length} valid saved deck${validSaved.length === 1 ? '' : 's'}`
-                    : `${validSaved.length} valid saved · ${PRESET_DECKS.length} starters`
-                  : hideStarterDecks
-                    ? '0 valid saved decks'
-                    : 'Showing 5 legal starter decks'}
-              </span>
-            </div>
+        <section className="flex flex-col rounded-xl border border-[#14394f] bg-[#072030] p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <h2 className="text-base font-bold text-white">
+              Your Deck
+            </h2>
 
             <button
               type="button"
@@ -187,7 +176,7 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
           </div>
 
           {playerChoices.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#1b4965] bg-[#041520]/60 p-8 text-center">
+            <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-[#1b4965] bg-[#041520]/60 p-8 text-center">
               <p className="text-sm font-semibold text-white">No valid saved decks found</p>
               <p className="mt-1 max-w-xs text-xs text-sky-200/70">
                 Build and save a legal 30-card deck in the Deckbuilder, or show starter decks to play immediately.
@@ -202,7 +191,8 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2.5 max-h-[380px] overflow-y-auto cf-scroll pr-1">
+            <div className="relative flex-1 lg:min-h-[380px]">
+              <div className="grid grid-cols-1 gap-2.5 max-h-[380px] overflow-y-auto cf-scroll pr-1 lg:absolute lg:inset-0 lg:max-h-none lg:content-start">
               {playerChoices.map(({ deck, badge }) => {
                 const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
                 const selected = selectedPlayerDeck?.id === deck.id;
@@ -250,6 +240,7 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
                   </button>
                 );
               })}
+              </div>
             </div>
           )}
         </section>

@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import {
   ArrowRight,
   BookOpen,
+  ChevronDown,
   Layers,
   Play,
+  X,
 } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
@@ -37,7 +39,21 @@ export const HomePage: React.FC<HomePageProps> = ({
   onOpenRules,
 }) => {
   const [inspectCardId, setInspectCardId] = useState<CardId | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [openFaq, setOpenFaq] = useState<Record<number, boolean>>({ 0: false, 1: false });
   const inspectedCard = inspectCardId ? getCardById(inspectCardId) ?? null : null;
+
+  useEffect(() => {
+    if (!aboutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setAboutOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [aboutOpen]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -294,6 +310,112 @@ export const HomePage: React.FC<HomePageProps> = ({
         onRemove={() => {}}
         onSetLeader={() => {}}
       />
+
+      {/* Bottom-Right Firlest '?' Button -> About Core Modal */}
+      <button
+        type="button"
+        onClick={() => setAboutOpen(true)}
+        aria-label="About Core"
+        title="About Core"
+        className="fixed right-5 bottom-5 z-20 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1f4b66] bg-[#072030]/95 shadow-lg backdrop-blur-sm transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] focus-visible:outline-2 focus-visible:outline-sky-400"
+      >
+        <span className="font-logo text-xl font-bold leading-none text-sky-200">
+          ?
+        </span>
+      </button>
+
+      {/* About Core Modal */}
+      {aboutOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="About Core"
+          onClick={() => setAboutOpen(false)}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-xl rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
+              <h2 className="font-logo text-2xl font-bold tracking-wider text-white">
+                About Core
+              </h2>
+              <button
+                type="button"
+                onClick={() => setAboutOpen(false)}
+                aria-label="Close About Core"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-sky-200/70 transition-colors hover:bg-[#0f344a] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              {/* Text Box 1 */}
+              <div className="min-h-[88px] rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  About the Game
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-sky-100/75">
+                  Core description coming soon.
+                </p>
+              </div>
+
+              {/* Text Box 2 */}
+              <div className="min-h-[88px] rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  About Core Forge
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-sky-100/75">
+                  More information coming soon.
+                </p>
+              </div>
+
+              {/* 2 FAQ Dropdowns */}
+              <div className="space-y-2 pt-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-200/80">
+                  FAQ
+                </h3>
+
+                {[0, 1].map((idx) => {
+                  const isExpanded = Boolean(openFaq[idx]);
+                  return (
+                    <div
+                      key={idx}
+                      className="overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80"
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setOpenFaq((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                        }
+                        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-semibold text-white transition-colors hover:bg-[#072030]"
+                      >
+                        <span>FAQ Question {idx + 1}</span>
+                        <ChevronDown
+                          className={`h-4 w-4 shrink-0 text-sky-300 transition-transform duration-150 ${
+                            isExpanded ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                      {isExpanded && (
+                        <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/75">
+                          Answer {idx + 1} coming soon.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </motion.div>
+        </div>
+      )}
     </div>
     </MotionConfig>
   );

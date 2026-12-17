@@ -15,8 +15,6 @@ import {
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
 import { SampleDrawModal } from '@/src/components/SampleDrawModal';
-import { useAltArt } from '@/src/context/AltArtContext';
-import { hasAltArt } from '@/src/data/cardImages';
 import { DeckbuilderGridDensity } from '@/src/utils/preferencesStorage';
 import {
   ALL_CLASSES,
@@ -81,7 +79,6 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
   defaultLegalOnly = false,
   gridDensity = 'comfortable',
 }) => {
-  const { isAltArtEnabled, toggleAltArt } = useAltArt();
   const [searchQuery, setSearchQuery] = useState('');
   const [seriesFilter, setSeriesFilter] = useState<SeriesName | 'ALL'>('ALL');
   const [abilityFilter, setAbilityFilter] = useState<CardAbilityCategory | 'ALL'>('ALL');
@@ -570,31 +567,6 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
                         <ZoomIn className="h-3.5 w-3.5" />
                       </button>
 
-                      {/* Individual Full Art Toggle Button */}
-                      {hasAltArt(card.id) && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleAltArt(card.id);
-                          }}
-                          title={
-                            isAltArtEnabled(card.id)
-                              ? 'Switch to Standard Art'
-                              : 'Switch to Full Art'
-                          }
-                          aria-label={`Toggle Full Art for ${card.name}`}
-                          className={`absolute left-1.5 bottom-1.5 inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 font-mono text-[10px] font-bold shadow transition-colors ${
-                            isAltArtEnabled(card.id)
-                              ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
-                              : 'bg-[#041520]/90 text-sky-200 border border-sky-400/50 hover:bg-sky-500 hover:text-slate-950'
-                          }`}
-                        >
-                          <Sparkles className="h-2.5 w-2.5" />
-                          FA
-                        </button>
-                      )}
-
                       {/* Quantity Pill-Free Counter Badge */}
                       {qty > 0 && (
                         <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-[#041520]/90 px-1.5 py-0.5 font-mono text-xs font-bold text-sky-300 shadow tabular-nums">
@@ -733,7 +705,7 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
                 title="Action/Reaction cards from outside your Leader's series (including Core series cards)"
                 className="rounded-lg border border-[#14394f] bg-[#041520]/60 px-3 py-2"
               >
-                <div className="text-sky-200/70">Off-Series (incl. Core)</div>
+                <div className="text-sky-200/70">Off-Series</div>
                 <div
                   className={`mt-0.5 font-mono text-sm font-bold tabular-nums ${
                     validation.offSeriesActionReactionCount >
@@ -783,7 +755,7 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
               {validation.isValid ? (
                 <div className="flex items-center gap-2 text-xs font-medium text-emerald-400">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>Deck is legal and ready for play.</span>
+                  <span>Deck Legal</span>
                 </div>
               ) : (
                 <div className="flex items-center justify-between gap-2">

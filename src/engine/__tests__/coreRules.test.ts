@@ -37,8 +37,15 @@ import {
   parseAndValidateBackup,
   serializeAllAppData,
 } from '@/src/utils/backupSerialization';
-import { sanitizePreferences } from '@/src/utils/preferencesStorage';
-import { DEFAULT_USER_PREFERENCES } from '@/src/utils/preferencesStorage';
+import {
+  DEFAULT_USER_PREFERENCES,
+  FOIL_QUOTAS,
+  FOIL_UNLOCK_WINS,
+  countFoilUsage,
+  isFoilTierUnlocked,
+  sanitizeFoilCards,
+  sanitizePreferences,
+} from '@/src/utils/preferencesStorage';
 import {
   ReplayRecordedAction,
   buildReplayFromSession,
@@ -2214,5 +2221,96 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expectCardMatches('045', 'formify');
     expectCardMatches('070', 'formify');
     expectCardMatches('087', 'formify');
+  });
+
+  it('tracks Base Set catalog count (88 buildable cards) and enforces 5/5/3/2 foil caps through backup serialization', () => {
+    expect(BUILDABLE_CARDS).toHaveLength(88);
+    expect(FOIL_QUOTAS).toEqual({
+      silver: 5,
+      holographic: 5,
+      prismatic: 3,
+      radiant: 2,
+    });
+
+    // Overflowing every foil tier must clamp cleanly to exact 5/5/3/2 limits and drop invalid foil types
+    const oversizedFoils = sanitizeFoilCards({
+      '001': 'silver',
+      '002': 'silver',
+      '003': 'silver',
+      '004': 'silver',
+      '005': 'silver',
+      '006': 'silver',
+      '010': 'holographic',
+      '011': 'holographic',
+      '012': 'holographic',
+      '013': 'holographic',
+      '014': 'holographic',
+      '015': 'holographic',
+      '020': 'prismatic',
+      '021': 'prismatic',
+      '022': 'prismatic',
+      '023': 'prismatic',
+      '044': 'radiant',
+      '056': 'radiant',
+      '067': 'radiant',
+      '077': 'mythic-invalid',
+    });
+
+    expect(countFoilUsage(oversizedFoils)).toEqual({
+      silver: 5,
+      holographic: 5,
+      prismatic: 3,
+      radiant: 2,
+    });
+    expect(oversizedFoils['077']).toBeUndefined();
+
+    // Round-trip both altArtCards and foilCards via playerdata backup export/import
+    const prefsWithCustomizations = {
+      ...DEFAULT_USER_PREFERENCES,
+      altArtCards: { '002': true, '044': true, '077': true },
+      foilCards: {
+        '001': 'silver' as const,
+        '005': 'holographic' as const,
+        '022': 'prismatic' as const,
+        '044': 'radiant' as const,
+      },
+    };
+    const serialized = serializeAllAppData(prefsWithCustomizations, [], createEmptyStats());
+    const parsed = parseAndValidateBackup(serialized);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.preferences.altArtCards).toEqual({
+        '002': true,
+        '044': true,
+        '077': true,
+      });
+      expect(parsed.data.preferences.foilCards).toEqual({
+        '001': 'silver',
+        '005': 'holographic',
+        '022': 'prismatic',
+        '044': 'radiant',
+      });
+    }
+  });
+
+  it('enforces win unlock thresholds of 1/3/10/25 for Silver, Holographic, Prismatic, and Radiant foils', () => {
+    expect(FOIL_UNLOCK_WINS).toEqual({
+      silver: 1,
+      holographic: 3,
+      prismatic: 10,
+      radiant: 25,
+    });
+
+    expect(isFoilTierUnlocked('silver', 0)).toBe(false);
+    expect(isFoilTierUnlocked('silver', 1)).toBe(true);
+
+    expect(isFoilTierUnlocked('holographic', 2)).toBe(false);
+    expect(isFoilTierUnlocked('holographic', 3)).toBe(true);
+
+    expect(isFoilTierUnlocked('prismatic', 9)).toBe(false);
+    expect(isFoilTierUnlocked('prismatic', 10)).toBe(true);
+
+    expect(isFoilTierUnlocked('radiant', 24)).toBe(false);
+    expect(isFoilTierUnlocked('radiant', 25)).toBe(true);
   });
 });

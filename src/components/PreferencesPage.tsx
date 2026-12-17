@@ -6,7 +6,6 @@ import {
   Download,
   Eye,
   Gamepad2,
-  Image,
   Layers,
   Minus,
   Plus,
@@ -15,13 +14,8 @@ import {
   Sparkles,
   Upload,
   Volume2,
-  ZoomIn,
 } from 'lucide-react';
-import { CardVisual } from '@/src/components/CardVisual';
-import { CardZoomModal } from '@/src/components/CardZoomModal';
-import { getCardById } from '@/src/data/cardCatalog';
-import { ALT_ART_CARD_IDS } from '@/src/data/cardImages';
-import { CardDefinition, Deck } from '@/src/engine/types';
+import { Deck } from '@/src/engine/types';
 import {
   CoreForgeBackupPayload,
   parseAndValidateBackup,
@@ -114,7 +108,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
   const [importText, setImportText] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
-  const [previewCard, setPreviewCard] = useState<CardDefinition | null>(null);
 
   const updateBattleScale = (patch: Partial<BattleScalePreferences>) => {
     onUpdatePreferences({
@@ -125,31 +118,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
     });
   };
 
-  const toggleSingleAltArt = (cardId: string) => {
-    onUpdatePreferences({
-      altArtCards: {
-        ...preferences.altArtCards,
-        [cardId]: !preferences.altArtCards[cardId],
-      },
-    });
-  };
-
-  const setAllAltArts = (enabled: boolean) => {
-    const next: Record<string, boolean> = {};
-    if (enabled) {
-      for (const id of ALT_ART_CARD_IDS) {
-        next[id] = true;
-      }
-    }
-    onUpdatePreferences({ altArtCards: next });
-  };
-
-  const altArtCardsList = useMemo(
-    () =>
-      ALT_ART_CARD_IDS.map((id) => getCardById(id)).filter((c): c is CardDefinition => Boolean(c)),
-    []
-  );
-  const enabledAltCount = altArtCardsList.filter((c) => Boolean(preferences.altArtCards[c.id])).length;
   const isDefaultBattleScale =
     JSON.stringify(preferences.battleScale) === JSON.stringify(DEFAULT_BATTLE_SCALE);
 
@@ -219,16 +187,9 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#14394f] pb-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-            Settings &amp; Storage
-          </p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+          <h1 className="text-3xl font-extrabold tracking-tight text-white">
             Preferences
           </h1>
-          <p className="mt-1 text-sm text-sky-200/75">
-            Customize visuals, match pacing, deckbuilder defaults, and back up your saved
-            decks and stats.
-          </p>
         </div>
 
         <button
@@ -331,7 +292,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
 
             <ToggleRow
               label="Match Event Banners"
-              description="Show brief animated turn, combat, and Formify callouts over the battlefield."
+              description="Show brief animated turn, combat, and Formify callouts."
               checked={preferences.showEventBanners}
               onChange={(next) => onUpdatePreferences({ showEventBanners: next })}
             />
@@ -385,7 +346,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                   Player Name
                 </label>
                 <p className="mt-0.5 text-xs text-sky-200/70">
-                  Shown to the left of Decks in the top bar and displayed to online opponents.
+                  Name shown on replays, exported decks, and during online play.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -476,7 +437,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
 
             <ToggleRow
               label="Match Sound Effects"
-              description="Play subtle synthesized audio cues for card plays, attacks, and low-timer alerts."
+              description="Turn sound effects on/off."
               checked={preferences.soundEffectsEnabled}
               onChange={(next) => onUpdatePreferences({ soundEffectsEnabled: next })}
               actionSlot={
@@ -582,60 +543,48 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             </button>
           </div>
 
-          <p className="mt-2.5 text-xs text-sky-200/70">
-            Fine-tune the size of every zone on the battle screen to fit your monitor and preferred
-            readability. Changes apply immediately in CPU and Online matches.
-          </p>
-
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {(
               [
                 {
                   key: 'boardScale',
                   label: 'Overall Playmat Width',
-                  hint: 'Scales the entire 6-column battlefield.',
                   min: 75,
                   max: 130,
                 },
                 {
                   key: 'handCardScale',
                   label: 'Hand Card Size',
-                  hint: 'Controls card size in your centered hand dock.',
                   min: 80,
                   max: 150,
                 },
                 {
                   key: 'characterScale',
                   label: 'Character Zones',
-                  hint: 'Adjusts the 4 Character slots on both sides.',
                   min: 75,
                   max: 135,
                 },
                 {
                   key: 'actionZoneScale',
                   label: 'Action / Reaction Zones',
-                  hint: 'Adjusts the 2 Action/Reaction slots per side.',
                   min: 75,
                   max: 135,
                 },
                 {
                   key: 'sideZonesScale',
                   label: 'Side Zones (HP / Energy / Deck)',
-                  hint: 'Adjusts Core Health, Core Energy, Deck & Discard.',
                   min: 75,
                   max: 135,
                 },
                 {
                   key: 'hudScale',
                   label: 'Top Bar & Phase HUD',
-                  hint: 'Scales the opponent bar, turn clock & phase strip.',
                   min: 80,
                   max: 125,
                 },
               ] as {
                 key: keyof BattleScalePreferences;
                 label: string;
-                hint: string;
                 min: number;
                 max: number;
               }[]
@@ -657,7 +606,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                       {val}%
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] text-sky-200/65">{slider.hint}</p>
                   <input
                     id={`slider-${slider.key}`}
                     type="range"
@@ -675,99 +623,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                     <span>Default {DEFAULT_BATTLE_SCALE[slider.key]}%</span>
                     <span>{slider.max}%</span>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Alternate Full Arts Gallery */}
-        <section className="rounded-xl border border-[#14394f] bg-[#072030] p-5 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#14394f] pb-3">
-            <div className="flex items-center gap-2">
-              <Image className="h-4 w-4 text-sky-400" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-sky-200">
-                Alternate Full Arts
-              </h2>
-              <span className="font-mono text-xs text-sky-300/80 tabular-nums">
-                ({enabledAltCount}/{altArtCardsList.length} active)
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setAllAltArts(true)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-500/15 border border-sky-400/50 px-3 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500 hover:text-slate-950"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Enable All Full Arts
-              </button>
-              <button
-                type="button"
-                disabled={enabledAltCount === 0}
-                onClick={() => setAllAltArts(false)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                Use Standard Arts
-              </button>
-            </div>
-          </div>
-
-          <p className="mt-2.5 text-xs text-sky-200/70">
-            Toggle individual cards between their Standard and Full Art (FA) variants. You can also
-            toggle art directly on cards in the Deckbuilder or inside the Card Zoom modal.
-          </p>
-
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
-            {altArtCardsList.map((card) => {
-              const isAlt = Boolean(preferences.altArtCards[card.id]);
-              return (
-                <div
-                  key={card.id}
-                  className={`group flex flex-col rounded-xl border p-2 transition-colors ${
-                    isAlt
-                      ? 'border-sky-400/80 bg-[#08283b]'
-                      : 'border-[#14394f] bg-[#041520]/80 hover:border-[#255573]'
-                  }`}
-                >
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => toggleSingleAltArt(card.id)}
-                      className="block w-full rounded-lg focus-visible:outline-2 focus-visible:outline-sky-400"
-                      title={`Click to toggle ${card.name} between Standard and Full Art`}
-                    >
-                      <CardVisual card={card} size="sm" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewCard(card)}
-                      title="Zoom & Flip card"
-                      aria-label={`Zoom ${card.name}`}
-                      className="absolute right-1 bottom-1 inline-flex h-6 w-6 items-center justify-center rounded-md bg-[#041520]/85 text-sky-200 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-sky-500 hover:text-slate-950 focus-visible:opacity-100"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <div className="mt-2 flex-1">
-                    <p className="truncate text-[11px] font-semibold text-white">{card.name}</p>
-                    <p className="font-mono text-[10px] text-sky-200/65 tabular-nums">
-                      #{card.id}{isAlt ? '-FA' : ''}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleSingleAltArt(card.id)}
-                    className={`mt-2 w-full rounded-md py-1 text-[11px] font-bold transition-colors ${
-                      isAlt
-                        ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
-                        : 'border border-[#255573] bg-[#072030] text-sky-200 hover:border-sky-400 hover:text-white'
-                    }`}
-                  >
-                    {isAlt ? 'Full Art' : 'Standard'}
-                  </button>
                 </div>
               );
             })}
@@ -845,12 +700,12 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             <div className="flex items-center gap-2">
               <Database className="h-4 w-4 text-sky-400" />
               <h2 className="text-sm font-bold uppercase tracking-wider text-sky-200">
-                Data Serialization · Import &amp; Export
+                Import and Export Playerdata
               </h2>
             </div>
             <span className="font-mono text-xs text-sky-200/70 tabular-nums">
               {savedDecks.length} saved deck{savedDecks.length === 1 ? '' : 's'} ·{' '}
-              {stats.totalMatches} match record{stats.totalMatches === 1 ? '' : 's'} · preferences
+              {stats.totalMatches} match record{stats.totalMatches === 1 ? '' : 's'} · preferences, artworks &amp; foils
             </span>
           </div>
 
@@ -859,8 +714,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             <div className="rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
               <h3 className="text-sm font-bold text-white">Export All Data</h3>
               <p className="mt-1 text-xs text-sky-200/70">
-                Serialize all saved decks, match statistics, match history, and preferences into a
-                portable JSON backup file.
+                Export all playerdata into a .JSON file.
               </p>
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -912,7 +766,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             {/* Import Column */}
             <div className="rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-white">Import Backup</h3>
+                <h3 className="text-sm font-bold text-white">Import Playerdata</h3>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
@@ -1014,18 +868,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
           </div>
         </section>
       </div>
-
-      <CardZoomModal
-        card={previewCard}
-        mode="play"
-        onClose={() => setPreviewCard(null)}
-        quantityInDeck={0}
-        isLeader={false}
-        canAdd={false}
-        onAdd={() => {}}
-        onRemove={() => {}}
-        onSetLeader={() => {}}
-      />
     </div>
   );
 };

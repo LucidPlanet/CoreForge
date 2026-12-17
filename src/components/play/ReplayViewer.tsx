@@ -593,7 +593,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                       className="h-9 w-6.5 overflow-hidden rounded border border-rose-400/50 transition-transform hover:-translate-y-0.5 hover:border-sky-300"
                       title={`${oppCard.name} — Click to zoom`}
                     >
-                      <CardVisual card={oppCard} size="xs" />
+                      <CardVisual card={oppCard} size="xs" foilVariant="none" />
                     </button>
                   ) : (
                     <img

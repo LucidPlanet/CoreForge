@@ -16,6 +16,7 @@ import {
 import { useAltArt } from '@/src/context/AltArtContext';
 import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
 import { CardDefinition, CardType, CharacterClass } from '@/src/engine/types';
+import type { FoilType } from '@/src/utils/preferencesStorage';
 
 export function ClassIcon({
   characterClass,
@@ -71,6 +72,7 @@ interface CardVisualProps {
   dimmed?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'zoom';
   artVariant?: 'auto' | 'standard' | 'alt';
+  foilVariant?: 'auto' | 'none' | FoilType;
   className?: string;
 }
 
@@ -115,9 +117,10 @@ export const CardVisual: React.FC<CardVisualProps> = ({
   dimmed = false,
   size = 'md',
   artVariant = 'auto',
+  foilVariant = 'auto',
   className = '',
 }) => {
-  const { isAltArtEnabled } = useAltArt();
+  const { isAltArtEnabled, getCardFoil } = useAltArt();
   const useAlt =
     artVariant === 'alt'
       ? true
@@ -125,6 +128,12 @@ export const CardVisual: React.FC<CardVisualProps> = ({
         ? false
         : isAltArtEnabled(card.id);
   const imageSrc = faceDown ? CARD_BACK_IMAGE_URL : getCardImageUrl(card.id, useAlt);
+  const activeFoil: FoilType | null =
+    faceDown || foilVariant === 'none'
+      ? null
+      : foilVariant === 'auto'
+        ? getCardFoil(card.id)
+        : foilVariant;
 
   const [imageFailed, setImageFailed] = useState(false);
 
@@ -347,6 +356,12 @@ export const CardVisual: React.FC<CardVisualProps> = ({
             )}
           </div>
         </div>
+      )}
+      {activeFoil && (
+        <div
+          aria-hidden="true"
+          className={`cf-foil-layer cf-foil-${activeFoil}`}
+        />
       )}
     </div>
   );

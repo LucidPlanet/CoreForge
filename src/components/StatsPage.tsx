@@ -3,16 +3,12 @@ import {
   BarChart3,
   Cpu,
   Download,
-  Flame,
   Globe,
   Play,
   RotateCcw,
   Shield,
-  Swords,
   Trash2,
-  Trophy,
   Upload,
-  Zap,
 } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { ReplayImportModal } from '@/src/components/play/ReplayViewer';
@@ -119,15 +115,9 @@ export const StatsPage: React.FC<StatsPageProps> = ({
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#14394f] pb-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-400">
-            Career Ledger
-          </p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-white">
+          <h1 className="text-3xl font-extrabold tracking-tight text-white">
             Match Statistics
           </h1>
-          <p className="mt-1 text-sm text-sky-200/75">
-            Automatic record tracking across CPU skirmishes and Online peer-to-peer matches.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -212,7 +202,6 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             <div className="rounded-xl border border-[#14394f] bg-[#072030] p-4">
               <div className="flex items-center justify-between text-xs font-medium text-sky-200/75">
                 <span>Overall Record</span>
-                <Trophy className="h-4 w-4 text-sky-400" />
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-3xl font-extrabold text-white tabular-nums">
@@ -232,7 +221,6 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             <div className="rounded-xl border border-[#14394f] bg-[#072030] p-4">
               <div className="flex items-center justify-between text-xs font-medium text-sky-200/75">
                 <span>Win Streak</span>
-                <Flame className="h-4 w-4 text-sky-400" />
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-3xl font-extrabold text-white tabular-nums">
@@ -244,15 +232,14 @@ export const StatsPage: React.FC<StatsPageProps> = ({
               </div>
               <p className="mt-1 text-xs text-sky-200/60">
                 {stats.currentWinStreak > 0
-                  ? 'Active streak — keep it rolling'
-                  : 'Win your next game to start a streak'}
+                  ? 'Active streak'
+                  : 'No streak'}
               </p>
             </div>
 
             <div className="rounded-xl border border-[#14394f] bg-[#072030] p-4">
               <div className="flex items-center justify-between text-xs font-medium text-sky-200/75">
                 <span>Match Pace</span>
-                <Zap className="h-4 w-4 text-sky-400" />
               </div>
               <div className="mt-2 flex items-baseline justify-between gap-2">
                 <span className="font-mono text-3xl font-extrabold text-white tabular-nums">
@@ -270,7 +257,6 @@ export const StatsPage: React.FC<StatsPageProps> = ({
             <div className="rounded-xl border border-[#14394f] bg-[#072030] p-4">
               <div className="flex items-center justify-between text-xs font-medium text-sky-200/75">
                 <span>Combat Totals</span>
-                <Swords className="h-4 w-4 text-sky-400" />
               </div>
               <div className="mt-2 grid grid-cols-3 gap-2 pt-0.5">
                 <div>

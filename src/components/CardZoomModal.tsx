@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Crown, FlipHorizontal2, Minus, Plus, Sparkles, X } from 'lucide-react';
+import { Crown, FlipHorizontal2, Minus, Plus, X } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { useAltArt } from '@/src/context/AltArtContext';
 import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
-import { hasAltArt } from '@/src/data/cardImages';
+import { getAltArtMeta } from '@/src/data/cardImages';
 import { CardDefinition } from '@/src/engine/types';
 
 interface CardZoomModalProps {
@@ -36,7 +36,7 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
   onRemove,
   onSetLeader,
 }) => {
-  const { isAltArtEnabled, toggleAltArt } = useAltArt();
+  const { isAltArtEnabled } = useAltArt();
   const [flippedPreview, setFlippedPreview] = useState(false);
 
   useEffect(() => {
@@ -63,8 +63,8 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
   if (!card) return null;
 
   const isChar = isCharacterCard(card);
-  const cardHasAltArt = hasAltArt(card.id);
-  const altActive = cardHasAltArt && isAltArtEnabled(card.id);
+  const altMeta = getAltArtMeta(card.id);
+  const altActive = Boolean(altMeta) && isAltArtEnabled(card.id);
 
   return (
     <motion.div
@@ -142,24 +142,6 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
               <FlipHorizontal2 className="h-3.5 w-3.5" />
               {flippedPreview ? 'Show Front' : 'Flip Card'}
             </button>
-
-            {cardHasAltArt && (
-              <button
-                type="button"
-                onClick={() => {
-                  toggleAltArt(card.id);
-                  if (flippedPreview) setFlippedPreview(false);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  altActive
-                    ? 'border-sky-400 bg-sky-500 text-slate-950 hover:bg-sky-400'
-                    : 'border-sky-400/50 bg-sky-500/10 text-sky-200 hover:border-sky-400 hover:bg-sky-500/20'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {altActive ? 'Full Art: On' : 'Switch to Full Art'}
-              </button>
-            )}
           </div>
 
           <span className="mt-2 text-[11px] text-sky-200/60">
@@ -172,7 +154,7 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-sky-200/75">
               <span className="font-mono text-sky-300 tabular-nums">
-                #{card.id}{altActive ? '-FA' : ''}
+                #{card.id}{altActive && altMeta ? altMeta.idSuffix : ''}
               </span>
               <span aria-hidden="true">·</span>
               <span>{card.series}</span>

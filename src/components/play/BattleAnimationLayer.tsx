@@ -612,7 +612,12 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                 className={`absolute left-0 top-0 rounded-lg overflow-hidden ${getFlightGlowClass(f.kind)}`}
               >
                 {cardDef ? (
-                  <CardVisual card={cardDef} rotated180={f.rotated180} size="sm" />
+                  <CardVisual
+                    card={cardDef}
+                    rotated180={f.rotated180}
+                    size="sm"
+                    foilVariant={f.rotated180 ? 'none' : 'auto'}
+                  />
                 ) : (
                   <img
                     src={CARD_BACK_IMAGE_URL}
@@ -686,11 +691,20 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                     }}
                     className="absolute inset-0"
                   >
-                    <CardVisual card={cardDef} size="sm" />
+                    <CardVisual
+                      card={cardDef}
+                      size="sm"
+                      foilVariant={f.rotated180 ? 'none' : 'auto'}
+                    />
                   </motion.div>
                 </div>
               ) : cardDef ? (
-                <CardVisual card={cardDef} rotated180={f.rotated180} size="sm" />
+                <CardVisual
+                  card={cardDef}
+                  rotated180={f.rotated180}
+                  size="sm"
+                  foilVariant={f.rotated180 ? 'none' : 'auto'}
+                />
               ) : (
                 <img
                   src={CARD_BACK_IMAGE_URL}

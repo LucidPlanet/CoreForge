@@ -40,13 +40,13 @@ export const RulesModal: React.FC<RulesModalProps> = ({ isOpen, onClose }) => {
             <h3 className="text-base font-semibold text-white">Deckbuilder Controls</h3>
             <ul className="mt-2 list-disc space-y-1.5 pl-5">
               <li>
-                <strong className="text-white">Left-click</strong> a card to add 1 copy to your deck (up to 2 copies).
+                <strong className="text-white">Left-click</strong> a card to add 1 copy to your deck.
               </li>
               <li>
                 <strong className="text-white">Right-click</strong> a card to remove 1 copy from your deck.
               </li>
               <li>
-                <strong className="text-white">Hover a card + press Q</strong> to open its zoomed preview (or enable <strong className="text-sky-300">Auto-Zoom</strong> in the toolbar to preview automatically on hover).
+                <strong className="text-white">Hover a card + press Q</strong> to open its zoomed preview.
               </li>
             </ul>
           </section>

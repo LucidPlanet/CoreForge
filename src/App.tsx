@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, FolderOpen, Plus, User } from 'lucide-react';
+import { CardsPage } from '@/src/components/CardsPage';
 import { DeckImportExportModal } from '@/src/components/DeckImportExportModal';
 import { DeckbuilderWorkspace } from '@/src/components/DeckbuilderWorkspace';
 import { HomePage } from '@/src/components/HomePage';
@@ -52,7 +53,7 @@ import {
   recordMatchResult,
 } from '@/src/utils/statsStorage';
 
-type AppPage = 'home' | 'play' | 'deckbuilder' | 'stats' | 'preferences' | 'rules';
+type AppPage = 'home' | 'play' | 'deckbuilder' | 'cards' | 'stats' | 'preferences' | 'rules';
 
 function getInitialRoomCodeFromUrl(): string {
   try {
@@ -138,6 +139,7 @@ export default function App() {
       ...DEFAULT_USER_PREFERENCES,
       battleScale: { ...DEFAULT_USER_PREFERENCES.battleScale },
       altArtCards: {},
+      foilCards: {},
     });
     showNotice('Preferences reset to defaults');
   }, [showNotice]);
@@ -312,6 +314,7 @@ export default function App() {
     { id: 'home', label: 'Home' },
     { id: 'play', label: 'Play' },
     { id: 'deckbuilder', label: 'Deckbuilder' },
+    { id: 'cards', label: 'Cards' },
     { id: 'stats', label: 'Stats' },
     { id: 'preferences', label: 'Preferences' },
     { id: 'rules', label: 'Rules' },
@@ -321,6 +324,9 @@ export default function App() {
     <AltArtProvider
       altArtCards={preferences.altArtCards}
       onChangeAltArtCards={(altArtCards) => handleUpdatePreferences({ altArtCards })}
+      foilCards={preferences.foilCards}
+      onChangeFoilCards={(foilCards) => handleUpdatePreferences({ foilCards })}
+      totalWins={stats.wins}
     >
     <div className="min-h-screen bg-[#041520] text-slate-100">
       {/* Three-Zone Top Bar */}
@@ -446,6 +452,8 @@ export default function App() {
             onSaveReplay={handleSaveReplay}
             onWatchReplay={handleWatchReplay}
           />
+        ) : activePage === 'cards' ? (
+          <CardsPage />
         ) : activePage === 'stats' ? (
           <StatsPage
             stats={stats}

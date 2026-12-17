@@ -152,20 +152,67 @@ export function decomposeStatTokens(powerDelta: number, defenseDelta: number): S
   return tokens;
 }
 
-export const ALT_ART_CARD_IMAGE_MAP: Record<string, string> = {
-  '002': '/assets/aistudio/002FA-Reanimation_08ed077d.webp',
-  '005': '/assets/aistudio/005FA-Power_of_the_Ancestors_97ec4acd.webp',
-  '022': '/assets/aistudio/022FA-Light_Yagami_6ea67a9e.webp',
-  '044': '/assets/aistudio/044FA-Ryomen_Sukuna__Vessel__08c53b0e.webp',
-  '056': '/assets/aistudio/056FA-Erica_Slaughter_280d7df7.webp',
-  '067': '/assets/aistudio/067FA-Apocalypse_49ba5164.webp',
-  '077': '/assets/aistudio/077FA-Undyne__True_Hero__279f4e51.webp',
+export interface AltArtVariantMeta {
+  url: string;
+  label: string;
+  idSuffix: string;
+}
+
+export const ALT_ART_CARD_META: Record<string, AltArtVariantMeta> = {
+  '002': {
+    url: '/assets/aistudio/002FA-Reanimation_08ed077d.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '005': {
+    url: '/assets/aistudio/005FA-Power_of_the_Ancestors_97ec4acd.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '022': {
+    url: '/assets/aistudio/022FA-Light_Yagami_6ea67a9e.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '032': {
+    url: '/assets/aistudio/032AA-Neopolitan_33bdcda7.png',
+    label: 'Noir Neo Alt-Art',
+    idSuffix: '-AA',
+  },
+  '044': {
+    url: '/assets/aistudio/044FA-Ryomen_Sukuna__Vessel__08c53b0e.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '056': {
+    url: '/assets/aistudio/056FA-Erica_Slaughter_280d7df7.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '067': {
+    url: '/assets/aistudio/067FA-Apocalypse_49ba5164.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
+  '077': {
+    url: '/assets/aistudio/077FA-Undyne__True_Hero__279f4e51.webp',
+    label: 'Full Art',
+    idSuffix: '-FA',
+  },
 };
+
+export const ALT_ART_CARD_IMAGE_MAP: Record<string, string> = Object.fromEntries(
+  Object.entries(ALT_ART_CARD_META).map(([id, meta]) => [id, meta.url])
+);
 
 export const ALT_ART_CARD_IDS: string[] = Object.keys(ALT_ART_CARD_IMAGE_MAP);
 
 export function hasAltArt(cardId: string): boolean {
-  return Boolean(ALT_ART_CARD_IMAGE_MAP[cardId]);
+  return Boolean(ALT_ART_CARD_META[cardId]);
+}
+
+export function getAltArtMeta(cardId: string): AltArtVariantMeta | null {
+  return ALT_ART_CARD_META[cardId] ?? null;
 }
 
 export function getCardImageUrl(cardId: string, useAltArt = false): string {

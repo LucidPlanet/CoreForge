@@ -264,6 +264,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         rotated180={tone === 'cpu'}
         dimmed={showExhausted}
         size="sm"
+        foilVariant={tone === 'cpu' ? 'none' : 'auto'}
       />
 
       {/* Floating Damage Hit Feedback */}
@@ -441,7 +442,12 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
           className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer"
           title={`${resolvingCard.name} — Click to zoom`}
         >
-          <CardVisual card={resolvingCard} rotated180={tone === 'cpu'} size="sm" />
+          <CardVisual
+            card={resolvingCard}
+            rotated180={tone === 'cpu'}
+            size="sm"
+            foilVariant={tone === 'cpu' ? 'none' : 'auto'}
+          />
           <span className="absolute bottom-1 inset-x-1 rounded bg-sky-500/95 px-1 py-0.5 text-center text-[9px] font-bold text-slate-950">
             Resolving
           </span>

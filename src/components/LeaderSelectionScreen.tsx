@@ -6,14 +6,11 @@ import {
   HelpCircle,
   RotateCcw,
   Search,
-  Sparkles,
   Upload,
   ZoomIn,
 } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
-import { useAltArt } from '@/src/context/AltArtContext';
-import { hasAltArt } from '@/src/data/cardImages';
 import {
   ALL_CLASSES,
   BUILDABLE_CARDS,
@@ -56,7 +53,6 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
   autoZoomOnHover,
   onToggleAutoZoom,
 }) => {
-  const { isAltArtEnabled, toggleAltArt } = useAltArt();
   const [searchQuery, setSearchQuery] = useState('');
   const [seriesFilter, setSeriesFilter] = useState<SeriesName | 'ALL'>('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | 'Core Character' | 'Character Form'>('ALL');
@@ -353,30 +349,6 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </button>
-
-                    {hasAltArt(card.id) && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleAltArt(card.id);
-                        }}
-                        title={
-                          isAltArtEnabled(card.id)
-                            ? 'Switch to Standard Art'
-                            : 'Switch to Full Art'
-                        }
-                        aria-label={`Toggle Full Art for ${card.name}`}
-                        className={`absolute left-1.5 bottom-1.5 inline-flex h-6 items-center gap-0.5 rounded-md px-1.5 font-mono text-[10px] font-bold shadow transition-colors ${
-                          isAltArtEnabled(card.id)
-                            ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
-                            : 'bg-[#041520]/90 text-sky-200 border border-sky-400/50 hover:bg-sky-500 hover:text-slate-950'
-                        }`}
-                      >
-                        <Sparkles className="h-2.5 w-2.5" />
-                        FA
-                      </button>
-                    )}
 
                     {isCurrentLeader && (
                       <span className="pointer-events-none absolute top-1.5 right-1.5 inline-flex items-center gap-1 rounded-md bg-[#041520]/90 px-1.5 py-0.5 text-[10px] font-bold text-sky-300 shadow">

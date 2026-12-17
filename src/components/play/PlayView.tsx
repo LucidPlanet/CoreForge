@@ -3521,7 +3521,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             )}
           </div>
           <span className="text-[10px] text-sky-200/70">
-            Click or drag a highlighted card onto a zone · Hover + press Q to zoom
+            Click or drag a highlighted card onto a zone - Q to zoom
           </span>
         </div>
 

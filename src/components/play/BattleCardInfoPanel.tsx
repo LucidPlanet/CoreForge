@@ -77,10 +77,7 @@ export const BattleCardInfoPanel: React.FC<BattleCardInfoPanelProps> = ({
           <div className="flex aspect-[5/7] w-24 items-center justify-center rounded-xl border-2 border-dashed border-[#1a435c] bg-[#041520]/60">
             <Sparkles className="h-6 w-6 text-sky-400/40" />
           </div>
-          <p className="mt-3 text-xs font-semibold text-sky-100/85">No card selected yet</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-sky-200/60">
-            Hover over any visible card or play a card to inspect its artwork, stats, and abilities here.
-          </p>
+          <p className="mt-3 text-xs font-semibold text-sky-100/85">No Card Selected</p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-2.5">

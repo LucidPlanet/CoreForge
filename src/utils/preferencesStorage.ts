@@ -5,6 +5,88 @@ export type ReduceAnimationsMode = 'system' | 'always' | 'never';
 export type CardMoveAnimationSpeed = 'off' | 'normal' | 'fast';
 export type CpuSpeedPreset = 'fast' | 'normal' | 'relaxed';
 export type DeckbuilderGridDensity = 'comfortable' | 'compact';
+export type FoilType = 'silver' | 'holographic' | 'prismatic' | 'radiant';
+
+export interface FoilTierMeta {
+  id: FoilType;
+  label: string;
+  quota: number;
+  unlockWins: number;
+  description: string;
+}
+
+export const FOIL_QUOTAS: Record<FoilType, number> = {
+  silver: 5,
+  holographic: 5,
+  prismatic: 3,
+  radiant: 2,
+};
+
+export const FOIL_UNLOCK_WINS: Record<FoilType, number> = {
+  silver: 1,
+  holographic: 3,
+  prismatic: 10,
+  radiant: 25,
+};
+
+export function isFoilTierUnlocked(foil: FoilType, totalWins: number): boolean {
+  return totalWins >= FOIL_UNLOCK_WINS[foil];
+}
+
+export const FOIL_TIERS: FoilTierMeta[] = [
+  {
+    id: 'silver',
+    label: 'Silver',
+    quota: FOIL_QUOTAS.silver,
+    unlockWins: FOIL_UNLOCK_WINS.silver,
+    description: 'Brushed chrome specular sheen',
+  },
+  {
+    id: 'holographic',
+    label: 'Holographic',
+    quota: FOIL_QUOTAS.holographic,
+    unlockWins: FOIL_UNLOCK_WINS.holographic,
+    description: 'Sweeping rainbow foil shimmer',
+  },
+  {
+    id: 'prismatic',
+    label: 'Prismatic',
+    quota: FOIL_QUOTAS.prismatic,
+    unlockWins: FOIL_UNLOCK_WINS.prismatic,
+    description: 'Crystalline prism refraction',
+  },
+  {
+    id: 'radiant',
+    label: 'Radiant',
+    quota: FOIL_QUOTAS.radiant,
+    unlockWins: FOIL_UNLOCK_WINS.radiant,
+    description: 'Luminous starlight prism aura',
+  },
+];
+
+export function isFoilType(value: unknown): value is FoilType {
+  return (
+    value === 'silver' ||
+    value === 'holographic' ||
+    value === 'prismatic' ||
+    value === 'radiant'
+  );
+}
+
+export function countFoilUsage(foilCards: Record<string, FoilType>): Record<FoilType, number> {
+  const counts: Record<FoilType, number> = {
+    silver: 0,
+    holographic: 0,
+    prismatic: 0,
+    radiant: 0,
+  };
+  for (const foil of Object.values(foilCards)) {
+    if (isFoilType(foil)) {
+      counts[foil] += 1;
+    }
+  }
+  return counts;
+}
 
 export interface BattleScalePreferences {
   boardScale: number;      // 75 - 130 (%)
@@ -60,8 +142,9 @@ export interface UserPreferences {
   // Battle Screen Sizing
   battleScale: BattleScalePreferences;
 
-  // Per-card Full Art toggles (cardId -> enabled)
+  // Per-card Artwork & Foil Customization
   altArtCards: Record<string, boolean>;
+  foilCards: Record<string, FoilType>;
 
   // Profile & Gameplay
   playerName: string;
@@ -92,6 +175,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   autoZoomDelayMs: 260,
   battleScale: { ...DEFAULT_BATTLE_SCALE },
   altArtCards: {},
+  foilCards: {},
   playerName: '',
   defaultTurnTimerEnabled: true,
   defaultTurnTimerSeconds: DEFAULT_TURN_TIMER_SECONDS,
@@ -136,12 +220,34 @@ function sanitizeAltArtCards(raw: unknown): Record<string, boolean> {
   return result;
 }
 
+export function sanitizeFoilCards(raw: unknown): Record<string, FoilType> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, FoilType> = {};
+  const used: Record<FoilType, number> = {
+    silver: 0,
+    holographic: 0,
+    prismatic: 0,
+    radiant: 0,
+  };
+  const entries = Object.entries(raw as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
+  for (const [cardId, foil] of entries) {
+    if (typeof cardId !== 'string' || !cardId.trim() || !isFoilType(foil)) continue;
+    if (used[foil] >= FOIL_QUOTAS[foil]) continue;
+    result[cardId] = foil;
+    used[foil] += 1;
+  }
+  return result;
+}
+
 export function sanitizePreferences(raw: unknown): UserPreferences {
   if (!raw || typeof raw !== 'object') {
     return {
       ...DEFAULT_USER_PREFERENCES,
       battleScale: { ...DEFAULT_BATTLE_SCALE },
       altArtCards: {},
+      foilCards: {},
     };
   }
   const obj = raw as Record<string, unknown>;
@@ -196,6 +302,7 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
     autoZoomDelayMs,
     battleScale: sanitizeBattleScale(obj.battleScale),
     altArtCards: sanitizeAltArtCards(obj.altArtCards),
+    foilCards: sanitizeFoilCards(obj.foilCards),
     playerName: sanitizePlayerName(obj.playerName),
     defaultTurnTimerEnabled:
       typeof obj.defaultTurnTimerEnabled === 'boolean'
@@ -244,6 +351,7 @@ export function loadPreferences(): UserPreferences {
       ...DEFAULT_USER_PREFERENCES,
       battleScale: { ...DEFAULT_BATTLE_SCALE },
       altArtCards: {},
+      foilCards: {},
       autoZoomOnHover: legacyAutoZoom,
       hideStarterDecks: legacyHideStarters,
     };
@@ -252,6 +360,7 @@ export function loadPreferences(): UserPreferences {
       ...DEFAULT_USER_PREFERENCES,
       battleScale: { ...DEFAULT_BATTLE_SCALE },
       altArtCards: {},
+      foilCards: {},
     };
   }
 }

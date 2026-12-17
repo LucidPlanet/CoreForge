@@ -413,6 +413,7 @@ export const DiscardZoneSlot: React.FC<{
             card={topCard}
             rotated180={tone === 'cpu'}
             size="sm"
+            foilVariant={tone === 'cpu' ? 'none' : 'auto'}
             className="opacity-85 group-hover:opacity-100"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-transparent" />
