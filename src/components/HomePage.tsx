@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   ChevronDown,
+  ExternalLink,
   Layers,
   Play,
   X,
@@ -40,8 +41,12 @@ export const HomePage: React.FC<HomePageProps> = ({
 }) => {
   const [inspectCardId, setInspectCardId] = useState<CardId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const [openFaq, setOpenFaq] = useState<Record<number, boolean>>({ 0: false, 1: false });
+  const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({});
   const inspectedCard = inspectCardId ? getCardById(inspectCardId) ?? null : null;
+
+  const toggleDropdown = (key: string) => {
+    setOpenDropdowns((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   useEffect(() => {
     if (!aboutOpen) return;
@@ -338,9 +343,9 @@ export const HomePage: React.FC<HomePageProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.16 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-xl rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
+            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
+            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
               <h2 className="font-logo text-2xl font-bold tracking-wider text-white">
                 About Core
               </h2>
@@ -354,49 +359,60 @@ export const HomePage: React.FC<HomePageProps> = ({
               </button>
             </div>
 
-            <div className="mt-4 space-y-4">
-              {/* Text Box 1 */}
-              <div className="min-h-[88px] rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
+            <div className="mt-4 space-y-4 overflow-y-auto pr-1">
+              {/* Intro */}
+              <div className="rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  About the Game
+                  Intro
                 </h3>
-                <p className="mt-2 text-xs leading-relaxed text-sky-100/75">
-                  Core description coming soon.
+                <p className="mt-2 text-xs leading-relaxed text-sky-100/85">
+                  Core is a crossover card game based on the idea of upgrading characters to their Character Forms, generating Core Energy, and attacking your opponent to reduce their Core Health to 0 and shatter their Core!
                 </p>
               </div>
 
-              {/* Text Box 2 */}
-              <div className="min-h-[88px] rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
+              {/* About Me */}
+              <div className="rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                  About Core Forge
+                  About Me
                 </h3>
-                <p className="mt-2 text-xs leading-relaxed text-sky-100/75">
-                  More information coming soon.
+                <p className="mt-2 text-xs leading-relaxed text-sky-100/85">
+                  Hi, I&apos;m Lucid! Core has been a passion project of mine since July 2026. I had always wanted to make a card game, ever since 6th grade when I made a Yu-Gi-Oh! knock off in Google Slides. For Core, I wanted to take elements from a few of my favorite card games and use them together to make something that&apos;s easy to pick up and fun to play. I&apos;m super proud of how it turned out! You can always message me for any feedback, questions, or concerns on Discord (lucidpl) :)
                 </p>
               </div>
 
-              {/* 2 FAQ Dropdowns */}
+              {/* FAQ Dropdowns */}
               <div className="space-y-2 pt-1">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-sky-200/80">
                   FAQ
                 </h3>
 
-                {[0, 1].map((idx) => {
-                  const isExpanded = Boolean(openFaq[idx]);
+                {[
+                  {
+                    key: 'faq-0',
+                    question: 'Is there a physical version of Core?',
+                    answer:
+                      "Not yet! I do have plans to make a few copies to share with friends locally. Due to the complications of the nature of the game, I don't think I'll be able to sell it to everyone.",
+                  },
+                  {
+                    key: 'faq-1',
+                    question: 'Will there be more cards?',
+                    answer:
+                      'Yes! Core will receive expansions that add new series, and add onto existing series eventually :)',
+                  },
+                ].map((item) => {
+                  const isExpanded = Boolean(openDropdowns[item.key]);
                   return (
                     <div
-                      key={idx}
+                      key={item.key}
                       className="overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80"
                     >
                       <button
                         type="button"
                         aria-expanded={isExpanded}
-                        onClick={() =>
-                          setOpenFaq((prev) => ({ ...prev, [idx]: !prev[idx] }))
-                        }
+                        onClick={() => toggleDropdown(item.key)}
                         className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-semibold text-white transition-colors hover:bg-[#072030]"
                       >
-                        <span>FAQ Question {idx + 1}</span>
+                        <span>{item.question}</span>
                         <ChevronDown
                           className={`h-4 w-4 shrink-0 text-sky-300 transition-transform duration-150 ${
                             isExpanded ? 'rotate-180' : ''
@@ -404,13 +420,91 @@ export const HomePage: React.FC<HomePageProps> = ({
                         />
                       </button>
                       {isExpanded && (
-                        <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/75">
-                          Answer {idx + 1} coming soon.
+                        <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/85">
+                          {item.answer}
                         </div>
                       )}
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Tabletop Simulator Version */}
+              <div className="rounded-xl border border-[#14394f] bg-[#041520]/80 p-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-300">
+                  Tabletop Simulator Version
+                </h3>
+                <p className="mt-2 text-xs leading-relaxed text-sky-100/85">
+                  If you want to play Core in a more traditional way, there&apos;s a TTS version on the Steam Workshop!
+                </p>
+                <a
+                  href="https://steamcommunity.com/sharedfiles/filedetails/?id=3857771611"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-300 underline-offset-4 transition-colors hover:text-sky-200 hover:underline break-all"
+                >
+                  <span>https://steamcommunity.com/sharedfiles/filedetails/?id=3857771611</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                </a>
+              </div>
+
+              {/* Disclaimers Dropdowns */}
+              <div className="space-y-2 pt-1">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-sky-200/80">
+                  Disclaimers
+                </h3>
+
+                {/* Copyright Notice */}
+                <div className="overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80">
+                  <button
+                    type="button"
+                    aria-expanded={Boolean(openDropdowns['disclaimer-0'])}
+                    onClick={() => toggleDropdown('disclaimer-0')}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-semibold text-white transition-colors hover:bg-[#072030]"
+                  >
+                    <span>Copyright Notice</span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-sky-300 transition-transform duration-150 ${
+                        openDropdowns['disclaimer-0'] ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {openDropdowns['disclaimer-0'] && (
+                    <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/85">
+                      Core is an unofficial, non-profit, 100% free-to-play fan project made for fun. We do not own the rights to any characters, franchises, or imagery used; all rights belong to their respective owners. For inquiries or removal requests, contact{' '}
+                      <a
+                        href="mailto:lucidplbusiness@gmail.com"
+                        className="text-sky-300 underline underline-offset-2 hover:text-sky-200"
+                      >
+                        lucidplbusiness@gmail.com
+                      </a>
+                      .
+                    </div>
+                  )}
+                </div>
+
+                {/* AI Usage Disclaimer */}
+                <div className="overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80">
+                  <button
+                    type="button"
+                    aria-expanded={Boolean(openDropdowns['disclaimer-1'])}
+                    onClick={() => toggleDropdown('disclaimer-1')}
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-semibold text-white transition-colors hover:bg-[#072030]"
+                  >
+                    <span>AI Usage Disclaimer</span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 text-sky-300 transition-transform duration-150 ${
+                        openDropdowns['disclaimer-1'] ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {openDropdowns['disclaimer-1'] && (
+                    <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/85">
+                      Google AI Studio was used to create the website&apos;s code using Gemini 4 Hydrogen &amp; Neon.{' '}
+                      <strong className="font-bold text-white">No</strong> generative AI was used for the card game itself or it&apos;s assets. All data is stored and backed up locally, and online play is p2p through WebRTC, avoiding connecting to a cloud server. No personal data is collected or shared.
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </motion.div>
