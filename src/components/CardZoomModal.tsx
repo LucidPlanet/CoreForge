@@ -6,10 +6,12 @@ import { useAltArt } from '@/src/context/AltArtContext';
 import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
 import { getAltArtMeta } from '@/src/data/cardImages';
 import { CardDefinition } from '@/src/engine/types';
+import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface CardZoomModalProps {
   card: CardDefinition | null;
   mode?: 'deckbuilder' | 'leader-select' | 'play';
+  cosmetics?: CardCosmeticsSnapshot | null;
   onClose: () => void;
   quantityInDeck: number;
   isLeader: boolean;
@@ -25,6 +27,7 @@ interface CardZoomModalProps {
 export const CardZoomModal: React.FC<CardZoomModalProps> = ({
   card,
   mode = 'deckbuilder',
+  cosmetics,
   onClose,
   quantityInDeck,
   isLeader,
@@ -64,7 +67,9 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
 
   const isChar = isCharacterCard(card);
   const altMeta = getAltArtMeta(card.id);
-  const altActive = Boolean(altMeta) && isAltArtEnabled(card.id);
+  const altActive =
+    Boolean(altMeta) &&
+    (cosmetics !== undefined ? Boolean(cosmetics?.altArtCards[card.id]) : isAltArtEnabled(card.id));
 
   return (
     <motion.div
@@ -113,7 +118,7 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
                 style={{ backfaceVisibility: 'hidden' }}
                 className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
               >
-                <CardVisual card={card} size="zoom" />
+                <CardVisual card={card} size="zoom" cosmetics={cosmetics} />
               </div>
 
               {/* Back Face */}

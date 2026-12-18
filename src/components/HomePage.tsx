@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
+  CheckCheck,
   ChevronDown,
   ExternalLink,
   Layers,
+  Newspaper,
   Play,
   X,
 } from 'lucide-react';
@@ -13,6 +16,14 @@ import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
 import { ALL_CLASSES, getCardById } from '@/src/data/cardCatalog';
 import { ALT_ART_CARD_IMAGE_MAP } from '@/src/data/cardImages';
+import {
+  NEWS_POSTS,
+  NEWS_READ_STORAGE_KEY,
+  NEWS_SEEN_STORAGE_KEY,
+  NewsPost,
+  loadStoredNewsIds,
+  saveStoredNewsIds,
+} from '@/src/data/news';
 import { CardId } from '@/src/engine/types';
 
 interface HomePageProps {
@@ -25,11 +36,11 @@ interface HomePageProps {
 }
 
 const FEATURED_CARD_CONFIG: { id: CardId; tilt: string; offset: string }[] = [
-  { id: '014', tilt: '-rotate-10', offset: 'translate-y-5' },
-  { id: '052', tilt: '-rotate-5', offset: 'translate-y-2' },
-  { id: '064', tilt: 'rotate-0', offset: '-translate-y-1 z-10' },
-  { id: '076', tilt: 'rotate-5', offset: 'translate-y-2' },
-  { id: '081', tilt: 'rotate-10', offset: 'translate-y-5' },
+  { id: '014', tilt: '-rotate-10', offset: 'translate-y-5 z-0' },
+  { id: '052', tilt: '-rotate-5', offset: 'translate-y-2 z-10' },
+  { id: '064', tilt: 'rotate-0', offset: '-translate-y-1 z-20' },
+  { id: '076', tilt: 'rotate-5', offset: 'translate-y-2 z-10' },
+  { id: '081', tilt: 'rotate-10', offset: 'translate-y-5 z-0' },
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -41,24 +52,120 @@ export const HomePage: React.FC<HomePageProps> = ({
 }) => {
   const [inspectCardId, setInspectCardId] = useState<CardId | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [newsOpen, setNewsOpen] = useState(false);
+  const [selectedPostId, setSelectedPostId] = useState<string | null>(null);
+  const [seenNewsIds, setSeenNewsIds] = useState<string[]>(() =>
+    loadStoredNewsIds(NEWS_SEEN_STORAGE_KEY)
+  );
+  const [readNewsIds, setReadNewsIds] = useState<string[]>(() =>
+    loadStoredNewsIds(NEWS_READ_STORAGE_KEY)
+  );
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({});
   const inspectedCard = inspectCardId ? getCardById(inspectCardId) ?? null : null;
+  const selectedPost: NewsPost | null = selectedPostId
+    ? NEWS_POSTS.find((p) => p.id === selectedPostId) ?? null
+    : null;
+  const hasUnseenNews = NEWS_POSTS.some((p) => !seenNewsIds.includes(p.id));
+  const hasUnreadNews = NEWS_POSTS.some((p) => !readNewsIds.includes(p.id));
+
+  const markAllNewsSeen = () => {
+    const allIds = NEWS_POSTS.map((p) => p.id);
+    setSeenNewsIds((prev) => {
+      const next = Array.from(new Set([...prev, ...allIds]));
+      saveStoredNewsIds(NEWS_SEEN_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const markPostAsRead = (postId: string) => {
+    setReadNewsIds((prev) => {
+      if (prev.includes(postId)) return prev;
+      const next = [...prev, postId];
+      saveStoredNewsIds(NEWS_READ_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const markAllNewsRead = () => {
+    const allIds = NEWS_POSTS.map((p) => p.id);
+    setSeenNewsIds((prev) => {
+      const next = Array.from(new Set([...prev, ...allIds]));
+      saveStoredNewsIds(NEWS_SEEN_STORAGE_KEY, next);
+      return next;
+    });
+    setReadNewsIds((prev) => {
+      const next = Array.from(new Set([...prev, ...allIds]));
+      saveStoredNewsIds(NEWS_READ_STORAGE_KEY, next);
+      return next;
+    });
+  };
 
   const toggleDropdown = (key: string) => {
     setOpenDropdowns((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   useEffect(() => {
-    if (!aboutOpen) return;
+    if (!aboutOpen && !newsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setAboutOpen(false);
+        setNewsOpen(false);
+        setSelectedPostId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aboutOpen]);
+  }, [aboutOpen, newsOpen]);
+
+  const closeNewsModal = () => {
+    setNewsOpen(false);
+    setSelectedPostId(null);
+  };
+
+  const renderNewsBanner = (post: NewsPost) => {
+    if (post.image) {
+      return (
+        <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg border border-[#1a435c] bg-[#041520]">
+          <img
+            src={post.image}
+            alt={post.imageAlt ?? post.title}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className="relative flex aspect-[16/9] w-full items-center justify-center overflow-hidden rounded-lg border border-[#1a435c] bg-radial-[at_50%_45%] from-[#0d3b56] via-[#061c2a] to-[#031018]">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center -space-x-6 opacity-35"
+        >
+          {FEATURED_CARD_CONFIG.map(({ id, tilt }) => {
+            const card = getCardById(id);
+            if (!card) return null;
+            return (
+              <div key={id} className={`w-20 sm:w-24 shrink-0 ${tilt}`}>
+                <CardVisual card={card} size="sm" />
+              </div>
+            );
+          })}
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#031018]/85 via-[#041520]/45 to-[#031018]/65"
+        />
+        <img
+          src="/assets/aistudio/CoreLogo_0dad5085.webp"
+          alt={post.imageAlt ?? post.title}
+          referrerPolicy="no-referrer"
+          className="relative z-10 h-16 w-auto object-contain select-none drop-shadow-[0_8px_24px_rgba(2,10,18,0.85)] sm:h-20"
+        />
+      </div>
+    );
+  };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -316,18 +423,184 @@ export const HomePage: React.FC<HomePageProps> = ({
         onSetLeader={() => {}}
       />
 
-      {/* Bottom-Right Firlest '?' Button -> About Core Modal */}
-      <button
-        type="button"
-        onClick={() => setAboutOpen(true)}
-        aria-label="About Core"
-        title="About Core"
-        className="fixed right-5 bottom-5 z-20 inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1f4b66] bg-[#072030]/95 shadow-lg backdrop-blur-sm transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] focus-visible:outline-2 focus-visible:outline-sky-400"
-      >
-        <span className="font-logo text-xl font-bold leading-none text-sky-200">
-          ?
-        </span>
-      </button>
+      {/* Bottom-Right Floating News & About Core Buttons */}
+      <div className="fixed right-5 bottom-5 z-20 flex flex-col items-center gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            setAboutOpen(false);
+            setSelectedPostId(null);
+            markAllNewsSeen();
+            setNewsOpen(true);
+          }}
+          aria-label={hasUnseenNews ? 'News (new posts available)' : 'News'}
+          title="News"
+          className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1f4b66] bg-[#072030]/95 shadow-lg backdrop-blur-sm transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] focus-visible:outline-2 focus-visible:outline-sky-400"
+        >
+          <Newspaper className="h-5 w-5 text-sky-200" />
+          {hasUnseenNews && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-1 -right-1 h-3 w-3 rounded-full bg-rose-500 ring-2 ring-[#072030]"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            closeNewsModal();
+            setAboutOpen(true);
+          }}
+          aria-label="About Core"
+          title="About Core"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-[#1f4b66] bg-[#072030]/95 shadow-lg backdrop-blur-sm transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] focus-visible:outline-2 focus-visible:outline-sky-400"
+        >
+          <span className="font-logo text-xl font-bold leading-none text-sky-200">
+            ?
+          </span>
+        </button>
+      </div>
+
+      {/* News Modal */}
+      {newsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="News"
+          onClick={closeNewsModal}
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 10 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
+              <div className="flex items-center gap-2.5">
+                {selectedPost ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPostId(null)}
+                    aria-label="Back to News"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-sky-200/80 transition-colors hover:bg-[#0f344a] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <Newspaper className="h-5 w-5 text-sky-300" />
+                )}
+                <h2 className="font-logo text-2xl font-bold tracking-wider text-white">
+                  News
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                {!selectedPost && (
+                  <button
+                    type="button"
+                    disabled={!hasUnreadNews}
+                    onClick={markAllNewsRead}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#061c2a] px-2.5 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400/70 hover:text-white disabled:cursor-default disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                    Mark all as read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closeNewsModal}
+                  aria-label="Close News"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-sky-200/70 transition-colors hover:bg-[#0f344a] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 overflow-y-auto pr-1">
+              {selectedPost ? (
+                <article className="space-y-4">
+                  <div>
+                    <p className="font-mono text-xs font-medium text-sky-300/90">
+                      {selectedPost.date}
+                    </p>
+                    <h3 className="mt-1 text-xl font-bold text-white">
+                      {selectedPost.title}
+                    </h3>
+                    <p className="mt-0.5 text-xs font-medium text-sky-200/70">
+                      Author: {selectedPost.author}
+                    </p>
+                  </div>
+
+                  {renderNewsBanner(selectedPost)}
+
+                  <div className="space-y-3 rounded-xl border border-[#14394f] bg-[#041520]/80 p-4 text-sm leading-relaxed text-sky-100/85">
+                    {selectedPost.body.map((block, idx) =>
+                      block.type === 'paragraph' ? (
+                        <p key={idx}>{block.text}</p>
+                      ) : (
+                        <div key={idx} className="space-y-1.5">
+                          {block.heading && (
+                            <p className="font-semibold text-white">{block.heading}</p>
+                          )}
+                          <ul className="list-disc space-y-1 pl-5 text-sky-100/85 marker:text-sky-400">
+                            {block.items.map((item, itemIdx) => (
+                              <li key={itemIdx}>{item}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    )}
+                  </div>
+                </article>
+              ) : (
+                <div className="space-y-4">
+                  {NEWS_POSTS.map((post) => {
+                    const isUnread = !readNewsIds.includes(post.id);
+                    return (
+                      <button
+                        key={post.id}
+                        type="button"
+                        onClick={() => {
+                          markPostAsRead(post.id);
+                          setSelectedPostId(post.id);
+                        }}
+                        className="group block w-full overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80 p-4 text-left transition-colors hover:border-sky-400/70 hover:bg-[#061c2a] focus-visible:outline-2 focus-visible:outline-sky-400"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <p className="font-mono text-[11px] font-medium text-sky-300/90">
+                                {post.date}
+                              </p>
+                              {isUnread && (
+                                <span
+                                  aria-label="Unread"
+                                  className="h-2 w-2 rounded-full bg-rose-500"
+                                />
+                              )}
+                            </div>
+                            <h3 className="mt-1 text-base font-bold text-white transition-colors group-hover:text-sky-200">
+                              {post.title}
+                            </h3>
+                            <p className="mt-0.5 text-xs font-medium text-sky-200/70">
+                              Author: {post.author}
+                            </p>
+                          </div>
+                          <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-sky-400 transition-transform duration-150 group-hover:translate-x-0.5" />
+                        </div>
+                        <div className="mt-3">{renderNewsBanner(post)}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        </div>
+      )}
 
       {/* About Core Modal */}
       {aboutOpen && (

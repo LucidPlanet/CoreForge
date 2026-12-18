@@ -50,6 +50,8 @@ import { MAX_CORE_ENERGY, STARTING_CORE_HEALTH } from '@/src/engine/reducer';
 import { HIDDEN_CARD_ID, sanitizeGameStateForPlayer } from '@/src/engine/sanitize';
 import { CardId, GameState, PlayerId, TurnPhase } from '@/src/engine/types';
 import {
+  CardCosmeticsSnapshot,
+  EMPTY_CARD_COSMETICS,
   UserPreferences,
   getCardMoveDurationMs,
   getFormifyDurationMs,
@@ -95,14 +97,21 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [exportedFeedback, setExportedFeedback] = useState(false);
 
-  const [hoveredCardId, setHoveredCardId] = useState<CardId | null>(null);
-  const [zoomedCardId, setZoomedCardId] = useState<CardId | null>(null);
+  const [hoveredCard, setHoveredCard] = useState<{
+    cardId: CardId;
+    ownerId?: PlayerId;
+  } | null>(null);
+  const [zoomedCardState, setZoomedCardState] = useState<{
+    cardId: CardId;
+    ownerId?: PlayerId;
+  } | null>(null);
   const [pileModal, setPileModal] = useState<{ title: string; ownerId: PlayerId } | null>(null);
   const [cardInfoCollapsed, setCardInfoCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 900 : false
   );
   const [inspectedPanelCard, setInspectedPanelCard] = useState<{
     cardId: CardId;
+    ownerId?: PlayerId;
     source: string;
   } | null>(null);
 
@@ -139,7 +148,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     setIsPlaying(false);
     setViewerId(replay.viewerPerspective);
     setPileModal(null);
-    setZoomedCardId(null);
+    setZoomedCardState(null);
     setInspectedPanelCard(null);
     setCardFlights([]);
     setFormifyBursts([]);
@@ -157,6 +166,14 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
   const safeStepIdx = Math.max(0, Math.min(steps.length - 1, stepIndex));
   const currentStep = steps[safeStepIdx] ?? steps[0];
   const opponentId: PlayerId = getOpponentId(viewerId);
+  const cosmeticsByPlayer = useMemo<Record<PlayerId, CardCosmeticsSnapshot>>(
+    () =>
+      replay.setup.playerCosmetics ?? {
+        player1: EMPTY_CARD_COSMETICS,
+        player2: EMPTY_CARD_COSMETICS,
+      },
+    [replay.setup.playerCosmetics]
+  );
 
   const displayState: GameState = useMemo(() => {
     if (!currentStep) {
@@ -258,7 +275,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     const ev = displayState.lastEvent;
     if (ev?.cardId && ev.cardId !== HIDDEN_CARD_ID && ev.type === 'PLAY_CARD' && getCardById(ev.cardId)) {
       const actor = displayState.players[ev.playerId]?.name ?? 'Player';
-      setInspectedPanelCard({ cardId: ev.cardId, source: actor });
+      setInspectedPanelCard({ cardId: ev.cardId, ownerId: ev.playerId, source: actor });
     }
 
     // Only animate smooth card flights when stepping forward sequentially by 1 step
@@ -370,11 +387,11 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     preferences.soundEffectsEnabled,
   ]);
 
-  const handleHoverCard = useCallback((cardId: CardId | null) => {
+  const handleHoverCard = useCallback((cardId: CardId | null, ownerId?: PlayerId) => {
     const safeId = cardId && cardId !== HIDDEN_CARD_ID ? cardId : null;
-    setHoveredCardId(safeId);
+    setHoveredCard(safeId ? { cardId: safeId, ownerId } : null);
     if (safeId && getCardById(safeId)) {
-      setInspectedPanelCard({ cardId: safeId, source: 'Hovered' });
+      setInspectedPanelCard({ cardId: safeId, ownerId, source: 'Hovered' });
     }
   }, []);
 
@@ -429,15 +446,15 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
         e.preventDefault();
         jumpToEnd();
       } else if (e.key.toLowerCase() === 'q') {
-        if (zoomedCardId) {
+        if (zoomedCardState) {
           e.preventDefault();
-          setZoomedCardId(null);
-        } else if (hoveredCardId) {
+          setZoomedCardState(null);
+        } else if (hoveredCard) {
           e.preventDefault();
-          setZoomedCardId(hoveredCardId);
+          setZoomedCardState(hoveredCard);
         }
       } else if (e.key === 'Escape') {
-        if (zoomedCardId) setZoomedCardId(null);
+        if (zoomedCardState) setZoomedCardState(null);
         else if (pileModal) setPileModal(null);
         else if (timelineOpen) setTimelineOpen(false);
         else onClose();
@@ -452,8 +469,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     stepForward,
     jumpToStart,
     jumpToEnd,
-    zoomedCardId,
-    hoveredCardId,
+    zoomedCardState,
+    hoveredCard,
     pileModal,
     timelineOpen,
     onClose,
@@ -523,7 +540,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     attackerNumberMap.set(entry.attackerInstanceId, index + 1);
   });
 
-  const zoomedCard = zoomedCardId ? getCardById(zoomedCardId) ?? null : null;
+  const zoomedCard = zoomedCardState ? getCardById(zoomedCardState.cardId) ?? null : null;
   const motionReducedPref =
     preferences.reduceAnimations === 'always'
       ? 'always'
@@ -539,9 +556,16 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
       >
         <BattleCardInfoPanel
           cardId={inspectedPanelCard?.cardId ?? null}
+          cosmetics={
+            inspectedPanelCard?.ownerId
+              ? cosmeticsByPlayer[inspectedPanelCard.ownerId]
+              : undefined
+          }
           collapsed={cardInfoCollapsed}
           onToggleCollapse={() => setCardInfoCollapsed((prev) => !prev)}
-          onZoomCard={(cid) => setZoomedCardId(cid)}
+          onZoomCard={(cid) =>
+            setZoomedCardState({ cardId: cid, ownerId: inspectedPanelCard?.ownerId })
+          }
         />
 
         <div
@@ -558,6 +582,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   ? 'fast'
                   : preferences.cardMoveSpeed
             }
+            cosmeticsByPlayer={cosmeticsByPlayer}
           />
 
           {/* Top Bar: Opponent Status/Hand + Replay Action Controls */}
@@ -587,13 +612,19 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                     <button
                       key={`opp_h_${idx}_${cid}`}
                       type="button"
-                      onClick={() => setZoomedCardId(oppCard.id)}
-                      onMouseEnter={() => handleHoverCard(oppCard.id)}
+                      onClick={() =>
+                        setZoomedCardState({ cardId: oppCard.id, ownerId: opponentId })
+                      }
+                      onMouseEnter={() => handleHoverCard(oppCard.id, opponentId)}
                       onMouseLeave={() => handleHoverCard(null)}
                       className="h-9 w-6.5 overflow-hidden rounded border border-rose-400/50 transition-transform hover:-translate-y-0.5 hover:border-sky-300"
                       title={`${oppCard.name} — Click to zoom`}
                     >
-                      <CardVisual card={oppCard} size="xs" foilVariant="none" />
+                      <CardVisual
+                        card={oppCard}
+                        size="xs"
+                        cosmetics={cosmeticsByPlayer[opponentId]}
+                      />
                     </button>
                   ) : (
                     <img
@@ -753,8 +784,11 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                         viewerId={revealAllHands ? opponentId : viewerId}
                         setCard={oppSetSlots[idx]}
                         tone="cpu"
-                        onInspectCard={(cid) => {
-                          if (cid !== HIDDEN_CARD_ID) setZoomedCardId(cid);
+                        cosmetics={cosmeticsByPlayer[opponentId]}
+                        onInspectCard={(cid, oid) => {
+                          if (cid !== HIDDEN_CARD_ID) {
+                            setZoomedCardState({ cardId: cid, ownerId: oid ?? opponentId });
+                          }
                         }}
                         onHoverCard={handleHoverCard}
                       />
@@ -777,6 +811,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   <div data-zone-anchor={`${opponentId}:discard`}>
                     <DiscardZoneSlot
                       cards={opp.discardPile}
+                      ownerId={opponentId}
+                      cosmetics={cosmeticsByPlayer[opponentId]}
                       tone="cpu"
                       onOpen={() => setPileModal({ title: `${opp.name} Discard Pile`, ownerId: opponentId })}
                       onHoverCard={handleHoverCard}
@@ -787,13 +823,15 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                     const oppAttackEntry = char
                       ? displayState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
                       : undefined;
-                    const oppBlockingEntry = char
-                      ? displayState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
-                      : undefined;
+                    const oppBlockingEntries = char
+                      ? displayState.pendingAttack.filter((a) =>
+                          a.blockerInstanceIds.includes(char.instanceId)
+                        )
+                      : [];
                     const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
-                    const blkNum = oppBlockingEntry
-                      ? attackerNumberMap.get(oppBlockingEntry.attackerInstanceId)
-                      : undefined;
+                    const blkNums = oppBlockingEntries
+                      .map((e) => attackerNumberMap.get(e.attackerInstanceId))
+                      .filter((n): n is number => n !== undefined);
 
                     return (
                       <div
@@ -806,13 +844,19 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                           state={displayState}
                           ownerId={opponentId}
                           char={char}
+                          cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                           tone="cpu"
                           attackBadgeNumber={atkNum}
                           blockerCount={oppAttackEntry?.blockerInstanceIds.length ?? 0}
-                          blockingBadgeNumber={blkNum}
+                          blockingBadgeNumbers={blkNums}
                           canClick={Boolean(char)}
                           onHoverCard={handleHoverCard}
-                          onClick={char ? () => setZoomedCardId(char.cardId) : undefined}
+                          onClick={
+                            char
+                              ? () =>
+                                  setZoomedCardState({ cardId: char.cardId, ownerId: char.ownerId })
+                              : undefined
+                          }
                         />
                       </div>
                     );
@@ -913,13 +957,15 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                     const attackEntry = char
                       ? displayState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
                       : undefined;
-                    const blockingEntry = char
-                      ? displayState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
-                      : undefined;
+                    const blockingEntries = char
+                      ? displayState.pendingAttack.filter((a) =>
+                          a.blockerInstanceIds.includes(char.instanceId)
+                        )
+                      : [];
                     const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
-                    const blkNum = blockingEntry
-                      ? attackerNumberMap.get(blockingEntry.attackerInstanceId)
-                      : undefined;
+                    const blkNums = blockingEntries
+                      .map((e) => attackerNumberMap.get(e.attackerInstanceId))
+                      .filter((n): n is number => n !== undefined);
 
                     return (
                       <div
@@ -932,13 +978,19 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                           state={displayState}
                           ownerId={viewerId}
                           char={char}
+                          cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                           tone="player"
                           attackBadgeNumber={atkNum}
                           blockerCount={attackEntry?.blockerInstanceIds.length ?? 0}
-                          blockingBadgeNumber={blkNum}
+                          blockingBadgeNumbers={blkNums}
                           canClick={Boolean(char)}
                           onHoverCard={handleHoverCard}
-                          onClick={char ? () => setZoomedCardId(char.cardId) : undefined}
+                          onClick={
+                            char
+                              ? () =>
+                                  setZoomedCardState({ cardId: char.cardId, ownerId: char.ownerId })
+                              : undefined
+                          }
                         />
                       </div>
                     );
@@ -946,6 +998,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   <div data-zone-anchor={`${viewerId}:discard`}>
                     <DiscardZoneSlot
                       cards={me.discardPile}
+                      ownerId={viewerId}
+                      cosmetics={cosmeticsByPlayer[viewerId]}
                       tone="player"
                       onOpen={() => setPileModal({ title: `${me.name} Discard Pile`, ownerId: viewerId })}
                       onHoverCard={handleHoverCard}
@@ -978,7 +1032,10 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                         viewerId={viewerId}
                         setCard={meSetSlots[idx]}
                         tone="player"
-                        onInspectCard={(cid) => setZoomedCardId(cid)}
+                        cosmetics={cosmeticsByPlayer[viewerId]}
+                        onInspectCard={(cid, oid) =>
+                          setZoomedCardState({ cardId: cid, ownerId: oid ?? viewerId })
+                        }
                         onHoverCard={handleHoverCard}
                       />
                     </div>
@@ -1021,14 +1078,14 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                       <button
                         key={`${cid}_${idx}`}
                         type="button"
-                        onClick={() => setZoomedCardId(card.id)}
-                        onMouseEnter={() => handleHoverCard(card.id)}
+                        onClick={() => setZoomedCardState({ cardId: card.id, ownerId: viewerId })}
+                        onMouseEnter={() => handleHoverCard(card.id, viewerId)}
                         onMouseLeave={() => handleHoverCard(null)}
                         style={{ width: `${Math.min(64, handCardWidthPx)}px` }}
                         className="shrink-0 rounded-lg border border-[#1f4b66] transition-transform hover:-translate-y-0.5 hover:border-sky-400 focus-visible:outline-2 focus-visible:outline-sky-400"
                         title={`${card.name} — Click to zoom`}
                       >
-                        <CardVisual card={card} size="sm" />
+                        <CardVisual card={card} size="sm" cosmetics={cosmeticsByPlayer[viewerId]} />
                       </button>
                     );
                   })}
@@ -1171,6 +1228,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
           <PileInspectorModal
             title={pileModal.title}
             cardIds={displayState.players[pileModal.ownerId].discardPile}
+            ownerId={pileModal.ownerId}
+            cosmetics={cosmeticsByPlayer[pileModal.ownerId]}
             onClose={() => setPileModal(null)}
             onHoverCard={handleHoverCard}
           />
@@ -1180,8 +1239,13 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
           {zoomedCard && (
             <CardZoomModal
               card={zoomedCard}
+              cosmetics={
+                zoomedCardState?.ownerId
+                  ? cosmeticsByPlayer[zoomedCardState.ownerId]
+                  : undefined
+              }
               mode="play"
-              onClose={() => setZoomedCardId(null)}
+              onClose={() => setZoomedCardState(null)}
               quantityInDeck={0}
               isLeader={false}
               canAdd={false}

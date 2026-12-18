@@ -209,7 +209,17 @@ export function sanitizeBattleScale(raw: unknown): BattleScalePreferences {
   };
 }
 
-function sanitizeAltArtCards(raw: unknown): Record<string, boolean> {
+export interface CardCosmeticsSnapshot {
+  altArtCards: Record<string, boolean>;
+  foilCards: Record<string, FoilType>;
+}
+
+export const EMPTY_CARD_COSMETICS: CardCosmeticsSnapshot = {
+  altArtCards: {},
+  foilCards: {},
+};
+
+export function sanitizeAltArtCards(raw: unknown): Record<string, boolean> {
   if (!raw || typeof raw !== 'object') return {};
   const result: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
@@ -239,6 +249,17 @@ export function sanitizeFoilCards(raw: unknown): Record<string, FoilType> {
     used[foil] += 1;
   }
   return result;
+}
+
+export function sanitizeCardCosmeticsSnapshot(raw: unknown): CardCosmeticsSnapshot {
+  if (!raw || typeof raw !== 'object') {
+    return { altArtCards: {}, foilCards: {} };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    altArtCards: sanitizeAltArtCards(obj.altArtCards),
+    foilCards: sanitizeFoilCards(obj.foilCards),
+  };
 }
 
 export function sanitizePreferences(raw: unknown): UserPreferences {

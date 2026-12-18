@@ -8,6 +8,7 @@ import { MAX_BOARD_SLOTS, MAX_SET_SLOTS, resolveSlotAssignments } from '@/src/en
 import { HIDDEN_CARD_ID } from '@/src/engine/sanitize';
 import { CardId, GameState, PlayerId } from '@/src/engine/types';
 import {
+  CardCosmeticsSnapshot,
   CardMoveAnimationSpeed,
   getCardMoveDurationMs,
   getFormifyDurationMs,
@@ -36,6 +37,7 @@ export type CardMoveKind =
 
 export interface DetectedCardMovement {
   cardId: CardId | null;
+  ownerId?: PlayerId;
   faceDown: boolean;
   flipReveal?: boolean;
   rotated180?: boolean;
@@ -217,6 +219,7 @@ export function detectBattleTransitions(
         const formCardDef = getCardById(nextChar.cardId);
         movements.push({
           cardId: nextChar.cardId,
+          ownerId: nextChar.ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor,
@@ -236,6 +239,7 @@ export function detectBattleTransitions(
         if (takeMatching(addedToDiscard[prevChar.ownerId], prevChar.cardId)) {
           movements.push({
             cardId: prevChar.cardId,
+            ownerId: prevChar.ownerId,
             faceDown: false,
             rotated180: isOpp,
             fromAnchor: slotAnchor,
@@ -246,6 +250,7 @@ export function detectBattleTransitions(
           deckNetGained[prevChar.ownerId] -= 1;
           movements.push({
             cardId: prevChar.cardId,
+            ownerId: prevChar.ownerId,
             faceDown: false,
             rotated180: isOpp,
             fromAnchor: slotAnchor,
@@ -268,6 +273,7 @@ export function detectBattleTransitions(
         const oppSlot = nextBoardSlotMaps[oppId].get(prevChar.instanceId) ?? 0;
         movements.push({
           cardId: prevChar.cardId,
+          ownerId: prevChar.ownerId,
           faceDown: false,
           rotated180: oppId !== viewerId,
           fromAnchor,
@@ -284,6 +290,7 @@ export function detectBattleTransitions(
         }
         movements.push({
           cardId: prevChar.cardId,
+          ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor,
@@ -296,6 +303,7 @@ export function detectBattleTransitions(
         }
         movements.push({
           cardId: prevChar.cardId,
+          ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor,
@@ -312,6 +320,7 @@ export function detectBattleTransitions(
         }
         movements.push({
           cardId: prevChar.cardId,
+          ownerId,
           faceDown: false,
           rotated180: ownerId !== viewerId,
           fromAnchor,
@@ -322,6 +331,7 @@ export function detectBattleTransitions(
         deckNetGained[ownerId] -= 1;
         movements.push({
           cardId: prevChar.cardId,
+          ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor,
@@ -341,6 +351,7 @@ export function detectBattleTransitions(
       if (takeMatching(removedFromDiscard[pid], nextChar.cardId)) {
         movements.push({
           cardId: nextChar.cardId,
+          ownerId: nextChar.ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:discard`,
@@ -350,6 +361,7 @@ export function detectBattleTransitions(
       } else if (takeMatching(removedFromHand[pid], nextChar.cardId)) {
         movements.push({
           cardId: nextChar.cardId,
+          ownerId: nextChar.ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:hand`,
@@ -360,6 +372,7 @@ export function detectBattleTransitions(
         deckNetLost[pid] -= 1;
         movements.push({
           cardId: nextChar.cardId,
+          ownerId: nextChar.ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:deck`,
@@ -370,6 +383,7 @@ export function detectBattleTransitions(
         // Fallback: board summon from hand (e.g. hidden opponent hand card or token/resurrect)
         movements.push({
           cardId: nextChar.cardId,
+          ownerId: nextChar.ownerId,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:hand`,
@@ -389,6 +403,7 @@ export function detectBattleTransitions(
       const slotIdx = nextSetSlotMaps[pid].get(sc.instanceId) ?? 0;
       movements.push({
         cardId: null,
+        ownerId: pid,
         faceDown: true,
         rotated180: isOpp,
         fromAnchor: `${pid}:hand`,
@@ -418,6 +433,7 @@ export function detectBattleTransitions(
       if (resolvedCardId) {
         movements.push({
           cardId: resolvedCardId,
+          ownerId: pid,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:set:${prevSlot}`,
@@ -438,6 +454,7 @@ export function detectBattleTransitions(
       if (cameFromHand) {
         movements.push({
           cardId: cid,
+          ownerId: pid,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:hand`,
@@ -448,6 +465,7 @@ export function detectBattleTransitions(
         deckNetLost[pid] -= 1;
         movements.push({
           cardId: cid,
+          ownerId: pid,
           faceDown: false,
           rotated180: isOpp,
           fromAnchor: `${pid}:deck`,
@@ -466,6 +484,7 @@ export function detectBattleTransitions(
       if (fromDiscard) {
         movements.push({
           cardId: isOpp ? null : cid,
+          ownerId: pid,
           faceDown: isOpp,
           rotated180: isOpp,
           fromAnchor: `${pid}:discard`,
@@ -476,6 +495,7 @@ export function detectBattleTransitions(
         deckNetLost[pid] -= 1;
         movements.push({
           cardId: isOpp ? null : cid,
+          ownerId: pid,
           faceDown: isOpp,
           flipReveal: !isOpp && cid !== HIDDEN_CARD_ID,
           rotated180: isOpp,
@@ -500,6 +520,7 @@ export function detectBattleTransitions(
       const slotIdx = nextResolving.slotIndex ?? 0;
       movements.push({
         cardId: nextResolving.cardId,
+        ownerId: nextResolving.playerId,
         faceDown: false,
         rotated180: isOpp,
         fromAnchor: `${pid}:hand`,
@@ -544,6 +565,7 @@ interface BattleAnimationLayerProps {
   flights: ActiveCardFlight[];
   formifyBursts: ActiveFormifyBurst[];
   speed: CardMoveAnimationSpeed;
+  cosmeticsByPlayer?: Record<PlayerId, CardCosmeticsSnapshot>;
 }
 
 const FORMIFY_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
@@ -552,6 +574,7 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
   flights,
   formifyBursts,
   speed,
+  cosmeticsByPlayer,
 }) => {
   if (speed === 'off' && flights.length === 0 && formifyBursts.length === 0) {
     return null;
@@ -566,6 +589,8 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
       <AnimatePresence>
         {flights.map((f) => {
           const cardDef = !f.faceDown && f.cardId ? getCardById(f.cardId) : undefined;
+          const flightCosmetics =
+            cosmeticsByPlayer && f.ownerId ? cosmeticsByPlayer[f.ownerId] : undefined;
           const cardW = Math.max(46, Math.min(92, Math.round(f.toRect.width || f.fromRect.width || 68)));
           const cardH = Math.round(cardW * 1.4);
 
@@ -616,7 +641,7 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                     card={cardDef}
                     rotated180={f.rotated180}
                     size="sm"
-                    foilVariant={f.rotated180 ? 'none' : 'auto'}
+                    cosmetics={flightCosmetics}
                   />
                 ) : (
                   <img
@@ -694,7 +719,7 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                     <CardVisual
                       card={cardDef}
                       size="sm"
-                      foilVariant={f.rotated180 ? 'none' : 'auto'}
+                      cosmetics={flightCosmetics}
                     />
                   </motion.div>
                 </div>
@@ -703,7 +728,7 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                   card={cardDef}
                   rotated180={f.rotated180}
                   size="sm"
-                  foilVariant={f.rotated180 ? 'none' : 'auto'}
+                  cosmetics={flightCosmetics}
                 />
               ) : (
                 <img

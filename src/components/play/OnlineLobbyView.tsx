@@ -518,7 +518,13 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                         {peer.opponentInfo && (
                           <div className="flex items-center gap-3 rounded-lg border border-[#14394f] bg-[#072030] p-2.5">
                             <div className="w-10 shrink-0">
-                              {opponentLeader && <CardVisual card={opponentLeader} size="xs" />}
+                              {opponentLeader && (
+                                <CardVisual
+                                  card={opponentLeader}
+                                  size="xs"
+                                  cosmetics={peer.opponentCosmetics}
+                                />
+                              )}
                             </div>
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-sm font-bold text-white">
@@ -695,7 +701,13 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                     {peer.opponentInfo && (
                       <div className="flex items-center gap-3 rounded-lg border border-[#14394f] bg-[#072030] p-2.5">
                         <div className="w-10 shrink-0">
-                          {opponentLeader && <CardVisual card={opponentLeader} size="xs" />}
+                          {opponentLeader && (
+                            <CardVisual
+                              card={opponentLeader}
+                              size="xs"
+                              cosmetics={peer.opponentCosmetics}
+                            />
+                          )}
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-bold text-white">

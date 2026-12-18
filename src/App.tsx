@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, FolderOpen, Plus, User } from 'lucide-react';
 import { CardsPage } from '@/src/components/CardsPage';
 import { DeckImportExportModal } from '@/src/components/DeckImportExportModal';
@@ -6,6 +6,7 @@ import { DeckbuilderWorkspace } from '@/src/components/DeckbuilderWorkspace';
 import { HomePage } from '@/src/components/HomePage';
 import { LeaderSelectionScreen } from '@/src/components/LeaderSelectionScreen';
 import { PlayerNameModal } from '@/src/components/PlayerNameModal';
+import { LeaveMatchConfirmModal } from '@/src/components/play/LeaveMatchConfirmModal';
 import {
   MatchResultPayload,
   PlayMode,
@@ -91,6 +92,15 @@ export default function App() {
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [playerNameModalOpen, setPlayerNameModalOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [matchInProgress, setMatchInProgress] = useState(false);
+  const exitActiveMatchRef = useRef<(() => void) | null>(null);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<{
+    onConfirm: () => void;
+  } | null>(null);
+
+  const registerExitMatch = useCallback((fn: (() => void) | null) => {
+    exitActiveMatchRef.current = fn;
+  }, []);
 
   useEffect(() => {
     persistPreferences(preferences);
@@ -232,26 +242,50 @@ export default function App() {
     showNotice(`Saved "${deckToSave.name}"`);
   };
 
+  const isLeavingActiveMatch = activePage === 'play' && !activeReplay && matchInProgress;
+
+  const confirmOrRunLeaveMatch = (action: () => void) => {
+    if (isLeavingActiveMatch) {
+      setPendingLeaveAction({ onConfirm: action });
+      return;
+    }
+    action();
+  };
+
+  const handleConfirmLeaveMatch = () => {
+    const action = pendingLeaveAction?.onConfirm;
+    setPendingLeaveAction(null);
+    exitActiveMatchRef.current?.();
+    setMatchInProgress(false);
+    action?.();
+  };
+
   const handleNewDeck = () => {
-    const blank = createEmptyDeck('New Core Deck');
-    setActiveDeck(blank);
-    setLeaderSelectOpen(true);
-    setActiveReplay(null);
-    setActivePage('deckbuilder');
+    setSavedDrawerOpen(false);
+    confirmOrRunLeaveMatch(() => {
+      const blank = createEmptyDeck('New Core Deck');
+      setActiveDeck(blank);
+      setLeaderSelectOpen(true);
+      setActiveReplay(null);
+      setActivePage('deckbuilder');
+    });
   };
 
   const handleDuplicateDeck = (deck: Deck) => {
-    const copy: Deck = {
-      ...deck,
-      id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      name: `${deck.name} (Copy)`,
-      updatedAt: new Date().toISOString(),
-    };
-    setSavedDecks((prev) => [copy, ...prev]);
-    setActiveDeck(copy);
-    setLeaderSelectOpen(!copy.leaderId);
-    setActivePage('deckbuilder');
-    showNotice(`Duplicated "${deck.name}"`);
+    setSavedDrawerOpen(false);
+    confirmOrRunLeaveMatch(() => {
+      const copy: Deck = {
+        ...deck,
+        id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: `${deck.name} (Copy)`,
+        updatedAt: new Date().toISOString(),
+      };
+      setSavedDecks((prev) => [copy, ...prev]);
+      setActiveDeck(copy);
+      setLeaderSelectOpen(!copy.leaderId);
+      setActivePage('deckbuilder');
+      showNotice(`Duplicated "${deck.name}"`);
+    });
   };
 
   const handleRenameDeck = (deckId: string, newName: string) => {
@@ -279,33 +313,48 @@ export default function App() {
     leaderId: string | null;
     entries: { cardId: string; quantity: number }[];
   }) => {
-    const nextLeaderId = parsed.leaderId ?? activeDeck.leaderId;
-    setActiveDeck((prev) => ({
-      ...prev,
-      name: parsed.name ?? prev.name,
-      leaderId: nextLeaderId,
-      entries: parsed.entries,
-      updatedAt: new Date().toISOString(),
-    }));
-    if (nextLeaderId) {
-      setLeaderSelectOpen(false);
-    }
-    setActivePage('deckbuilder');
-    showNotice('Imported decklist');
+    confirmOrRunLeaveMatch(() => {
+      const nextLeaderId = parsed.leaderId ?? activeDeck.leaderId;
+      setActiveDeck((prev) => ({
+        ...prev,
+        name: parsed.name ?? prev.name,
+        leaderId: nextLeaderId,
+        entries: parsed.entries,
+        updatedAt: new Date().toISOString(),
+      }));
+      if (nextLeaderId) {
+        setLeaderSelectOpen(false);
+      }
+      setActivePage('deckbuilder');
+      showNotice('Imported decklist');
+    });
   };
 
   const navigateTo = (page: AppPage, mode?: PlayMode) => {
     setSavedDrawerOpen(false);
     setImportExportOpen(false);
     setRulesModalOpen(false);
-    setActiveReplay(null);
-    if (mode) {
-      setPlayMode(mode);
+
+    if (page === activePage && !mode && !activeReplay) {
+      return;
     }
-    if (page === 'deckbuilder' && activeDeck.leaderId) {
-      setLeaderSelectOpen(false);
+
+    const executeNavigation = () => {
+      setActiveReplay(null);
+      if (mode) {
+        setPlayMode(mode);
+      }
+      if (page === 'deckbuilder' && activeDeck.leaderId) {
+        setLeaderSelectOpen(false);
+      }
+      setActivePage(page);
+    };
+
+    if (page !== 'play') {
+      confirmOrRunLeaveMatch(executeNavigation);
+    } else {
+      executeNavigation();
     }
-    setActivePage(page);
   };
 
   const showingLeaderSelection = !activeDeck.leaderId || leaderSelectOpen;
@@ -451,6 +500,8 @@ export default function App() {
             onRecordMatchResult={handleRecordMatchResult}
             onSaveReplay={handleSaveReplay}
             onWatchReplay={handleWatchReplay}
+            onMatchInProgressChange={setMatchInProgress}
+            onRegisterExitMatch={registerExitMatch}
           />
         ) : activePage === 'cards' ? (
           <CardsPage />
@@ -528,9 +579,12 @@ export default function App() {
         savedDecks={savedDecks}
         activeDeckId={activeDeck.id}
         onLoadDeck={(deck) => {
-          setActiveDeck(deck);
-          setLeaderSelectOpen(!deck.leaderId);
-          setActivePage('deckbuilder');
+          setSavedDrawerOpen(false);
+          confirmOrRunLeaveMatch(() => {
+            setActiveDeck(deck);
+            setLeaderSelectOpen(!deck.leaderId);
+            setActivePage('deckbuilder');
+          });
         }}
         onRenameDeck={handleRenameDeck}
         onDuplicateDeck={handleDuplicateDeck}
@@ -561,6 +615,12 @@ export default function App() {
           setPlayerNameModalOpen(false);
           showNotice(cleanName ? `Player name set to "${cleanName}"` : 'Player name cleared');
         }}
+      />
+
+      <LeaveMatchConfirmModal
+        isOpen={Boolean(pendingLeaveAction)}
+        onCancel={() => setPendingLeaveAction(null)}
+        onConfirm={handleConfirmLeaveMatch}
       />
     </div>
     </AltArtProvider>

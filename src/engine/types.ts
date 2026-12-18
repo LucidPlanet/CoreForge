@@ -342,6 +342,7 @@ export interface PendingAttackEntry {
   damageToAttackerPrevented?: boolean;
   damageResolved?: boolean;
   kyrieDeclinedInstanceIds?: string[];
+  blockerCombatPowerById?: Record<string, number>;
 }
 
 export interface LastActionEvent {
@@ -425,7 +426,12 @@ export type GameAction =
       attackerInstanceId: string;
       blockerInstanceId: string | null;
     }
-  | { type: 'UNDECLARE_BLOCKER'; playerId: PlayerId; blockerInstanceId: string }
+  | {
+      type: 'UNDECLARE_BLOCKER';
+      playerId: PlayerId;
+      blockerInstanceId: string;
+      attackerInstanceId?: string;
+    }
   | { type: 'CONFIRM_BLOCKERS'; playerId: PlayerId }
   | { type: 'PASS_PRIORITY'; playerId: PlayerId }
   | {

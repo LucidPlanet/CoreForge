@@ -10,9 +10,12 @@ import {
 import { sanitizeGameStateForPlayer } from '@/src/engine/sanitize';
 import { CardId, Deck, GameAction, GameState, PlayerId } from '@/src/engine/types';
 import {
+  CardCosmeticsSnapshot,
   CpuSpeedPreset,
   DEFAULT_TURN_TIMER_SECONDS,
+  EMPTY_CARD_COSMETICS,
   getPhaseStepDelayMs,
+  sanitizeCardCosmeticsSnapshot,
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
 import {
@@ -43,14 +46,21 @@ export interface PeerLobbyInfo {
 }
 
 type PeerMessage =
-  | { type: 'HELLO'; playerName: string; deck: Deck }
+  | {
+      type: 'HELLO';
+      playerName: string;
+      deck: Deck;
+      cosmetics?: CardCosmeticsSnapshot;
+    }
   | {
       type: 'LOBBY_INFO';
       hostName: string;
       hostDeckName: string;
       hostLeaderId: CardId | null;
+      hostCosmetics?: CardCosmeticsSnapshot;
       turnTimerSeconds: number | null;
     }
+  | { type: 'COSMETICS_SYNC'; cosmetics: CardCosmeticsSnapshot }
   | { type: 'MATCH_STATE'; state: GameState }
   | { type: 'MATCH_REPLAY'; replay: CoreForgeReplay }
   | { type: 'TIMER_SYNC'; remainingSeconds: number | null; turnTimerSeconds: number | null }
@@ -84,7 +94,8 @@ const ICE_CONFIG = {
 export function usePeerMatch(
   defaultTurnTimerEnabled = true,
   defaultTurnTimerSeconds = DEFAULT_TURN_TIMER_SECONDS,
-  cpuSpeed: CpuSpeedPreset = 'normal'
+  cpuSpeed: CpuSpeedPreset = 'normal',
+  localCosmetics: CardCosmeticsSnapshot = EMPTY_CARD_COSMETICS
 ) {
   const safeDefaultSeconds = sanitizeTurnTimerSeconds(defaultTurnTimerSeconds);
   const [role, setRole] = useState<PeerRole>(null);
@@ -92,6 +103,8 @@ export function usePeerMatch(
   const [roomCode, setRoomCode] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [opponentInfo, setOpponentInfo] = useState<PeerLobbyInfo | null>(null);
+  const [opponentCosmetics, setOpponentCosmetics] =
+    useState<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
   const [localDeckInfo, setLocalDeckInfo] = useState<{
     id: string;
     name: string;
@@ -132,10 +145,14 @@ export function usePeerMatch(
   const hostMatchStartedAtRef = useRef<number>(0);
   const hostMatchIdRef = useRef<string>('');
   const hostReplaySentRef = useRef<boolean>(false);
+  const localCosmeticsRef = useRef<CardCosmeticsSnapshot>(localCosmetics);
+  const hostCosmeticsRef = useRef<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
+  const guestCosmeticsRef = useRef<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
 
   roleRef.current = role;
   statusRef.current = status;
   matchStateRef.current = matchState;
+  localCosmeticsRef.current = localCosmetics;
 
   // Keep idle pre-room default timer in sync when user edits Preferences
   useEffect(() => {
@@ -166,6 +183,8 @@ export function usePeerMatch(
     hostReplaySetupRef.current = null;
     hostReplayActionsRef.current = [];
     hostReplaySentRef.current = false;
+    hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+    guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
   }, []);
 
   useEffect(() => {
@@ -180,6 +199,22 @@ export function usePeerMatch(
       conn.send(msg);
     }
   }, []);
+
+  // Re-sync local cosmetics to peer if user edits alt-art/foils while in lobby or match
+  useEffect(() => {
+    const sanitized = sanitizeCardCosmeticsSnapshot(localCosmetics);
+    if (role === 'host') {
+      hostCosmeticsRef.current = sanitized;
+    } else if (role === 'guest') {
+      guestCosmeticsRef.current = sanitized;
+    }
+    if (status === 'connected_lobby' || status === 'in_match') {
+      sendToPeer({
+        type: 'COSMETICS_SYNC',
+        cosmetics: sanitized,
+      });
+    }
+  }, [localCosmetics, role, status, sendToPeer]);
 
   const syncTimerToBoth = useCallback(
     (remaining: number | null, limit: number | null) => {
@@ -341,6 +376,7 @@ export function usePeerMatch(
             hostName: hostNameRef.current,
             hostDeckName: hostDeckRef.current?.name ?? 'Host Deck',
             hostLeaderId: hostDeckRef.current?.leaderId ?? null,
+            hostCosmetics: hostCosmeticsRef.current,
             turnTimerSeconds: normalized,
           });
         }
@@ -486,10 +522,13 @@ export function usePeerMatch(
       conn.on('open', () => {
         setError(null);
         if (currentRole === 'guest') {
+          const guestCosmetics = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+          guestCosmeticsRef.current = guestCosmetics;
           conn.send({
             type: 'HELLO',
             playerName: localName,
             deck: localDeck,
+            cosmetics: guestCosmetics,
           } satisfies PeerMessage);
         }
       });
@@ -510,6 +549,10 @@ export function usePeerMatch(
             }
             guestDeckRef.current = msg.deck;
             guestNameRef.current = msg.playerName.trim() || 'Guest';
+            const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
+            guestCosmeticsRef.current = nextGuestCosmetics;
+            hostCosmeticsRef.current = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+            setOpponentCosmetics(nextGuestCosmetics);
             setOpponentInfo({
               playerName: guestNameRef.current,
               deckName: msg.deck.name,
@@ -521,8 +564,13 @@ export function usePeerMatch(
               hostName: hostNameRef.current,
               hostDeckName: hostDeckRef.current?.name ?? 'Host Deck',
               hostLeaderId: hostDeckRef.current?.leaderId ?? null,
+              hostCosmetics: hostCosmeticsRef.current,
               turnTimerSeconds: roomTurnTimerRef.current,
             } satisfies PeerMessage);
+          } else if (msg.type === 'COSMETICS_SYNC') {
+            const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
+            guestCosmeticsRef.current = nextGuestCosmetics;
+            setOpponentCosmetics(nextGuestCosmetics);
           } else if (msg.type === 'ACTION') {
             const curr = hostStateRef.current;
             if (!curr) return;
@@ -544,6 +592,9 @@ export function usePeerMatch(
         } else {
           // Guest handles messages from Host
           if (msg.type === 'LOBBY_INFO') {
+            const nextHostCosmetics = sanitizeCardCosmeticsSnapshot(msg.hostCosmetics);
+            hostCosmeticsRef.current = nextHostCosmetics;
+            setOpponentCosmetics(nextHostCosmetics);
             setOpponentInfo({
               playerName: msg.hostName,
               deckName: msg.hostDeckName,
@@ -552,6 +603,10 @@ export function usePeerMatch(
             setRoomTurnTimerSeconds(msg.turnTimerSeconds);
             roomTurnTimerRef.current = msg.turnTimerSeconds;
             setStatus('connected_lobby');
+          } else if (msg.type === 'COSMETICS_SYNC') {
+            const nextHostCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
+            hostCosmeticsRef.current = nextHostCosmetics;
+            setOpponentCosmetics(nextHostCosmetics);
           } else if (msg.type === 'MATCH_STATE') {
             setStatus('in_match');
             matchStateRef.current = msg.state;
@@ -627,6 +682,9 @@ export function usePeerMatch(
         name: hostDeck.name,
         leaderId: hostDeck.leaderId,
       });
+      hostCosmeticsRef.current = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+      guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+      setOpponentCosmetics(EMPTY_CARD_COSMETICS);
       leavingIntentionallyRef.current = false;
       setRole('host');
       setRoomCode(code);
@@ -681,6 +739,9 @@ export function usePeerMatch(
         name: guestDeck.name,
         leaderId: guestDeck.leaderId,
       });
+      guestCosmeticsRef.current = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+      hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+      setOpponentCosmetics(EMPTY_CARD_COSMETICS);
       leavingIntentionallyRef.current = false;
       setRole('guest');
       setRoomCode(code);
@@ -728,6 +789,10 @@ export function usePeerMatch(
         firstChoice === 'random' ? (Math.random() < 0.5 ? 'player1' : 'player2') : firstChoice;
       const seed = Date.now() & 0x7fffffff;
 
+      const p1Cosmetics = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+      hostCosmeticsRef.current = p1Cosmetics;
+      const p2Cosmetics = sanitizeCardCosmeticsSnapshot(guestCosmeticsRef.current);
+
       const setup: ReplayMatchSetup = {
         player1Deck: hostDeckRef.current,
         player2Deck: guestDeckRef.current,
@@ -736,6 +801,10 @@ export function usePeerMatch(
         startingPlayerId,
         seed,
         turnTimerSeconds: timerSeconds,
+        playerCosmetics: {
+          player1: p1Cosmetics,
+          player2: p2Cosmetics,
+        },
       };
       hostReplaySetupRef.current = setup;
       hostReplayActionsRef.current = [];
@@ -823,6 +892,8 @@ export function usePeerMatch(
       matchStateRef.current = null;
       guestDeckRef.current = null;
       hostRemainingSecondsRef.current = null;
+      hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+      guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
       lastTurnKeyRef.current = '';
       window.setTimeout(() => {
         try {
@@ -845,6 +916,7 @@ export function usePeerMatch(
     setRoomCode('');
     setError(null);
     setOpponentInfo(null);
+    setOpponentCosmetics(EMPTY_CARD_COSMETICS);
     setLocalDeckInfo(null);
     setMatchState(null);
     setRemainingTurnSeconds(null);
@@ -860,6 +932,7 @@ export function usePeerMatch(
     roomCode,
     error,
     opponentInfo,
+    opponentCosmetics,
     localDeckInfo,
     matchState,
     completedReplay,

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { CardVisual } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
+import { useAltArt } from '@/src/context/AltArtContext';
 import {
   ActiveCardFlight,
   ActiveFormifyBurst,
@@ -40,6 +41,7 @@ import {
   DiscardZoneSlot,
 } from '@/src/components/play/CoreMeters';
 import { OnlineLobbyView } from '@/src/components/play/OnlineLobbyView';
+import { LeaveMatchConfirmModal } from '@/src/components/play/LeaveMatchConfirmModal';
 import {
   PlayActionReactionSlot,
   PlayCharacterSlot,
@@ -65,8 +67,10 @@ import {
   checkCardPlayCondition,
   getActionCardCost,
   getActiveEffects,
+  getCombatDamageValue,
   getEffectivePower,
   getOpponentId,
+  getRemainingDefense,
   hasSansFlash,
   isCharacterUnblockable,
   isCharacterUntargetableByOpponent,
@@ -95,6 +99,8 @@ import {
 } from '@/src/engine/types';
 import { DEFAULT_TURN_TIMER_SECONDS, usePeerMatch } from '@/src/p2p/usePeerMatch';
 import {
+  CardCosmeticsSnapshot,
+  EMPTY_CARD_COSMETICS,
   MAX_TURN_TIMER_SECONDS,
   MIN_TURN_TIMER_SECONDS,
   TURN_TIMER_STEP_SECONDS,
@@ -132,6 +138,8 @@ interface PlayViewProps {
   onRecordMatchResult: (result: MatchResultPayload) => void;
   onSaveReplay: (replay: CoreForgeReplay) => void;
   onWatchReplay: (replay: CoreForgeReplay) => void;
+  onMatchInProgressChange?: (inProgress: boolean) => void;
+  onRegisterExitMatch?: (fn: (() => void) | null) => void;
 }
 
 interface TargetingPrompt {
@@ -167,11 +175,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onRecordMatchResult,
   onSaveReplay,
   onWatchReplay,
+  onMatchInProgressChange,
+  onRegisterExitMatch,
 }) => {
+  const { localCosmetics } = useAltArt();
   const peer = usePeerMatch(
     preferences.defaultTurnTimerEnabled,
     preferences.defaultTurnTimerSeconds,
-    preferences.cpuSpeed
+    preferences.cpuSpeed,
+    localCosmetics
   );
   const lastConfiguredTimerRef = useRef<number>(
     sanitizeTurnTimerSeconds(preferences.defaultTurnTimerSeconds)
@@ -237,14 +249,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
   });
 
   // Q / Auto-Zoom & Sticky Left Card Info Panel state
-  const [hoveredCardId, setHoveredCardId] = useState<CardId | null>(null);
-  const [zoomedCardId, setZoomedCardId] = useState<CardId | null>(null);
+  const [hoveredCard, setHoveredCard] = useState<{
+    cardId: CardId;
+    ownerId?: PlayerId;
+  } | null>(null);
+  const [zoomedCardState, setZoomedCardState] = useState<{
+    cardId: CardId;
+    ownerId?: PlayerId;
+  } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const [cardInfoCollapsed, setCardInfoCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 900 : false
   );
   const [inspectedPanelCard, setInspectedPanelCard] = useState<{
     cardId: CardId;
+    ownerId?: PlayerId;
     source: string;
   } | null>(null);
   const seenBoardCardsRef = useRef<Map<string, CardId>>(new Map());
@@ -288,11 +307,50 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const gameState: GameState | null = isOnlineMatch ? peer.matchState : cpuGameState;
   const viewerId: PlayerId = isOnlineMatch ? peer.viewerId : 'player1';
   const opponentId: PlayerId = getOpponentId(viewerId);
+  const cosmeticsByPlayer = useMemo<Record<PlayerId, CardCosmeticsSnapshot>>(() => {
+    const oppCosmetics = isOnlineMatch ? peer.opponentCosmetics : EMPTY_CARD_COSMETICS;
+    return viewerId === 'player1'
+      ? { player1: localCosmetics, player2: oppCosmetics }
+      : { player1: oppCosmetics, player2: localCosmetics };
+  }, [viewerId, localCosmetics, isOnlineMatch, peer.opponentCosmetics]);
   const autoZoomOnHover = preferences.autoZoomOnHover;
   const onToggleAutoZoom = () =>
     onUpdatePreferences({ autoZoomOnHover: !preferences.autoZoomOnHover });
 
   const isMatchActive = Boolean(gameState);
+  const isMatchInProgress = Boolean(gameState && !gameState.winnerId);
+  const [confirmExitMatchOpen, setConfirmExitMatchOpen] = useState(false);
+  const exitMatchRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    onMatchInProgressChange?.(isMatchInProgress);
+    return () => {
+      onMatchInProgressChange?.(false);
+    };
+  }, [isMatchInProgress, onMatchInProgressChange]);
+
+  useEffect(() => {
+    onRegisterExitMatch?.(() => exitMatchRef.current());
+    return () => {
+      onRegisterExitMatch?.(null);
+    };
+  }, [onRegisterExitMatch]);
+
+  useEffect(() => {
+    if (!isMatchInProgress) {
+      setConfirmExitMatchOpen(false);
+      return;
+    }
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
+  }, [isMatchInProgress]);
+
   useEffect(() => {
     if (!isMatchActive) return;
 
@@ -653,6 +711,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           : `${gameState?.players[ev.playerId]?.name ?? 'Opponent'} played`;
       setInspectedPanelCard({
         cardId: ev.cardId,
+        ownerId: ev.playerId,
         source: actorLabel,
       });
     }
@@ -699,6 +758,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         : `${gameState?.players[resolving.playerId]?.name ?? 'Opponent'} played`;
     setInspectedPanelCard({
       cardId: resolving.cardId,
+      ownerId: resolving.playerId,
       source: actorLabel,
     });
   }, [gameState, gameState?.activeResolvingCard, viewerId]);
@@ -742,6 +802,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           : `${gameState.players[newlyVisible.ownerId]?.name ?? 'Opponent'} played`;
       setInspectedPanelCard({
         cardId: newlyVisible.cardId,
+        ownerId: newlyVisible.ownerId,
         source: actorLabel,
       });
     }
@@ -852,11 +913,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [isOnlineMatch, peer.completedReplay, onSaveReplay]);
 
   const handleHoverCard = useCallback(
-    (cardId: CardId | null) => {
+    (cardId: CardId | null, ownerId?: PlayerId) => {
       const safeId = cardId && cardId !== HIDDEN_CARD_ID ? cardId : null;
-      setHoveredCardId(safeId);
+      setHoveredCard(safeId ? { cardId: safeId, ownerId } : null);
       if (safeId && getCardById(safeId)) {
-        setInspectedPanelCard({ cardId: safeId, source: 'Hovered' });
+        setInspectedPanelCard({ cardId: safeId, ownerId, source: 'Hovered' });
       }
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
@@ -870,7 +931,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         !gameState?.pendingInteraction
       ) {
         hoverTimerRef.current = window.setTimeout(() => {
-          setZoomedCardId(safeId);
+          setZoomedCardState({ cardId: safeId, ownerId });
         }, preferences.autoZoomDelayMs);
       }
     },
@@ -893,18 +954,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
         return;
       }
       if (e.key.toLowerCase() === 'q') {
-        if (zoomedCardId) {
+        if (zoomedCardState) {
           e.preventDefault();
-          setZoomedCardId(null);
-        } else if (hoveredCardId) {
+          setZoomedCardState(null);
+        } else if (hoveredCard) {
           e.preventDefault();
-          setZoomedCardId(hoveredCardId);
+          setZoomedCardState(hoveredCard);
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [hoveredCardId, zoomedCardId]);
+  }, [hoveredCard, zoomedCardState]);
 
   const applyAndRecordCpuAction = useCallback((action: GameAction) => {
     const curr = cpuGameStateRef.current;
@@ -950,6 +1011,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
       startingPlayerId,
       seed,
       turnTimerSeconds,
+      playerCosmetics: {
+        player1: localCosmetics,
+        player2: EMPTY_CARD_COSMETICS,
+      },
     };
     cpuReplayRef.current = {
       setup: cleanSetup,
@@ -1511,23 +1576,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
 
     if (setCard.cardId === '072') {
-      let blueMarvelId: string | null = null;
-      const bmAttack = gameState.pendingAttack.find((a) => {
-        const found = a.blockerInstanceIds.find(
+      let bestPick: { blueMarvelId: string; attackerInstanceId: string; atkPow: number } | null =
+        null;
+      for (const a of gameState.pendingAttack) {
+        const bmId = a.blockerInstanceIds.find(
           (bid) => me.board.find((c) => c.instanceId === bid)?.cardId === '065'
         );
-        if (found) {
-          blueMarvelId = found;
-          return true;
+        if (!bmId) continue;
+        const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
+        const atkPow = atk ? getEffectivePower(gameState, atk) : 0;
+        if (!bestPick || atkPow > bestPick.atkPow) {
+          bestPick = { blueMarvelId: bmId, attackerInstanceId: a.attackerInstanceId, atkPow };
         }
-        return false;
-      });
-      if (!bmAttack || !blueMarvelId) return;
+      }
+      if (!bestPick) return;
       dispatch({
         type: 'ACTIVATE_REACTION',
         playerId: viewerId,
         instanceId: setCard.instanceId,
-        targetIds: [blueMarvelId, bmAttack.attackerInstanceId],
+        targetIds: [bestPick.blueMarvelId, bestPick.attackerInstanceId],
       });
       return;
     }
@@ -1790,12 +1857,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     });
   }, [selectedChar, gameState, viewerId, opponentId]);
 
-  const zoomedCard = zoomedCardId ? getCardById(zoomedCardId) ?? null : null;
+  const zoomedCard = zoomedCardState ? getCardById(zoomedCardState.cardId) ?? null : null;
 
   // =========================================================================
   // PRE-MATCH HUB: Switch between Play vs. CPU and Play Online (P2P)
   // =========================================================================
   if (!gameState) {
+    exitMatchRef.current = () => {};
     const hasOpenPeerSession =
       peer.status === 'creating' ||
       peer.status === 'waiting_for_guest' ||
@@ -1892,8 +1960,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
         <CardZoomModal
           card={zoomedCard}
+          cosmetics={
+            zoomedCardState?.ownerId
+              ? zoomedCardState.ownerId === opponentId
+                ? peer.opponentCosmetics
+                : localCosmetics
+              : undefined
+          }
           mode="play"
-          onClose={() => setZoomedCardId(null)}
+          onClose={() => setZoomedCardState(null)}
           quantityInDeck={0}
           isLeader={false}
           canAdd={false}
@@ -2182,6 +2257,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setCpuMatchConfig(null);
     }
   };
+  exitMatchRef.current = exitMatch;
 
   const opponentDeckLabel = isOnlineMatch
     ? peer.opponentInfo?.deckName ?? 'Opponent Deck'
@@ -2375,7 +2451,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         ? 'h-6 min-w-6 px-1.5 text-xs -top-2 -left-2'
         : 'h-[30px] min-w-[30px] px-1.5 text-[13px] -top-2.5 -left-2.5';
 
-  // Attacker index badges (#1, #2, ...) for clear multi-blocker assignments
+  // Attacker index badges (#1, #2, ...) and projected incoming damage for multi-blocker clarity
   const attackerNumberMap = new Map<string, number>();
   gameState.pendingAttack.forEach((entry, index) => {
     attackerNumberMap.set(entry.attackerInstanceId, index + 1);
@@ -2384,6 +2460,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
     (acc, a) => acc + a.blockerInstanceIds.length,
     0
   );
+  const projectedBlockDamageMap = new Map<string, number>();
+  {
+    const atkBoard = gameState.players[gameState.activePlayerId].board;
+    const defBoard = gameState.players[getOpponentId(gameState.activePlayerId)].board;
+    for (const entry of gameState.pendingAttack) {
+      if (entry.blockerInstanceIds.length === 0) continue;
+      const atkChar = atkBoard.find((c) => c.instanceId === entry.attackerInstanceId);
+      if (!atkChar) continue;
+      let remAtkDmg = entry.damageToBlockerPrevented ? 0 : getCombatDamageValue(gameState, atkChar);
+      const blks = entry.blockerInstanceIds
+        .map((bid) => defBoard.find((c) => c.instanceId === bid))
+        .filter((c): c is BoardCharacter => Boolean(c));
+      blks.forEach((blk, blkIdx) => {
+        if (remAtkDmg <= 0) return;
+        const alreadyProj = projectedBlockDamageMap.get(blk.instanceId) ?? 0;
+        const remDef = Math.max(0, getRemainingDefense(gameState, blk) - alreadyProj);
+        const isLast = blkIdx === blks.length - 1;
+        const taken = isLast ? remAtkDmg : Math.min(remAtkDmg, remDef);
+        projectedBlockDamageMap.set(blk.instanceId, alreadyProj + taken);
+        remAtkDmg -= taken;
+      });
+    }
+  }
 
   return (
     <MotionConfig reducedMotion={motionReducedPref}>
@@ -2394,9 +2493,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
       {/* Collapsible Left Card Info Panel (Sticky Hover + Most Recently Played Public Card) */}
       <BattleCardInfoPanel
         cardId={inspectedPanelCard?.cardId ?? null}
+        cosmetics={
+          inspectedPanelCard?.ownerId
+            ? cosmeticsByPlayer[inspectedPanelCard.ownerId]
+            : undefined
+        }
         collapsed={cardInfoCollapsed}
         onToggleCollapse={() => setCardInfoCollapsed((prev) => !prev)}
-        onZoomCard={(cid) => setZoomedCardId(cid)}
+        onZoomCard={(cid) =>
+          setZoomedCardState({ cardId: cid, ownerId: inspectedPanelCard?.ownerId })
+        }
       />
 
       {/* Right Main Battle Column: Top Bar + Playmat Arena + Hand Dock */}
@@ -2408,6 +2514,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         flights={cardFlights}
         formifyBursts={formifyBursts}
         speed={preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed}
+        cosmeticsByPlayer={cosmeticsByPlayer}
       />
 
       {/* Compact Match Top Bar: Opponent Hand + Controls */}
@@ -2564,7 +2671,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           <button
             type="button"
-            onClick={exitMatch}
+            onClick={() => {
+              if (isMatchInProgress) {
+                setConfirmExitMatchOpen(true);
+              } else {
+                exitMatch();
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs font-medium text-sky-200/80 hover:border-rose-400/60 hover:text-rose-200 whitespace-nowrap"
           >
             <Flag className="h-3.5 w-3.5" />
@@ -2684,7 +2797,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       : null
                   }
                   tone="cpu"
-                  onInspectCard={(cid) => setZoomedCardId(cid)}
+                  cosmetics={cosmeticsByPlayer[opponentId]}
+                  onInspectCard={(cid, oid) =>
+                    setZoomedCardState({ cardId: cid, ownerId: oid ?? opponentId })
+                  }
                   onHoverCard={handleHoverCard}
                 />
               </div>
@@ -2706,6 +2822,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div data-zone-anchor={`${opponentId}:discard`}>
               <DiscardZoneSlot
                 cards={opp.discardPile}
+                ownerId={opponentId}
+                cosmetics={cosmeticsByPlayer[opponentId]}
                 tone="cpu"
                 onOpen={() => setPileModal({ title: `${opp.name} Discard Pile`, ownerId: opponentId })}
                 onHoverCard={handleHoverCard}
@@ -2717,18 +2835,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
               const oppAttackEntry = char
                 ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
                 : undefined;
-              const oppBlockingEntry = char
-                ? gameState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
-                : undefined;
+              const oppBlockingEntries = char
+                ? gameState.pendingAttack.filter((a) =>
+                    a.blockerInstanceIds.includes(char.instanceId)
+                  )
+                : [];
               const isAttackingOppChar = Boolean(oppAttackEntry);
               const oppUnblockable = Boolean(
                 char && isAttackingOppChar && isCharacterUnblockable(gameState, char)
               );
               const canClickInBlock = Boolean(playerDefendingBlockers && isAttackingOppChar);
               const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
-              const blkNum = oppBlockingEntry
-                ? attackerNumberMap.get(oppBlockingEntry.attackerInstanceId)
-                : undefined;
+              const blkNums = oppBlockingEntries
+                .map((e) => attackerNumberMap.get(e.attackerInstanceId))
+                .filter((n): n is number => n !== undefined);
 
               return (
                 <div
@@ -2741,6 +2861,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     state={gameState}
                     ownerId={opponentId}
                     char={char}
+                    cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="cpu"
                     isLegalTarget={
                       isTarget ||
@@ -2749,7 +2870,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     isSelectedAttacker={Boolean(char && selectedAttackerForBlock === char.instanceId)}
                     attackBadgeNumber={atkNum}
                     blockerCount={oppAttackEntry?.blockerInstanceIds.length ?? 0}
-                    blockingBadgeNumber={blkNum}
+                    blockingBadgeNumbers={blkNums}
+                    projectedBlockDamage={
+                      char ? projectedBlockDamageMap.get(char.instanceId) : undefined
+                    }
                     canClick={isTarget || canClickInBlock}
                     hintLabel={
                       isTarget
@@ -2922,7 +3046,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {selectedBlockerToAssign
                       ? 'Click an enemy attacker to assign this blocker'
                       : selectedAttackerForBlock
-                        ? `Blocking Atk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: click ready defenders`
+                        ? `Blocking Atk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: click defenders (can block multiple)`
                         : 'Select an enemy attacker to block'}
                   </span>
                   {gameState.pendingAttack.length > 1 && (
@@ -3120,14 +3244,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
               const attackerUnblockable = selectedAtkObj
                 ? isCharacterUnblockable(gameState, selectedAtkObj)
                 : false;
-              const currentBlockedEntry = char
-                ? gameState.pendingAttack.find((a) => a.blockerInstanceIds.includes(char.instanceId))
-                : undefined;
-              const isAlreadyBlocking = Boolean(currentBlockedEntry);
+              const blockedEntries = char
+                ? gameState.pendingAttack.filter((a) =>
+                    a.blockerInstanceIds.includes(char.instanceId)
+                  )
+                : [];
+              const isAlreadyBlocking = blockedEntries.length > 0;
               const isBlockingSelectedAttacker = Boolean(
-                currentBlockedEntry &&
-                  selectedAttackerForBlock &&
-                  currentBlockedEntry.attackerInstanceId === selectedAttackerForBlock
+                selectedAttackerForBlock &&
+                  blockedEntries.some((a) => a.attackerInstanceId === selectedAttackerForBlock)
               );
               const isEligibleBlocker = Boolean(
                 char &&
@@ -3140,9 +3265,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
               const isPickedBlocker = Boolean(char && selectedBlockerToAssign === char.instanceId);
 
               const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
-              const blkNum = currentBlockedEntry
-                ? attackerNumberMap.get(currentBlockedEntry.attackerInstanceId)
-                : undefined;
+              const blkNums = blockedEntries
+                .map((e) => attackerNumberMap.get(e.attackerInstanceId))
+                .filter((n): n is number => n !== undefined);
               const selectedAtkNum = selectedAttackerForBlock
                 ? attackerNumberMap.get(selectedAttackerForBlock)
                 : undefined;
@@ -3183,9 +3308,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     : isPickedBlocker
                       ? 'Pick Atk'
                       : isBlockingSelectedAttacker
-                        ? 'Unblock'
+                        ? gameState.pendingAttack.length > 1 && selectedAtkNum
+                          ? `Unblock #${selectedAtkNum}`
+                          : 'Unblock'
                         : isAlreadyBlocking && canAssignToSelectedAttacker
-                          ? `Move → #${selectedAtkNum ?? ''}`
+                          ? `+ Block #${selectedAtkNum ?? ''}`
                           : isAlreadyBlocking
                             ? 'Unblock'
                             : canAssignToSelectedAttacker
@@ -3205,6 +3332,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     state={gameState}
                     ownerId={viewerId}
                     char={char}
+                    cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="player"
                     isLegalTarget={isTarget}
                     isSelectedAttacker={isAlreadyAttacking}
@@ -3216,7 +3344,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     )}
                     attackBadgeNumber={atkNum}
                     blockerCount={myAttackEntry?.blockerInstanceIds.length ?? 0}
-                    blockingBadgeNumber={blkNum}
+                    blockingBadgeNumbers={blkNums}
+                    projectedBlockDamage={
+                      char ? projectedBlockDamageMap.get(char.instanceId) : undefined
+                    }
                     canClick={canClick}
                     hintLabel={hint}
                     canPlaceHere={canPlaceCharacterInEmptySlot}
@@ -3247,16 +3378,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
                                   })
                               : playerDefendingBlockers && (isEligibleBlocker || isAlreadyBlocking)
                                 ? () => {
-                                    if (isBlockingSelectedAttacker) {
-                                      // Clicking a blocker already guarding the selected attacker toggles it off
+                                    if (isBlockingSelectedAttacker && selectedAttackerForBlock) {
+                                      // Clicking a blocker already guarding the selected attacker unblocks only that attacker
                                       dispatch({
                                         type: 'UNDECLARE_BLOCKER',
                                         playerId: viewerId,
+                                        attackerInstanceId: selectedAttackerForBlock,
                                         blockerInstanceId: char.instanceId,
                                       });
                                       setSelectedBlockerToAssign(null);
                                     } else if (canAssignToSelectedAttacker && selectedAttackerForBlock) {
-                                      // Assign or move this blocker onto the selected attacker, then auto-cycle to next unblocked attacker
+                                      // Assign this blocker onto the selected attacker (retaining existing blocks on other attackers),
+                                      // then auto-cycle to the next unblocked attacker
                                       const targetAtkId = selectedAttackerForBlock;
                                       dispatch({
                                         type: 'DECLARE_BLOCKER',
@@ -3301,6 +3434,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div data-zone-anchor={`${viewerId}:discard`}>
               <DiscardZoneSlot
                 cards={me.discardPile}
+                ownerId={viewerId}
+                cosmetics={cosmeticsByPlayer[viewerId]}
                 tone="player"
                 hasFallenKyrieReady={canActivateKyrieInDiscard}
                 onOpen={() => setPileModal({ title: 'Your Discard Pile', ownerId: viewerId })}
@@ -3339,6 +3474,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       : null
                   }
                   tone="player"
+                  cosmetics={cosmeticsByPlayer[viewerId]}
                   canPlaceHere={canPlaceInEmptySetSlot}
                   placeLabel={
                     resolvedSetPlacementAction === 'SET'
@@ -3352,7 +3488,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   onPlaceHere={() => placeIntoSetSlot(idx)}
                   onDropCard={() => placeIntoSetSlot(idx)}
                   onActivate={handleActivateReaction}
-                  onInspectCard={(cid) => setZoomedCardId(cid)}
+                  onInspectCard={(cid, oid) =>
+                    setZoomedCardState({ cardId: cid, ownerId: oid ?? viewerId })
+                  }
                   onHoverCard={handleHoverCard}
                 />
               </div>
@@ -3483,7 +3621,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => setZoomedCardId(card.id)}
+                      onClick={() => setZoomedCardState({ cardId: card.id, ownerId: viewerId })}
                       className="rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs text-sky-200 hover:text-white"
                     >
                       Inspect
@@ -3620,10 +3758,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                               setHandPlaceIntent('DEFAULT');
                               setSelectedHandIdx(isSelected ? null : idx);
                               if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
-                                setInspectedPanelCard({ cardId: cid, source: 'Selected' });
+                                setInspectedPanelCard({
+                                  cardId: cid,
+                                  ownerId: viewerId,
+                                  source: 'Selected',
+                                });
                               }
                             }}
-                            onMouseEnter={() => handleHoverCard(cid)}
+                            onMouseEnter={() => handleHoverCard(cid, viewerId)}
                             onMouseLeave={() => handleHoverCard(null)}
                             style={{ width: `${handCardWidthPx}px` }}
                             className={`relative shrink-0 rounded-lg transition-shadow duration-150 focus-visible:outline-2 focus-visible:outline-sky-400 ${
@@ -3638,7 +3780,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
                                       : 'opacity-70 hover:opacity-100'
                             }`}
                           >
-                            <CardVisual card={card} size="md" dimmed={locked} />
+                            <CardVisual
+                              card={card}
+                              size="md"
+                              dimmed={locked}
+                              cosmetics={localCosmetics}
+                            />
                             {preferences.showHandCostBubble && (
                               <span
                                 aria-label={`Cost ${costBubbleLabel}`}
@@ -3675,6 +3822,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         <PendingInteractionModal
           state={gameState}
           interaction={gameState.pendingInteraction}
+          cosmeticsByPlayer={cosmeticsByPlayer}
           onDispatch={dispatch}
           onHoverCard={handleHoverCard}
         />
@@ -3683,6 +3831,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       {needsHandLimitDiscard && !gameState.pendingInteraction && (
         <HandLimitDiscardModal
           hand={me.hand}
+          ownerId={viewerId}
+          cosmetics={localCosmetics}
           onConfirm={(cardIds) =>
             dispatch({
               type: 'DISCARD_FOR_HAND_LIMIT',
@@ -3698,6 +3848,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         <CardPlayOptionModal
           state={gameState}
           playerId={viewerId}
+          cosmetics={localCosmetics}
           request={cardModalRequest}
           onCancel={() => {
             pendingActionSlotRef.current = undefined;
@@ -3741,6 +3892,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
         <PileInspectorModal
           title={pileModal.title}
           cardIds={gameState.players[pileModal.ownerId].discardPile}
+          ownerId={pileModal.ownerId}
+          cosmetics={cosmeticsByPlayer[pileModal.ownerId]}
           canActivateKyrie={pileModal.ownerId === viewerId && canActivateKyrieInDiscard}
           onActivateKyrie={() => {
             setPileModal(null);
@@ -3848,14 +4001,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       <CardZoomModal
         card={zoomedCard}
+        cosmetics={
+          zoomedCardState?.ownerId
+            ? cosmeticsByPlayer[zoomedCardState.ownerId]
+            : localCosmetics
+        }
         mode="play"
-        onClose={() => setZoomedCardId(null)}
+        onClose={() => setZoomedCardState(null)}
         quantityInDeck={0}
         isLeader={false}
         canAdd={false}
         onAdd={() => {}}
         onRemove={() => {}}
         onSetLeader={() => {}}
+      />
+
+      <LeaveMatchConfirmModal
+        isOpen={confirmExitMatchOpen}
+        onCancel={() => setConfirmExitMatchOpen(false)}
+        onConfirm={() => {
+          setConfirmExitMatchOpen(false);
+          exitMatch();
+        }}
       />
     </div>
     </MotionConfig>

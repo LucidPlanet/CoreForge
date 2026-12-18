@@ -97,11 +97,12 @@ function canGuaranteedLethal(
     }
   }
 
-  // Worst case: opponent blocks the highest-damage blockable attackers one-for-one
-  blockableDamages.sort((a, b) => b - a);
-  const unblockedSum = blockableDamages
-    .slice(oppReadyBlockers.length)
-    .reduce((sum, d) => sum + d, 0);
+  // A single ready blocker can block all blockable attackers simultaneously,
+  // so blockable attackers only guarantee Core damage when opponent has 0 ready blockers.
+  const unblockedSum =
+    oppReadyBlockers.length === 0
+      ? blockableDamages.reduce((sum, d) => sum + d, 0)
+      : 0;
 
   return unblockableDmg + unblockedSum >= opp.coreHealth;
 }
@@ -483,20 +484,24 @@ function chooseResponseWindowAction(
       }
     }
     if (sc.cardId === '072') {
-      const bmPair = state.pendingAttack.find((a) =>
-        a.blockerInstanceIds.some(
+      let bestPair: { attackerInstanceId: string; bmId: string; atkPow: number } | null = null;
+      for (const a of state.pendingAttack) {
+        const bmId = a.blockerInstanceIds.find(
           (bid) => cpu.board.find((c) => c.instanceId === bid)?.cardId === '065'
-        )
-      );
-      const bmId = bmPair?.blockerInstanceIds.find(
-        (bid) => cpu.board.find((c) => c.instanceId === bid)?.cardId === '065'
-      );
-      if (bmPair && bmId) {
+        );
+        if (!bmId) continue;
+        const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
+        const atkPow = atk ? getEffectivePower(state, atk) : 0;
+        if (!bestPair || atkPow > bestPair.atkPow) {
+          bestPair = { attackerInstanceId: a.attackerInstanceId, bmId, atkPow };
+        }
+      }
+      if (bestPair) {
         return {
           type: 'ACTIVATE_REACTION',
           playerId: cpuPlayerId,
           instanceId: sc.instanceId,
-          targetIds: [bmId, bmPair.attackerInstanceId],
+          targetIds: [bestPair.bmId, bestPair.attackerInstanceId],
         };
       }
     }
@@ -1380,17 +1385,40 @@ export function chooseCpuAction(
       return { type: 'CONFIRM_BLOCKERS', playerId: cpuPlayerId };
     }
 
+    const projectedDamageByBlocker = new Map<string, number>();
+    for (const a of state.pendingAttack) {
+      if (a.blockerInstanceIds.length === 0) continue;
+      const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
+      if (!atk) continue;
+      let remAtkDmg = a.damageToBlockerPrevented ? 0 : getCombatDamageValue(state, atk);
+      const blks = a.blockerInstanceIds
+        .map((bid) => cpu.board.find((c) => c.instanceId === bid))
+        .filter((c): c is BoardCharacter => Boolean(c));
+      blks.forEach((blk, idx) => {
+        if (remAtkDmg <= 0) return;
+        const alreadyProj = projectedDamageByBlocker.get(blk.instanceId) ?? 0;
+        const remDef = Math.max(0, getRemainingDefense(state, blk) - alreadyProj);
+        const isLast = idx === blks.length - 1;
+        const taken = isLast ? remAtkDmg : Math.min(remAtkDmg, remDef);
+        projectedDamageByBlocker.set(blk.instanceId, alreadyProj + taken);
+        remAtkDmg -= taken;
+      });
+    }
+    const getEffectiveBlockRemDef = (b: BoardCharacter) =>
+      Math.max(0, getRemainingDefense(state, b) - (projectedDamageByBlocker.get(b.instanceId) ?? 0));
+
     for (const { entry, attacker } of unblockedAttacks) {
       const atkDmg = getCombatDamageValue(state, attacker);
       const atkDef = getRemainingDefense(state, attacker);
       const available = readyBlockers.filter((b) => !assignedBlockers.has(b.instanceId));
-      if (available.length === 0) break;
+      const alreadyAssigned = readyBlockers.filter((b) => assignedBlockers.has(b.instanceId));
+      if (readyBlockers.length === 0) break;
 
-      // 1. Prefer a blocker that survives AND kills attacker
+      // 1. Prefer an unassigned blocker that survives AND kills attacker
       const dominant = available
         .filter(
           (b) =>
-            getRemainingDefense(state, b) > atkDmg && getCombatDamageValue(state, b) >= atkDef
+            getEffectiveBlockRemDef(b) > atkDmg && getCombatDamageValue(state, b) >= atkDef
         )
         .sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0];
       if (dominant) {
@@ -1402,9 +1430,25 @@ export function chooseCpuAction(
         };
       }
 
-      // 2. Prefer a blocker that survives cleanly
+      // 1b. Reuse an already-assigned high-defense blocker that STILL survives AND kills attacker
+      const multiDominant = alreadyAssigned
+        .filter(
+          (b) =>
+            getEffectiveBlockRemDef(b) > atkDmg && getCombatDamageValue(state, b) >= atkDef
+        )
+        .sort((a, b) => getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a))[0];
+      if (multiDominant) {
+        return {
+          type: 'DECLARE_BLOCKER',
+          playerId: cpuPlayerId,
+          attackerInstanceId: entry.attackerInstanceId,
+          blockerInstanceId: multiDominant.instanceId,
+        };
+      }
+
+      // 2. Prefer an unassigned blocker that survives cleanly
       const survivor = available
-        .filter((b) => getRemainingDefense(state, b) > atkDmg)
+        .filter((b) => getEffectiveBlockRemDef(b) > atkDmg)
         .sort((a, b) =>
           difficulty === 'hard'
             ? getCombatDamageValue(state, b) - getCombatDamageValue(state, a)
@@ -1416,6 +1460,19 @@ export function chooseCpuAction(
           playerId: cpuPlayerId,
           attackerInstanceId: entry.attackerInstanceId,
           blockerInstanceId: survivor.instanceId,
+        };
+      }
+
+      // 2b. Multi-block with an already-assigned blocker that STILL has enough defense to soak and survive
+      const multiSurvivor = alreadyAssigned
+        .filter((b) => getEffectiveBlockRemDef(b) > atkDmg)
+        .sort((a, b) => getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a))[0];
+      if (multiSurvivor && atkDmg >= 1) {
+        return {
+          type: 'DECLARE_BLOCKER',
+          playerId: cpuPlayerId,
+          attackerInstanceId: entry.attackerInstanceId,
+          blockerInstanceId: multiSurvivor.instanceId,
         };
       }
 
@@ -1471,6 +1528,23 @@ export function chooseCpuAction(
             playerId: cpuPlayerId,
             attackerInstanceId: entry.attackerInstanceId,
             blockerInstanceId: chump.instanceId,
+          };
+        }
+      }
+
+      // 4b. Emergency lethal soak: multi-block with any ready blocker to survive lethal Core damage
+      if (incomingUnblockedDamage >= cpu.coreHealth && alreadyAssigned.length > 0) {
+        const lethalSoak = [...alreadyAssigned].sort((a, b) => {
+          const defDiff = getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a);
+          if (defDiff !== 0) return defDiff;
+          return scoreThreat(state, a) - scoreThreat(state, b);
+        })[0];
+        if (lethalSoak) {
+          return {
+            type: 'DECLARE_BLOCKER',
+            playerId: cpuPlayerId,
+            attackerInstanceId: entry.attackerInstanceId,
+            blockerInstanceId: lethalSoak.instanceId,
           };
         }
       }
@@ -1612,6 +1686,15 @@ export function chooseCpuAction(
       return { type: 'CONFIRM_ATTACKERS', playerId: cpuPlayerId };
     }
 
+    const totalOppBlockerDef = oppReadyBlockers.reduce(
+      (s, b) => s + getRemainingDefense(state, b),
+      0
+    );
+    const committedAtkPower = state.pendingAttack.reduce((sum, a) => {
+      const ch = cpu.board.find((c) => c.instanceId === a.attackerInstanceId);
+      return sum + (ch ? getCombatDamageValue(state, ch) : 0);
+    }, 0);
+
     if (difficulty === 'hard') {
       const nonTrapped = readyAttackers
         .filter((a) => !a.trappedByFalseMercy)
@@ -1635,6 +1718,9 @@ export function chooseCpuAction(
           !state.pendingAttack.some((a) => a.attackerInstanceId === c.instanceId)
       ).length;
       const inCrackbackDanger = oppBoardPower >= cpu.coreHealth && opp.board.length > 0;
+      const totalSwarmPower =
+        committedAtkPower +
+        nonTrapped.reduce((sum, a) => sum + getCombatDamageValue(state, a), 0);
 
       const smartAttackers = nonTrapped.filter((atk) => {
         // Reserve at least 1 blocker if opponent has lethal crackback on board
@@ -1654,7 +1740,12 @@ export function chooseCpuAction(
           );
           if (biggestThreat >= scoreThreat(state, atk) - 1) return true;
         }
-        if (nonTrapped.length + state.pendingAttack.length > oppReadyBlockers.length) return true;
+        if (
+          nonTrapped.length + state.pendingAttack.length > oppReadyBlockers.length &&
+          totalSwarmPower >= totalOppBlockerDef
+        ) {
+          return true;
+        }
         return false;
       });
 
@@ -1669,16 +1760,27 @@ export function chooseCpuAction(
       return { type: 'CONFIRM_ATTACKERS', playerId: cpuPlayerId };
     }
 
+    const totalMediumSwarmPower =
+      committedAtkPower +
+      readyAttackers
+        .filter((a) => !a.trappedByFalseMercy)
+        .reduce((sum, a) => sum + getCombatDamageValue(state, a), 0);
+
     const safeAttackers = readyAttackers.filter((atk) => {
       if (atk.trappedByFalseMercy) return false;
       if (isCharacterUnblockable(state, atk)) return true;
       if (oppReadyBlockers.length === 0) return true;
       const atkDmg = getCombatDamageValue(state, atk);
       const atkDef = getRemainingDefense(state, atk);
-      // Attack if we survive the biggest blocker or can kill any blocker or overwhelm blocker count
+      // Attack if we survive the biggest blocker, can kill any blocker, or can punch through total blocker defense
       if (atkDef > maxOppBlockerPow) return true;
       if (atkDmg >= maxOppBlockerDef) return true;
-      if (readyAttackers.length + state.pendingAttack.length > oppReadyBlockers.length) return true;
+      if (
+        readyAttackers.length + state.pendingAttack.length > oppReadyBlockers.length &&
+        totalMediumSwarmPower > maxOppBlockerDef
+      ) {
+        return true;
+      }
       return false;
     });
 

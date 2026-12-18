@@ -16,7 +16,7 @@ import {
 import { useAltArt } from '@/src/context/AltArtContext';
 import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
 import { CardDefinition, CardType, CharacterClass } from '@/src/engine/types';
-import type { FoilType } from '@/src/utils/preferencesStorage';
+import type { CardCosmeticsSnapshot, FoilType } from '@/src/utils/preferencesStorage';
 
 export function ClassIcon({
   characterClass,
@@ -73,6 +73,7 @@ interface CardVisualProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'zoom';
   artVariant?: 'auto' | 'standard' | 'alt';
   foilVariant?: 'auto' | 'none' | FoilType;
+  cosmetics?: CardCosmeticsSnapshot | null;
   className?: string;
 }
 
@@ -118,6 +119,7 @@ export const CardVisual: React.FC<CardVisualProps> = ({
   size = 'md',
   artVariant = 'auto',
   foilVariant = 'auto',
+  cosmetics,
   className = '',
 }) => {
   const { isAltArtEnabled, getCardFoil } = useAltArt();
@@ -126,13 +128,17 @@ export const CardVisual: React.FC<CardVisualProps> = ({
       ? true
       : artVariant === 'standard'
         ? false
-        : isAltArtEnabled(card.id);
+        : cosmetics !== undefined
+          ? Boolean(cosmetics?.altArtCards[card.id])
+          : isAltArtEnabled(card.id);
   const imageSrc = faceDown ? CARD_BACK_IMAGE_URL : getCardImageUrl(card.id, useAlt);
   const activeFoil: FoilType | null =
     faceDown || foilVariant === 'none'
       ? null
       : foilVariant === 'auto'
-        ? getCardFoil(card.id)
+        ? cosmetics !== undefined
+          ? cosmetics?.foilCards[card.id] ?? null
+          : getCardFoil(card.id)
         : foilVariant;
 
   const [imageFailed, setImageFailed] = useState(false);

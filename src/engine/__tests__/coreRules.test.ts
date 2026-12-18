@@ -39,10 +39,12 @@ import {
 } from '@/src/utils/backupSerialization';
 import {
   DEFAULT_USER_PREFERENCES,
+  EMPTY_CARD_COSMETICS,
   FOIL_QUOTAS,
   FOIL_UNLOCK_WINS,
   countFoilUsage,
   isFoilTierUnlocked,
+  sanitizeCardCosmeticsSnapshot,
   sanitizeFoilCards,
   sanitizePreferences,
 } from '@/src/utils/preferencesStorage';
@@ -1020,9 +1022,9 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(parseAndValidateBackup(JSON.stringify({ format: 'wrong', version: 1 })).ok).toBe(false);
   });
 
-  it('supports multiple defenders blocking the same attacker, reassignment, and UNDECLARE_BLOCKER', () => {
+  it('supports multiple defenders blocking the same attacker, multi-attacker blocking, and scoped UNDECLARE_BLOCKER', () => {
     let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 314 });
-    // P1 attacks with Toji (042: 4 Power / 4 Defense) and Jean (051: 1 Power / 2 Defense)
+    // P1 attacks with Toji (042: 4 Power / 4 Defense) and Jean (051: 2 Power / 1 Defense)
     const atk1 = createBoardCharacterFromCard(state, '042', 'player1', 'player1');
     state = atk1.state;
     const atk2 = createBoardCharacterFromCard(state, '051', 'player1', 'player1');
@@ -1068,7 +1070,7 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
     expect(state.phase).toBe('COMBAT_DECLARE_BLOCKERS');
 
-    // Assign blk1 to atk2 first, then move it to atk1 and add blk2 to atk1 as well
+    // Assign blk1 to atk2 AND also to atk1 simultaneously (multi-blocking), then remove only atk2 via scoped UNDECLARE_BLOCKER
     state = applyAction(state, {
       type: 'DECLARE_BLOCKER',
       playerId: 'player2',
@@ -1081,6 +1083,15 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       type: 'DECLARE_BLOCKER',
       playerId: 'player2',
       attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk1.character.instanceId,
+    });
+    expect(state.pendingAttack[1].blockerInstanceIds).toEqual([blk1.character.instanceId]);
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([blk1.character.instanceId]);
+
+    state = applyAction(state, {
+      type: 'UNDECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
       blockerInstanceId: blk1.character.instanceId,
     });
     expect(state.pendingAttack[1].blockerInstanceIds).toEqual([]);
@@ -2312,5 +2323,350 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
 
     expect(isFoilTierUnlocked('radiant', 24)).toBe(false);
     expect(isFoilTierUnlocked('radiant', 25)).toBe(true);
+  });
+
+  it('sanitizes owner CardCosmeticsSnapshot without viewer win gating and round-trips playerCosmetics in replays', () => {
+    const sanitized = sanitizeCardCosmeticsSnapshot({
+      altArtCards: { '002': true, '044': false, '077': 'yes' },
+      foilCards: {
+        '001': 'radiant',
+        '002': 'radiant',
+        '003': 'radiant',
+        '010': 'prismatic',
+        '099': 'bogus',
+      },
+    });
+    expect(sanitized.altArtCards).toEqual({ '002': true });
+    expect(sanitized.foilCards).toEqual({
+      '001': 'radiant',
+      '002': 'radiant',
+      '010': 'prismatic',
+    });
+    expect(sanitizeCardCosmeticsSnapshot(null)).toEqual(EMPTY_CARD_COSMETICS);
+
+    const p1Deck = PRESET_DECKS[0];
+    const p2Deck = PRESET_DECKS[1];
+    const p1Cosmetics = sanitizeCardCosmeticsSnapshot({
+      altArtCards: { '002': true },
+      foilCards: { '001': 'silver' },
+    });
+    const p2Cosmetics = sanitizeCardCosmeticsSnapshot({
+      altArtCards: { '044': true },
+      foilCards: { '044': 'radiant', '056': 'holographic' },
+    });
+    const baseState = createGameState(p1Deck, p2Deck, { seed: 4242 });
+    const replayWithCosmetics = buildReplayFromSession({
+      id: 'rep_cosmetics_test',
+      mode: 'online',
+      viewerPerspective: 'player1',
+      setup: {
+        player1Deck: p1Deck,
+        player2Deck: p2Deck,
+        player1Name: 'Host',
+        player2Name: 'Guest',
+        startingPlayerId: 'player1',
+        seed: 4242,
+        turnTimerSeconds: 90,
+        playerCosmetics: {
+          player1: p1Cosmetics,
+          player2: p2Cosmetics,
+        },
+      },
+      actions: [],
+      finalState: baseState,
+      durationSeconds: 15,
+    });
+
+    const parsedWith = parseAndValidateReplay(serializeReplayJson(replayWithCosmetics));
+    expect(parsedWith.ok).toBe(true);
+    if (parsedWith.ok) {
+      expect(parsedWith.replay.setup.playerCosmetics).toEqual({
+        player1: p1Cosmetics,
+        player2: p2Cosmetics,
+      });
+    }
+
+    // Backward compatibility: older replays without setup.playerCosmetics still parse cleanly
+    const legacyReplay = {
+      ...replayWithCosmetics,
+      setup: {
+        ...replayWithCosmetics.setup,
+        playerCosmetics: undefined,
+      },
+    };
+    const parsedLegacy = parseAndValidateReplay(JSON.stringify(legacyReplay));
+    expect(parsedLegacy.ok).toBe(true);
+    if (parsedLegacy.ok) {
+      expect(parsedLegacy.replay.setup.playerCosmetics).toBeUndefined();
+    }
+  });
+
+  it('lets a 5-Defense defender block two 2-Power attackers simultaneously and survive with 1 Defense', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 707 });
+    // P1 attacks with Chloe Price (015: 2/2) and Misa Amane (024: 2/2)
+    const atk1 = createBoardCharacterFromCard(state, '015', 'player1', 'player1');
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '024', 'player1', 'player1');
+    state = atk2.state;
+    // P2 defends with Blue Marvel (065: 2/5)
+    const blk = createBoardCharacterFromCard(state, '065', 'player2', 'player2');
+    state = blk.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [blk.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    expect(state.phase).toBe('COMBAT_DECLARE_BLOCKERS');
+
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+
+    expect(state.pendingAttack[0].blockerInstanceIds).toEqual([blk.character.instanceId]);
+    expect(state.pendingAttack[1].blockerInstanceIds).toEqual([blk.character.instanceId]);
+
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+
+    // Blue Marvel (2/5) soaked both 2-Power hits (4 total dmg), survives with 1 Defense,
+    // defeats both 2/2 attackers, and P2 takes 0 Core Health damage.
+    const survivingBlk = state.players.player2.board.find(
+      (c) => c.instanceId === blk.character.instanceId
+    );
+    expect(survivingBlk).toBeDefined();
+    expect(getRemainingDefense(state, survivingBlk!)).toBe(1);
+    expect(state.players.player1.board).toHaveLength(0);
+    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
+  });
+
+  it('deals simultaneous combat damage to all attackers blocked by a multi-blocker even if defeated by an earlier attacker', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 808 });
+    // P1 attacks with Apocalypse (067: 5/4) and Erica Slaughter (056: 2/3)
+    const atk1 = createBoardCharacterFromCard(state, '067', 'player1', 'player1');
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '056', 'player1', 'player1');
+    state = atk2.state;
+    // P2 defends with boosted Blue Marvel (4 Power / 5 Defense) blocking BOTH
+    const blk = createBoardCharacterFromCard(state, '065', 'player2', 'player2');
+    state = blk.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [{ ...blk.character, tempPowerMod: 2 }],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+
+    // Even though atk1 (5/4) defeated the 4/5 blocker in Pair 1, Pair 2 (2/3) is also blocked
+    // and takes the blocker's 4 simultaneous combat damage, defeating atk2 as well.
+    expect(state.players.player2.board).toHaveLength(0);
+    expect(state.players.player1.board.some((c) => c.instanceId === atk1.character.instanceId)).toBe(false);
+    expect(state.players.player1.board.some((c) => c.instanceId === atk2.character.instanceId)).toBe(false);
+    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
+  });
+
+  it('queues Undyne search once when one Undyne blocks multiple attackers and CPU uses multi-blocking cleanly', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 909 });
+    const atk1 = createBoardCharacterFromCard(state, '015', 'player1', 'player1');
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '024', 'player1', 'player1');
+    state = atk2.state;
+    // P2 has Undyne (076: 4/3) and Blue Marvel (065: 2/5)
+    const undyne = createBoardCharacterFromCard(state, '076', 'player2', 'player2');
+    state = undyne.state;
+    const blueMarvel = createBoardCharacterFromCard(state, '065', 'player2', 'player2');
+    state = blueMarvel.state;
+
+    // Part A: Undyne blocks both 2/2 attackers -> queues exactly 1 Undyne search
+    let undyneState: GameState = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [undyne.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+    undyneState = applyAction(undyneState, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    undyneState = applyAction(undyneState, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    undyneState = applyAction(undyneState, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    undyneState = applyAction(undyneState, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: undyne.character.instanceId,
+    });
+    undyneState = applyAction(undyneState, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: undyne.character.instanceId,
+    });
+    undyneState = applyAction(undyneState, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    expect(undyneState.players.player2.pendingUndyneSearchCount).toBe(1);
+
+    // Part B: Medium/Hard CPU with only 2/5 Blue Marvel vs two 2/2 attackers multi-blocks both
+    let cpuState: GameState = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [blueMarvel.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+    cpuState = applyAction(cpuState, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    cpuState = applyAction(cpuState, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    cpuState = applyAction(cpuState, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+
+    const firstBlock = chooseCpuAction(cpuState, 'player2', 'hard');
+    expect(firstBlock?.type).toBe('DECLARE_BLOCKER');
+    cpuState = applyAction(cpuState, firstBlock!);
+
+    const secondBlock = chooseCpuAction(cpuState, 'player2', 'hard');
+    expect(secondBlock).toEqual({
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blueMarvel.character.instanceId,
+    });
+    cpuState = applyAction(cpuState, secondBlock!);
+
+    const confirm = chooseCpuAction(cpuState, 'player2', 'hard');
+    expect(confirm?.type).toBe('CONFIRM_BLOCKERS');
+    cpuState = applyAction(cpuState, confirm!);
+
+    const survivingCpuBm = cpuState.players.player2.board.find(
+      (c) => c.instanceId === blueMarvel.character.instanceId
+    );
+    expect(survivingCpuBm).toBeDefined();
+    expect(getRemainingDefense(cpuState, survivingCpuBm!)).toBe(1);
+    expect(cpuState.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
   });
 });

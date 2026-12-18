@@ -4,9 +4,11 @@ import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { getCardById, getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
 import { HIDDEN_CARD_ID } from '@/src/engine/sanitize';
 import { CardId } from '@/src/engine/types';
+import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface BattleCardInfoPanelProps {
   cardId: CardId | null;
+  cosmetics?: CardCosmeticsSnapshot | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onZoomCard: (cardId: CardId) => void;
@@ -14,6 +16,7 @@ interface BattleCardInfoPanelProps {
 
 export const BattleCardInfoPanel: React.FC<BattleCardInfoPanelProps> = ({
   cardId,
+  cosmetics,
   collapsed,
   onToggleCollapse,
   onZoomCard,
@@ -91,7 +94,7 @@ export const BattleCardInfoPanel: React.FC<BattleCardInfoPanelProps> = ({
               style={{ width: 'min(100cqw, calc(100cqh * 5 / 7))' }}
               className="group relative shrink-0 cursor-pointer rounded-lg ring-1 ring-white/10 transition-shadow hover:ring-2 hover:ring-sky-400/80 focus-visible:outline-2 focus-visible:outline-sky-400"
             >
-              <CardVisual card={card} size="md" />
+              <CardVisual card={card} size="md" cosmetics={cosmetics} />
               <span className="pointer-events-none absolute right-1.5 top-1.5 inline-flex items-center gap-1 rounded-md border border-sky-400/50 bg-[#041520]/90 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 opacity-0 shadow transition-opacity group-hover:opacity-100">
                 <ZoomIn className="h-3 w-3" />
                 Zoom

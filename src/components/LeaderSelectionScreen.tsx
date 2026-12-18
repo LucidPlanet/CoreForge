@@ -123,15 +123,11 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
       <div className="rounded-xl border border-[#16425b] bg-[#082233] p-5 sm:p-6">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
-            <div className="flex items-center gap-2 text-xs font-semibold tracking-wide text-sky-300 uppercase">
-              <Crown className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Step 1 of 2 · Deck Leader Selection</span>
-            </div>
-            <h1 className="mt-1.5 text-2xl font-bold text-white sm:text-3xl">
+            <h1 className="text-2xl font-bold text-white sm:text-3xl">
               Choose Your Deck Leader
             </h1>
             <p className="mt-1.5 text-sm leading-relaxed text-sky-100/80">
-              Select any Core Character or Character Form to lead your deck. One copy of your Leader is placed into your 30-card deck automatically, and its <strong className="text-white">Series</strong> &amp; <strong className="text-white">Class</strong> set your deckbuilding rules.
+              Select any character to lead your deck. It&apos;s Series &amp; Class set your deckbuilding rules.
             </p>
           </div>
 

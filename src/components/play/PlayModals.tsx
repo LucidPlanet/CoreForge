@@ -34,7 +34,9 @@ import {
   PlayerId,
 } from '@/src/engine/types';
 import {
+  CardCosmeticsSnapshot,
   CpuDifficulty,
+  EMPTY_CARD_COSMETICS,
   MAX_TURN_TIMER_SECONDS,
   MIN_TURN_TIMER_SECONDS,
   TURN_TIMER_STEP_SECONDS,
@@ -272,7 +274,13 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
                     }`}
                   >
                     <div className="w-11 shrink-0">
-                      {leader && <CardVisual card={leader} size="xs" />}
+                      {leader && (
+                        <CardVisual
+                          card={leader}
+                          size="xs"
+                          cosmetics={EMPTY_CARD_COSMETICS}
+                        />
+                      )}
                     </div>
                     <div className="min-w-0 flex-1">
                       <span className="block truncate font-semibold text-sm text-white">
@@ -444,13 +452,15 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
 interface PendingInteractionModalProps {
   state: GameState;
   interaction: PendingInteraction;
+  cosmeticsByPlayer?: Record<PlayerId, CardCosmeticsSnapshot>;
   onDispatch: (action: GameAction) => void;
-  onHoverCard?: (cardId: CardId | null) => void;
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
 export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = ({
   state,
   interaction,
+  cosmeticsByPlayer,
   onDispatch,
   onHoverCard,
 }) => {
@@ -473,8 +483,10 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
     }
   }, [interaction.id, interaction.kind, candidateIds]);
 
-  const opp = state.players[getOpponentId(interaction.playerId)];
+  const oppId = getOpponentId(interaction.playerId);
+  const opp = state.players[oppId];
   const player = state.players[interaction.playerId];
+  const playerCosmetics = cosmeticsByPlayer ? cosmeticsByPlayer[interaction.playerId] : undefined;
   const sourceCard = interaction.sourceCardId
     ? getCardById(interaction.sourceCardId)
     : undefined;
@@ -517,10 +529,14 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
               {candidateIds[0] && getCardById(candidateIds[0]) && (
                 <div
                   className="w-40"
-                  onMouseEnter={() => onHoverCard?.(candidateIds[0])}
+                  onMouseEnter={() => onHoverCard?.(candidateIds[0], interaction.playerId)}
                   onMouseLeave={() => onHoverCard?.(null)}
                 >
-                  <CardVisual card={getCardById(candidateIds[0])!} size="md" />
+                  <CardVisual
+                    card={getCardById(candidateIds[0])!}
+                    size="md"
+                    cosmetics={playerCosmetics}
+                  />
                 </div>
               )}
               <div className="flex items-center gap-3">
@@ -562,17 +578,23 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
               (c) => c.instanceId === interaction.targetInstanceId
             );
             const targetCard = targetChar ? getCardById(targetChar.cardId) : undefined;
+            const targetOwnerId = targetChar?.ownerId ?? interaction.playerId;
+            const targetCosmetics = cosmeticsByPlayer ? cosmeticsByPlayer[targetOwnerId] : undefined;
             return (
               <div className="flex flex-col items-center gap-4 py-2">
                 <div className="flex flex-wrap items-center justify-center gap-4">
                   {sourceCard && (
                     <div
-                      onMouseEnter={() => onHoverCard?.(sourceCard.id)}
+                      onMouseEnter={() => onHoverCard?.(sourceCard.id, interaction.playerId)}
                       onMouseLeave={() => onHoverCard?.(null)}
                       className="flex flex-col items-center gap-1.5"
                     >
                       <div className="w-28">
-                        <CardVisual card={sourceCard} size="xs" />
+                        <CardVisual
+                          card={sourceCard}
+                          size="xs"
+                          cosmetics={playerCosmetics}
+                        />
                       </div>
                       <span className="text-[11px] font-semibold text-sky-300">
                         {sourceCard.name}
@@ -581,12 +603,16 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                   )}
                   {targetCard && (
                     <div
-                      onMouseEnter={() => onHoverCard?.(targetCard.id)}
+                      onMouseEnter={() => onHoverCard?.(targetCard.id, targetOwnerId)}
                       onMouseLeave={() => onHoverCard?.(null)}
                       className="flex flex-col items-center gap-1.5"
                     >
                       <div className="w-28">
-                        <CardVisual card={targetCard} size="xs" />
+                        <CardVisual
+                          card={targetCard}
+                          size="xs"
+                          cosmetics={targetCosmetics}
+                        />
                       </div>
                       <span className="text-[11px] font-semibold text-amber-200">
                         {targetCard.name}
@@ -691,15 +717,19 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                   const card = ch ? getCardById(ch.cardId) : undefined;
                   if (!ch || !card) return null;
                   const amt = damageAlloc[instId] ?? 0;
+                  const targetOwnerId = ch.ownerId ?? oppId;
+                  const targetCosmetics = cosmeticsByPlayer
+                    ? cosmeticsByPlayer[targetOwnerId]
+                    : undefined;
                   return (
                     <div
                       key={instId}
-                      onMouseEnter={() => onHoverCard?.(card.id)}
+                      onMouseEnter={() => onHoverCard?.(card.id, targetOwnerId)}
                       onMouseLeave={() => onHoverCard?.(null)}
                       className="flex flex-col items-center gap-2 rounded-lg border border-[#14394f] bg-[#041520] p-2"
                     >
                       <div className="w-24">
-                        <CardVisual card={card} size="xs" />
+                        <CardVisual card={card} size="xs" cosmetics={targetCosmetics} />
                       </div>
                       <span className="text-[11px] font-semibold text-white truncate max-w-full">
                         {card.name}
@@ -775,12 +805,20 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                   const card = getCardById(cardId);
                   if (!card) return null;
                   const active = selectedId === id;
+                  const candidateOwnerId: PlayerId = boardChar
+                    ? boardChar.ownerId
+                    : interaction.kind === 'CHOOSE_OPPONENT_HAND_LOCK'
+                      ? oppId
+                      : interaction.playerId;
+                  const candidateCosmetics = cosmeticsByPlayer
+                    ? cosmeticsByPlayer[candidateOwnerId]
+                    : undefined;
                   return (
                     <button
                       key={id}
                       type="button"
                       onClick={() => setSelectedId(id)}
-                      onMouseEnter={() => onHoverCard?.(card.id)}
+                      onMouseEnter={() => onHoverCard?.(card.id, candidateOwnerId)}
                       onMouseLeave={() => onHoverCard?.(null)}
                       className={`flex flex-col items-center rounded-lg border p-1.5 transition-colors ${
                         active
@@ -789,7 +827,7 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                       }`}
                     >
                       <div className="w-full">
-                        <CardVisual card={card} size="sm" />
+                        <CardVisual card={card} size="sm" cosmetics={candidateCosmetics} />
                       </div>
                       <span className="mt-1 truncate max-w-full text-[11px] font-semibold text-white">
                         {card.name}
@@ -836,15 +874,19 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
 interface PileInspectorModalProps {
   title: string;
   cardIds: CardId[];
+  ownerId?: PlayerId;
+  cosmetics?: CardCosmeticsSnapshot | null;
   canActivateKyrie?: boolean;
   onActivateKyrie?: () => void;
   onClose: () => void;
-  onHoverCard?: (cardId: CardId | null) => void;
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
 export const PileInspectorModal: React.FC<PileInspectorModalProps> = ({
   title,
   cardIds,
+  ownerId,
+  cosmetics,
   canActivateKyrie = false,
   onActivateKyrie,
   onClose,
@@ -898,11 +940,11 @@ export const PileInspectorModal: React.FC<PileInspectorModalProps> = ({
               return (
                 <div
                   key={`${cid}_${idx}`}
-                  onMouseEnter={() => onHoverCard?.(card.id)}
+                  onMouseEnter={() => onHoverCard?.(card.id, ownerId)}
                   onMouseLeave={() => onHoverCard?.(null)}
                   className="flex flex-col items-center gap-1"
                 >
-                  <CardVisual card={card} size="sm" />
+                  <CardVisual card={card} size="sm" cosmetics={cosmetics} />
                   <span className="truncate max-w-full text-[10px] text-sky-100/80">
                     {card.name}
                   </span>
@@ -922,9 +964,11 @@ export const PileInspectorModal: React.FC<PileInspectorModalProps> = ({
 
 export const HandLimitDiscardModal: React.FC<{
   hand: CardId[];
+  ownerId?: PlayerId;
+  cosmetics?: CardCosmeticsSnapshot | null;
   onConfirm: (cardIds: CardId[]) => void;
-  onHoverCard?: (cardId: CardId | null) => void;
-}> = ({ hand, onConfirm, onHoverCard }) => {
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
+}> = ({ hand, ownerId, cosmetics, onConfirm, onHoverCard }) => {
   const required = Math.max(0, hand.length - 6);
   const [pickedIndices, setPickedIndices] = useState<number[]>([]);
 
@@ -965,7 +1009,7 @@ export const HandLimitDiscardModal: React.FC<{
                 key={`${cid}_${idx}`}
                 type="button"
                 onClick={() => toggleIndex(idx)}
-                onMouseEnter={() => onHoverCard?.(card.id)}
+                onMouseEnter={() => onHoverCard?.(card.id, ownerId)}
                 onMouseLeave={() => onHoverCard?.(null)}
                 className={`rounded-lg border p-1.5 transition-colors ${
                   picked
@@ -973,7 +1017,7 @@ export const HandLimitDiscardModal: React.FC<{
                     : 'border-[#14394f] bg-[#041520] hover:border-sky-400/60'
                 }`}
               >
-                <CardVisual card={card} size="sm" />
+                <CardVisual card={card} size="sm" cosmetics={cosmetics} />
                 <span className="mt-1 block truncate text-[10px] text-white">{card.name}</span>
               </button>
             );
@@ -1016,6 +1060,7 @@ export type CardPlayModalRequest =
 export const CardPlayOptionModal: React.FC<{
   state: GameState;
   playerId: PlayerId;
+  cosmetics?: CardCosmeticsSnapshot | null;
   request: CardPlayModalRequest;
   onCancel: () => void;
   onSubmit: (payload: {
@@ -1023,8 +1068,8 @@ export const CardPlayOptionModal: React.FC<{
     chosenCost?: number;
     branchIndex?: number;
   }) => void;
-  onHoverCard?: (cardId: CardId | null) => void;
-}> = ({ state, playerId, request, onCancel, onSubmit, onHoverCard }) => {
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
+}> = ({ state, playerId, cosmetics, request, onCancel, onSubmit, onHoverCard }) => {
   const player = state.players[playerId];
   const opp = state.players[getOpponentId(playerId)];
 
@@ -1130,7 +1175,7 @@ export const CardPlayOptionModal: React.FC<{
                               setSelectedFormId(formCard.id);
                               setSelectedBaseId(baseChars[0].instanceId);
                             }}
-                            onMouseEnter={() => onHoverCard?.(formCard.id)}
+                            onMouseEnter={() => onHoverCard?.(formCard.id, playerId)}
                             onMouseLeave={() => onHoverCard?.(null)}
                             className={`rounded-lg border p-1.5 text-center ${
                               active
@@ -1138,7 +1183,7 @@ export const CardPlayOptionModal: React.FC<{
                                 : 'border-[#14394f] bg-[#041520]'
                             }`}
                           >
-                            <CardVisual card={formCard} size="sm" />
+                            <CardVisual card={formCard} size="sm" cosmetics={cosmetics} />
                             <span className="mt-1 block truncate text-[10px] font-semibold text-white">
                               {formCard.name}
                             </span>
@@ -1346,7 +1391,7 @@ export const CardPlayOptionModal: React.FC<{
                                 : prev
                           )
                         }
-                        onMouseEnter={() => onHoverCard?.(c.id)}
+                        onMouseEnter={() => onHoverCard?.(c.id, playerId)}
                         onMouseLeave={() => onHoverCard?.(null)}
                         className={`rounded-lg border p-1 ${
                           active
@@ -1354,7 +1399,7 @@ export const CardPlayOptionModal: React.FC<{
                             : 'border-[#14394f] bg-[#041520]'
                         }`}
                       >
-                        <CardVisual card={c} size="xs" />
+                        <CardVisual card={c} size="xs" cosmetics={cosmetics} />
                         <span className="mt-1 block truncate text-[10px] text-white">{c.name}</span>
                       </button>
                     );
@@ -1395,11 +1440,11 @@ export const CardPlayOptionModal: React.FC<{
                     key={cid}
                     type="button"
                     onClick={() => onSubmit({ targetIds: [cid] })}
-                    onMouseEnter={() => onHoverCard?.(c.id)}
+                    onMouseEnter={() => onHoverCard?.(c.id, playerId)}
                     onMouseLeave={() => onHoverCard?.(null)}
                     className="rounded-lg border border-[#14394f] bg-[#041520] p-1.5 hover:border-sky-400"
                   >
-                    <CardVisual card={c} size="sm" />
+                    <CardVisual card={c} size="sm" cosmetics={cosmetics} />
                     <span className="mt-1 block truncate text-[10px] font-semibold text-white">
                       {c.name}
                     </span>

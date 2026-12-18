@@ -1,6 +1,8 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import { CardId } from '@/src/engine/types';
 import {
+  CardCosmeticsSnapshot,
+  EMPTY_CARD_COSMETICS,
   FOIL_QUOTAS,
   FoilType,
   countFoilUsage,
@@ -21,6 +23,7 @@ interface AltArtContextValue {
   foilUsageCounts: Record<FoilType, number>;
   remainingFoilCounts: Record<FoilType, number>;
   canApplyFoil: (cardId: CardId, foil: FoilType) => boolean;
+  localCosmetics: CardCosmeticsSnapshot;
 }
 
 const DEFAULT_FOIL_USAGE: Record<FoilType, number> = {
@@ -43,6 +46,7 @@ const defaultContext: AltArtContextValue = {
   foilUsageCounts: DEFAULT_FOIL_USAGE,
   remainingFoilCounts: { ...FOIL_QUOTAS },
   canApplyFoil: () => false,
+  localCosmetics: EMPTY_CARD_COSMETICS,
 };
 
 const AltArtContext = createContext<AltArtContextValue>(defaultContext);
@@ -123,6 +127,25 @@ export const AltArtProvider: React.FC<{
     });
   };
 
+  const localCosmetics = useMemo<CardCosmeticsSnapshot>(() => {
+    const unlockedFoils: Record<CardId, FoilType> = {};
+    for (const [cardId, foil] of Object.entries(foilCards)) {
+      if (isFoilType(foil) && isFoilTierUnlocked(foil, totalWins)) {
+        unlockedFoils[cardId] = foil;
+      }
+    }
+    const cleanAltArt: Record<CardId, boolean> = {};
+    for (const [cardId, enabled] of Object.entries(altArtCards)) {
+      if (enabled) {
+        cleanAltArt[cardId] = true;
+      }
+    }
+    return {
+      altArtCards: cleanAltArt,
+      foilCards: unlockedFoils,
+    };
+  }, [altArtCards, foilCards, totalWins]);
+
   return (
     <AltArtContext.Provider
       value={{
@@ -138,6 +161,7 @@ export const AltArtProvider: React.FC<{
         foilUsageCounts,
         remainingFoilCounts,
         canApplyFoil,
+        localCosmetics,
       }}
     >
       {children}

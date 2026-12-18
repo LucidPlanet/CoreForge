@@ -4,7 +4,8 @@ import { AlertTriangle, Heart, Layers, Trash2, Zap } from 'lucide-react';
 import { CARD_BACK_IMAGE_URL } from '@/src/data/cardImages';
 import { getCardById } from '@/src/data/cardCatalog';
 import { CardVisual } from '@/src/components/CardVisual';
-import { CardId } from '@/src/engine/types';
+import { CardId, PlayerId } from '@/src/engine/types';
+import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface MeterProps {
   value: number;
@@ -385,10 +386,12 @@ export const DeckZoneSlot: React.FC<{
 export const DiscardZoneSlot: React.FC<{
   cards: CardId[];
   tone: 'player' | 'cpu';
+  ownerId?: PlayerId;
+  cosmetics?: CardCosmeticsSnapshot | null;
   hasFallenKyrieReady?: boolean;
   onOpen: () => void;
-  onHoverCard?: (cardId: CardId | null) => void;
-}> = ({ cards, tone, hasFallenKyrieReady = false, onOpen, onHoverCard }) => {
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
+}> = ({ cards, tone, ownerId, cosmetics, hasFallenKyrieReady = false, onOpen, onHoverCard }) => {
   const topCardId = cards.length > 0 ? cards[cards.length - 1] : null;
   const topCard = topCardId ? getCardById(topCardId) : undefined;
   const borderClass =
@@ -400,7 +403,7 @@ export const DiscardZoneSlot: React.FC<{
     <button
       type="button"
       onClick={onOpen}
-      onMouseEnter={() => topCardId && onHoverCard?.(topCardId)}
+      onMouseEnter={() => topCardId && onHoverCard?.(topCardId, ownerId)}
       onMouseLeave={() => onHoverCard?.(null)}
       className={`@container group relative flex aspect-[5/7] w-full flex-col items-center justify-center overflow-hidden rounded-lg border-2 transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${borderClass} ${
         hasFallenKyrieReady ? 'ring-2 ring-emerald-400' : ''
@@ -413,7 +416,7 @@ export const DiscardZoneSlot: React.FC<{
             card={topCard}
             rotated180={tone === 'cpu'}
             size="sm"
-            foilVariant={tone === 'cpu' ? 'none' : 'auto'}
+            cosmetics={cosmetics}
             className="opacity-85 group-hover:opacity-100"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-transparent to-transparent" />

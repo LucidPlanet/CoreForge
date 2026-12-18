@@ -18,11 +18,13 @@ import {
   PlayerId,
   SetCard,
 } from '@/src/engine/types';
+import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface CharacterSlotProps {
   state: GameState;
   ownerId: PlayerId;
   char?: BoardCharacter;
+  cosmetics?: CardCosmeticsSnapshot | null;
   tone: 'player' | 'cpu';
   isLegalTarget?: boolean;
   isSelectedAttacker?: boolean;
@@ -30,7 +32,8 @@ interface CharacterSlotProps {
   isSelectedAsBlockerSource?: boolean;
   attackBadgeNumber?: number;
   blockerCount?: number;
-  blockingBadgeNumber?: number;
+  blockingBadgeNumbers?: number[];
+  projectedBlockDamage?: number;
   canClick?: boolean;
   hintLabel?: string;
   canPlaceHere?: boolean;
@@ -38,12 +41,14 @@ interface CharacterSlotProps {
   onPlaceHere?: () => void;
   onDropCard?: () => void;
   onClick?: () => void;
-  onHoverCard?: (cardId: CardId | null) => void;
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
 export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   state,
+  ownerId,
   char,
+  cosmetics,
   tone,
   isLegalTarget = false,
   isSelectedAttacker = false,
@@ -51,7 +56,8 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   isSelectedAsBlockerSource = false,
   attackBadgeNumber,
   blockerCount = 0,
-  blockingBadgeNumber,
+  blockingBadgeNumbers,
+  projectedBlockDamage,
   canClick = false,
   hintLabel,
   canPlaceHere = false,
@@ -187,12 +193,12 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   const statsChanged = effPower !== basePower || remDef !== baseDef || effDef !== baseDef;
 
   const attackEntry = state.pendingAttack.find(
-    (a) =>
-      a.attackerInstanceId === char.instanceId ||
-      a.blockerInstanceIds.includes(char.instanceId)
+    (a) => a.attackerInstanceId === char.instanceId
   );
-  const isAttacking = attackEntry?.attackerInstanceId === char.instanceId;
-  const isBlocking = Boolean(attackEntry?.blockerInstanceIds.includes(char.instanceId));
+  const isAttacking = Boolean(attackEntry);
+  const isBlocking = state.pendingAttack.some((a) =>
+    a.blockerInstanceIds.includes(char.instanceId)
+  );
 
   const ringClass = isLegalTarget
     ? 'ring-2 ring-emerald-400 shadow-[0_0_16px_rgba(52,211,153,0.45)] cursor-pointer'
@@ -235,8 +241,8 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
             }
           : undefined
       }
-      onMouseEnter={() => onHoverCard?.(char.cardId)}
-      onPointerEnter={() => onHoverCard?.(char.cardId)}
+      onMouseEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId)}
+      onPointerEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId)}
       onMouseLeave={() => onHoverCard?.(null)}
       initial={{ opacity: 0, scale: 0.84, y: tone === 'player' ? 16 : -16 }}
       animate={{
@@ -256,7 +262,13 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       } ${ringClass}`}
       title={`${card.name} — Power ${effPower} / Defense ${remDef}/${effDef}${
         char.tapped ? ' (Tapped)' : ''
-      }${showExhausted ? ' (Exhausted)' : ''}`}
+      }${showExhausted ? ' (Exhausted)' : ''}${
+        blockingBadgeNumbers && blockingBadgeNumbers.length > 0
+          ? ` — Blocking ${blockingBadgeNumbers.map((n) => `#${n}`).join(', ')}${
+              projectedBlockDamage ? ` (Incoming ${projectedBlockDamage} dmg)` : ''
+            }`
+          : ''
+      }`}
     >
       <CardVisual
         card={card}
@@ -264,7 +276,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         rotated180={tone === 'cpu'}
         dimmed={showExhausted}
         size="sm"
-        foilVariant={tone === 'cpu' ? 'none' : 'auto'}
+        cosmetics={cosmetics}
       />
 
       {/* Floating Damage Hit Feedback */}
@@ -307,9 +319,14 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
           </span>
         )}
         {isBlocking && (
-          <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
-            <Shield className="h-2.5 w-2.5" />
-            Blk{blockingBadgeNumber ? ` → #${blockingBadgeNumber}` : ''}
+          <span className="inline-flex max-w-full items-center gap-0.5 truncate rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
+            <Shield className="h-2.5 w-2.5 shrink-0" />
+            <span className="truncate">
+              Blk
+              {blockingBadgeNumbers && blockingBadgeNumbers.length > 0
+                ? ` → ${blockingBadgeNumbers.map((n) => `#${n}`).join(', ')}`
+                : ''}
+            </span>
           </span>
         )}
         {char.blinkDirectDamageActive && (
@@ -390,14 +407,15 @@ interface SetSlotProps {
   viewerId: PlayerId;
   setCard?: SetCard;
   resolvingCardId?: CardId | null;
+  cosmetics?: CardCosmeticsSnapshot | null;
   tone: 'player' | 'cpu';
   canPlaceHere?: boolean;
   placeLabel?: string;
   onPlaceHere?: () => void;
   onDropCard?: () => void;
   onActivate?: (setCard: SetCard) => void;
-  onInspectCard?: (cardId: CardId) => void;
-  onHoverCard?: (cardId: CardId | null) => void;
+  onInspectCard?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
 export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
@@ -406,6 +424,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
   viewerId,
   setCard,
   resolvingCardId,
+  cosmetics,
   tone,
   canPlaceHere = false,
   placeLabel = 'Set / Play',
@@ -433,11 +452,11 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         <motion.button
           key={`resolving_${resolvingCard.id}`}
           type="button"
-          onClick={() => onInspectCard?.(resolvingCard.id)}
+          onClick={() => onInspectCard?.(resolvingCard.id, ownerId)}
           initial={{ opacity: 0, scale: 0.86, y: tone === 'player' ? 12 : -12 }}
           animate={{ opacity: 1, scale: 1.03, y: 0 }}
           transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-          onMouseEnter={() => onHoverCard?.(resolvingCard.id)}
+          onMouseEnter={() => onHoverCard?.(resolvingCard.id, ownerId)}
           onMouseLeave={() => onHoverCard?.(null)}
           className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer"
           title={`${resolvingCard.name} — Click to zoom`}
@@ -446,7 +465,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
             card={resolvingCard}
             rotated180={tone === 'cpu'}
             size="sm"
-            foilVariant={tone === 'cpu' ? 'none' : 'auto'}
+            cosmetics={cosmetics}
           />
           <span className="absolute bottom-1 inset-x-1 rounded bg-sky-500/95 px-1 py-0.5 text-center text-[9px] font-bold text-slate-950">
             Resolving
@@ -535,7 +554,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
   return (
     <motion.div
       key={setCard.instanceId}
-      onMouseEnter={() => onHoverCard?.(setCard.cardId)}
+      onMouseEnter={() => onHoverCard?.(setCard.cardId, ownerId)}
       onMouseLeave={() => onHoverCard?.(null)}
       initial={{ opacity: 0, scale: 0.88, y: 12 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -553,7 +572,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
           if (activatable) {
             onActivate?.(setCard);
           } else {
-            onInspectCard?.(setCard.cardId);
+            onInspectCard?.(setCard.cardId, ownerId);
           }
         }}
         className="block h-full w-full cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-sky-400"
@@ -575,7 +594,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onInspectCard(setCard.cardId);
+            onInspectCard(setCard.cardId, ownerId);
           }}
           className="absolute right-1 top-1 z-20 flex h-5 w-5 items-center justify-center rounded-md border border-sky-400/50 bg-[#041520]/90 text-sky-200 opacity-85 shadow transition-opacity hover:border-sky-300 hover:bg-sky-500 hover:text-slate-950 group-hover:opacity-100"
           title={`Inspect ${card.name}`}

@@ -8,6 +8,10 @@ import {
   PlayerId,
   TurnPhase,
 } from '@/src/engine/types';
+import {
+  CardCosmeticsSnapshot,
+  sanitizeCardCosmeticsSnapshot,
+} from '@/src/utils/preferencesStorage';
 
 export const REPLAY_FORMAT = 'core-forge-replay' as const;
 export const REPLAY_VERSION = 1 as const;
@@ -22,6 +26,7 @@ export interface ReplayMatchSetup {
   startingPlayerId: PlayerId;
   seed: number;
   turnTimerSeconds: number | null;
+  playerCosmetics?: Record<PlayerId, CardCosmeticsSnapshot>;
 }
 
 export interface ReplayRecordedAction {
@@ -159,8 +164,13 @@ export function formatReplayActionSummary(
       const blkCard = blk ? getCardById(blk.cardId) : undefined;
       return `${actorName} assigned ${blkCard?.name ?? 'Character'} to block`;
     }
-    case 'UNDECLARE_BLOCKER':
-      return `${actorName} removed a blocker`;
+    case 'UNDECLARE_BLOCKER': {
+      const blk = prev.players[action.playerId].board.find(
+        (c) => c.instanceId === action.blockerInstanceId
+      );
+      const blkCard = blk ? getCardById(blk.cardId) : undefined;
+      return `${actorName} removed ${blkCard?.name ?? 'a blocker'} from blocking`;
+    }
     case 'CONFIRM_BLOCKERS':
       return `${actorName} confirmed blockers`;
     case 'PASS_PRIORITY':
@@ -398,6 +408,17 @@ export function parseAndValidateReplay(
         typeof setup.turnTimerSeconds === 'number' && setup.turnTimerSeconds > 0
           ? Math.round(setup.turnTimerSeconds)
           : null,
+      playerCosmetics:
+        setup.playerCosmetics && typeof setup.playerCosmetics === 'object'
+          ? {
+              player1: sanitizeCardCosmeticsSnapshot(
+                (setup.playerCosmetics as Record<string, unknown>).player1
+              ),
+              player2: sanitizeCardCosmeticsSnapshot(
+                (setup.playerCosmetics as Record<string, unknown>).player2
+              ),
+            }
+          : undefined,
     },
     summary: {
       winnerId:

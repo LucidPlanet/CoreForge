@@ -1216,7 +1216,9 @@ export function defeatBoardCharacter(
       .filter((a) => a.attackerInstanceId !== char.instanceId)
       .map((a) => ({
         ...a,
-        blockerInstanceIds: a.blockerInstanceIds.filter((id) => id !== char.instanceId),
+        blockerInstanceIds: a.blockerCombatPowerById
+          ? a.blockerInstanceIds
+          : a.blockerInstanceIds.filter((id) => id !== char.instanceId),
       })),
   };
 
