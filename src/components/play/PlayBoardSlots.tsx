@@ -12,7 +12,7 @@ import {
   getEffectivePower,
   getRemainingDefense,
 } from '@/src/engine/effects';
-import { isReactionActivatable } from '@/src/engine/reducer';
+import { isSetCardActivatable } from '@/src/engine/reducer';
 import {
   BoardCharacter,
   CardId,
@@ -748,8 +748,9 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
 
   if (!card) return null;
 
-  const activatable = isReactionActivatable(state, ownerId, setCard);
-  const readyNextTurn = setCard.turnSet >= state.turnNumber;
+  const isActionCard = card.type === 'Action Card';
+  const activatable = isSetCardActivatable(state, ownerId, setCard);
+  const readyNextTurn = !isActionCard && setCard.turnSet >= state.turnNumber;
 
   return (
     <motion.div
@@ -785,10 +786,14 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         className="block h-full w-full cursor-pointer rounded-lg touch-manipulation focus-visible:outline-2 focus-visible:outline-sky-400"
         title={`${card.name} (Set Turn ${setCard.turnSet})${
           activatable
-            ? ' — Click to activate! (Or hold / tap icon to zoom)'
+            ? isActionCard
+              ? ' — Click to play! (Or hold / tap icon to zoom)'
+              : ' — Click to activate! (Or hold / tap icon to zoom)'
             : readyNextTurn
               ? ' — Ready next turn · Tap to zoom'
-              : ' — Waiting for trigger · Tap to zoom'
+              : isActionCard
+                ? ' — Conditions not met · Tap to zoom'
+                : ' — Waiting for trigger · Tap to zoom'
         }`}
       >
         {/* Hidden cards always show card back on the table! */}
@@ -818,7 +823,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         {activatable ? (
           <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1 py-0.5 text-[7px] sm:text-[8px] font-bold uppercase text-slate-950 leading-none">
             <Sparkles className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
-            Act
+            {isActionCard ? 'Play' : 'Act'}
           </span>
         ) : readyNextTurn ? (
           <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[7px] sm:text-[8px] text-slate-300 leading-none">

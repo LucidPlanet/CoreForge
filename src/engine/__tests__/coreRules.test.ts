@@ -28,6 +28,7 @@ import {
   createGameState,
   hasAnyLegalBlocker,
   isReactionActivatable,
+  isSetCardActivatable,
 } from '@/src/engine/reducer';
 import { HIDDEN_CARD_ID, sanitizeGameStateForPlayer } from '@/src/engine/sanitize';
 import { Deck, GameState } from '@/src/engine/types';
@@ -3027,5 +3028,90 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       abilityId: '041_technique_extinguishment',
       targetIds: [zeroPow.character.instanceId],
     });
+  });
+
+  it('allows set face-down Action cards (including Formify) to be played when legal, even on the turn set', () => {
+    let state = createGameState(PRESET_DECKS[3], PRESET_DECKS[0], { seed: 919 });
+    const dante = createBoardCharacterFromCard(state, '081', 'player1', 'player1', { slotIndex: 0 });
+    state = {
+      ...dante.state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...dante.state.players,
+        player1: {
+          ...dante.state.players.player1,
+          coreEnergy: 6,
+          board: [dante.character],
+          hand: ['001', '085'],
+          // Occupy 1 other set slot so setting Formify fills the set row to capacity
+          setRow: [
+            { instanceId: 'set_r1', slotIndex: 1, cardId: '006', ownerId: 'player1', turnSet: 4 },
+          ],
+          discardPile: [],
+        },
+        player2: {
+          ...dante.state.players.player2,
+          board: [],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+
+    // Set Formify (001) face-down into slot 0 (now full set row)
+    state = applyAction(state, {
+      type: 'SET_CARD',
+      playerId: 'player1',
+      cardId: '001',
+      slotIndex: 0,
+    });
+    const setFormify = state.players.player1.setRow.find((s) => s.cardId === '001');
+    const setReaction = state.players.player1.setRow.find((s) => s.cardId === '006');
+    expect(setFormify).toBeDefined();
+    expect(setReaction).toBeDefined();
+
+    // Same-turn Reaction card is still NOT activatable; same-turn legal Formify IS playable
+    expect(isSetCardActivatable(state, 'player1', setReaction!)).toBe(false);
+    expect(isSetCardActivatable(state, 'player1', setFormify!)).toBe(true);
+
+    // During Combat, Formify remains playable anytime on your turn, while Combat Ready (036) waits for MAIN
+    const setAction = {
+      instanceId: 'set_a1',
+      slotIndex: 1,
+      cardId: '036',
+      ownerId: 'player1' as const,
+      turnSet: 4,
+    };
+    const withActionState: GameState = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          setRow: [setFormify!, setAction],
+        },
+      },
+    };
+    expect(isSetCardActivatable(withActionState, 'player1', setAction)).toBe(true);
+    const combatState: GameState = { ...withActionState, phase: 'COMBAT_DECLARE_ATTACKERS' };
+    expect(isSetCardActivatable(combatState, 'player1', setFormify!)).toBe(true);
+    expect(isSetCardActivatable(combatState, 'player1', setAction)).toBe(false);
+
+    // Flip and play set Formify even with full set row
+    const afterFormify = applyAction(combatState, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '001',
+      setInstanceId: setFormify!.instanceId,
+      targetIds: ['085', dante.character.instanceId],
+    });
+    expect(
+      afterFormify.players.player1.setRow.some((s) => s.instanceId === setFormify!.instanceId)
+    ).toBe(false);
+    expect(afterFormify.players.player1.board[0].cardId).toBe('085');
+    expect(afterFormify.players.player1.discardPile).toContain('001');
   });
 });

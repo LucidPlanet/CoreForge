@@ -240,6 +240,170 @@ export function isReactionActivatable(
   }
 }
 
+export function canPlayActionCardNow(
+  state: GameState,
+  playerId: PlayerId,
+  card: CardDefinition,
+  options?: { fromSet?: boolean }
+): boolean {
+  if (card.type !== 'Action Card') return false;
+  const me = state.players[playerId];
+  const opp = state.players[getOpponentId(playerId)];
+  const isPlayerTurn = state.activePlayerId === playerId;
+
+  if (!options?.fromSet && me.setRow.length >= MAX_SET_SLOTS) return false;
+
+  const isFormifyInstant = card.id === '001' && isPlayerTurn;
+  const isSansInstant = card.series === 'Undertale' && hasSansFlash(state, playerId);
+  if (state.responseWindow) {
+    if (state.responseWindow.priorityPlayerId !== playerId || (!isFormifyInstant && !isSansInstant)) {
+      return false;
+    }
+  } else if (!isFormifyInstant && !isSansInstant) {
+    if (!isPlayerTurn || state.phase !== 'MAIN') return false;
+  }
+
+  if (card.id === '001') {
+    return me.hand.some((cid) => {
+      const fc = getCardById(cid);
+      return (
+        fc &&
+        fc.type === 'Character Form' &&
+        (fc.cost ?? 99) <= me.coreEnergy &&
+        me.board.some((b) => {
+          const bc = getCardById(b.cardId);
+          return bc && bc.type === 'Core Character' && bc.name === fc.formOf;
+        })
+      );
+    });
+  }
+  if (card.id === '004') {
+    return me.discardPile.some((cid) => {
+      const fc = getCardById(cid);
+      return (
+        fc &&
+        fc.type === 'Character Form' &&
+        (fc.cost ?? 99) + 2 <= me.coreEnergy &&
+        me.board.some((b) => {
+          const bc = getCardById(b.cardId);
+          return bc && bc.type === 'Core Character' && bc.name === fc.formOf;
+        })
+      );
+    });
+  }
+  if (card.id === '070') {
+    return ['068', '069'].some((fid) => {
+      const fc = getCardById(fid);
+      return (
+        fc &&
+        (me.hand.includes(fid) || me.deck.includes(fid)) &&
+        (fc.cost ?? 99) <= me.coreEnergy &&
+        me.board.some((b) => b.cardId === '062')
+      );
+    });
+  }
+  if (card.id === '087') {
+    return ['085', '086'].some((fid) => {
+      const fc = getCardById(fid);
+      return (
+        fc &&
+        (me.hand.includes(fid) || me.deck.includes(fid)) &&
+        (fc.cost ?? 99) <= me.coreEnergy &&
+        me.board.some((b) => {
+          const bc = getCardById(b.cardId);
+          return bc?.type === 'Core Character' && bc.name === fc.formOf;
+        })
+      );
+    });
+  }
+  if (card.id === '013') {
+    return me.coreEnergy >= 1 && me.board.some((c) => getCardById(c.cardId)?.class === 'Strong');
+  }
+
+  const cost = getActionCardCost(state, playerId, card);
+  if (cost === null || me.coreEnergy < cost) return false;
+
+  if (card.id === '002') {
+    return (
+      me.board.length < MAX_BOARD_SLOTS &&
+      me.discardPile.some((cid) => getCardById(cid)?.type === 'Core Character')
+    );
+  }
+  if (card.id === '003') return me.board.some((c) => c.tapped);
+  if (card.id === '005') {
+    return me.discardPile.some((cid) => {
+      const dc = getCardById(cid);
+      return dc && (dc.type === 'Action Card' || dc.type === 'Reaction Card');
+    });
+  }
+  if (card.id === '008') return me.board.some((c) => getCardById(c.cardId)?.class === 'Brave');
+  if (card.id === '010') return me.board.some((c) => getCardById(c.cardId)?.class === 'Fast');
+  if (card.id === '026') {
+    return (
+      me.board.some((c) => getCardById(c.cardId)?.name.includes('Light Yagami')) &&
+      opp.board.some((c) => !isCharacterUntargetableByOpponent(state, c, playerId))
+    );
+  }
+  if (card.id === '027') {
+    return (
+      me.board.length > 0 ||
+      opp.board.some((c) => !isCharacterUntargetableByOpponent(state, c, playerId))
+    );
+  }
+  if (card.id === '036') return me.board.length > 0;
+  if (card.id === '045') {
+    return (
+      (me.hand.includes('044') || me.deck.includes('044')) &&
+      me.board.some((c) => {
+        const bc = getCardById(c.cardId);
+        return bc?.type === 'Core Character' && bc.name === 'Yuji Itadori';
+      })
+    );
+  }
+  if (card.id === '046') {
+    return (
+      me.board.some((c) => getCardById(c.cardId)?.class === 'Strong') &&
+      opp.board.some((c) => !isCharacterUntargetableByOpponent(state, c, playerId))
+    );
+  }
+  if (card.id === '047') {
+    return (
+      me.board.some((c) => getCardById(c.cardId)?.series === 'Jujutsu Kaisen') &&
+      opp.board.some((c) => !isCharacterUntargetableByOpponent(state, c, playerId))
+    );
+  }
+  if (card.id === '055') {
+    return me.discardPile.some((cid) => {
+      const dc = getCardById(cid);
+      return dc && isCharacterCard(dc) && dc.series === 'Attack on Titan';
+    });
+  }
+  if (card.id === '060') return me.board.some((c) => getCardById(c.cardId)?.series === 'SIKTC');
+  if (card.id === '078' || card.id === '080') {
+    return opp.board.some((c) => !isCharacterUntargetableByOpponent(state, c, playerId));
+  }
+  if (card.id === '088') {
+    return me.board.some((c) => getCardById(c.cardId)?.series === 'Devil May Cry');
+  }
+  return checkCardPlayCondition(state, playerId, card);
+}
+
+export function isSetCardActivatable(
+  state: GameState,
+  playerId: PlayerId,
+  setCard: SetCard
+): boolean {
+  const card = getCardById(setCard.cardId);
+  if (!card) return false;
+  if (card.type === 'Reaction Card') {
+    return isReactionActivatable(state, playerId, setCard);
+  }
+  if (card.type === 'Action Card') {
+    return canPlayActionCardNow(state, playerId, card, { fromSet: true });
+  }
+  return false;
+}
+
 export function hasAnyLegalBlocker(state: GameState, defenderId: PlayerId): boolean {
   const defenderBoard = state.players[defenderId].board;
   const hasEligibleBlocker = defenderBoard.some(
@@ -274,8 +438,8 @@ export function hasAnyLegalResponse(
 
   const p = checkState.players[responderId];
 
-  // 1. Activatable set Reactions
-  if (p.setRow.some((sc) => isReactionActivatable(checkState, responderId, sc))) {
+  // 1. Activatable set Reactions and legally playable instant set Actions (e.g. Formify on own turn, Sans Flash)
+  if (p.setRow.some((sc) => isSetCardActivatable(checkState, responderId, sc))) {
     return true;
   }
 
@@ -3205,9 +3369,19 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
     case 'PLAY_ACTION_CARD': {
       const player = state.players[action.playerId];
-      if (!player.hand.includes(action.cardId)) return state;
-      if (player.lockedHandCardIds.includes(action.cardId)) return state;
-      if (player.setRow.length >= MAX_SET_SLOTS) return state;
+      const setCard = action.setInstanceId
+        ? player.setRow.find(
+            (s) => s.instanceId === action.setInstanceId && s.cardId === action.cardId
+          )
+        : undefined;
+
+      if (action.setInstanceId) {
+        if (!setCard) return state;
+      } else {
+        if (!player.hand.includes(action.cardId)) return state;
+        if (player.lockedHandCardIds.includes(action.cardId)) return state;
+        if (player.setRow.length >= MAX_SET_SLOTS) return state;
+      }
 
       const card = getCardById(action.cardId);
       if (!card || card.type !== 'Action Card') return state;
@@ -3239,7 +3413,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       if (!checkCardPlayCondition(state, action.playerId, card, action.targetIds)) return state;
 
       const nextHand = [...player.hand];
-      nextHand.splice(nextHand.indexOf(card.id), 1);
+      const nextSetRow = setCard
+        ? player.setRow.filter((s) => s.instanceId !== setCard.instanceId)
+        : player.setRow;
+      if (!setCard) {
+        nextHand.splice(nextHand.indexOf(card.id), 1);
+      }
 
       const allocated = allocateInstanceId(state, 'stk');
       const stackItem: PendingStackItem = {
@@ -3253,7 +3432,9 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         resolved: false,
       };
 
-      const resolvingSlotIndex = pickFreeSlotIndex(player.setRow, MAX_SET_SLOTS, action.slotIndex);
+      const resolvingSlotIndex = setCard
+        ? setCard.slotIndex ?? pickFreeSlotIndex(nextSetRow, MAX_SET_SLOTS, action.slotIndex)
+        : pickFreeSlotIndex(player.setRow, MAX_SET_SLOTS, action.slotIndex);
       let next: GameState = {
         ...allocated.state,
         activeResolvingCard: {
@@ -3267,6 +3448,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             ...player,
             coreEnergy: player.coreEnergy - cost,
             hand: nextHand,
+            setRow: nextSetRow,
           },
         },
         lastEvent: {
@@ -3274,10 +3456,17 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           type: 'PLAY_CARD',
           playerId: action.playerId,
           cardId: card.id,
-          summary: `${player.name} played ${card.name}`,
+          summary: setCard
+            ? `${player.name} played set ${card.name}`
+            : `${player.name} played ${card.name}`,
         },
       };
-      next = appendLog(next, `${player.name} plays ${card.name} (${cost} Energy).`);
+      next = appendLog(
+        next,
+        setCard
+          ? `${player.name} flips and plays set ${card.name} (${cost} Energy).`
+          : `${player.name} plays ${card.name} (${cost} Energy).`
+      );
 
       const oppId = getOpponentId(action.playerId);
       if (next.responseWindow) {

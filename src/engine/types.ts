@@ -407,6 +407,7 @@ export type GameAction =
       chosenCost?: number;
       branchIndex?: number;
       slotIndex?: number;
+      setInstanceId?: string;
     }
   | { type: 'SET_CARD'; playerId: PlayerId; cardId: CardId; slotIndex?: number }
   | {

@@ -1094,16 +1094,23 @@ export const HandLimitDiscardModal: React.FC<{
 /* -------------------------------------------------------------------------- */
 
 export type CardPlayModalRequest =
-  | { kind: 'FORMIFY'; card: CardDefinition }
-  | { kind: 'MULTI_CHOICE'; card: CardDefinition; instanceId?: string; abilityId?: string }
-  | { kind: 'X_COST'; card: CardDefinition }
-  | { kind: 'DISCARD_MULTI_ACTION'; card: CardDefinition }
+  | { kind: 'FORMIFY'; card: CardDefinition; setInstanceId?: string }
+  | {
+      kind: 'MULTI_CHOICE';
+      card: CardDefinition;
+      instanceId?: string;
+      abilityId?: string;
+      setInstanceId?: string;
+    }
+  | { kind: 'X_COST'; card: CardDefinition; setInstanceId?: string }
+  | { kind: 'DISCARD_MULTI_ACTION'; card: CardDefinition; setInstanceId?: string }
   | {
       kind: 'DISCARD_ONE_CHARACTER';
       card: CardDefinition;
       filter: 'CORE' | 'AOT' | 'BRAVE' | 'ANY_CHAR';
       instanceId?: string;
       abilityId?: string;
+      setInstanceId?: string;
     };
 
 export const CardPlayOptionModal: React.FC<{
