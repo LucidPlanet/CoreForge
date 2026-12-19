@@ -1,6 +1,7 @@
-import { Deck } from '@/src/engine/types';
+import { Deck, DeckFolder } from '@/src/engine/types';
 
 const STORAGE_KEY = 'core_forge_saved_decks_v1';
+const FOLDERS_STORAGE_KEY = 'core_forge_deck_folders_v1';
 
 export function loadSavedDecks(): Deck[] {
   try {
@@ -27,6 +28,40 @@ export function persistSavedDecks(decks: Deck[]): void {
   } catch {
     // Ignore storage quota errors gracefully
   }
+}
+
+export function loadDeckFolders(): DeckFolder[] {
+  try {
+    const raw = window.localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is DeckFolder =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof item.id === 'string' &&
+        typeof item.name === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function persistDeckFolders(folders: DeckFolder[]): void {
+  try {
+    window.localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function createDeckFolder(name: string): DeckFolder {
+  return {
+    id: `folder_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    name: name.trim() || 'New Folder',
+    createdAt: new Date().toISOString(),
+  };
 }
 
 export function createEmptyDeck(name = 'Untitled Deck'): Deck {

@@ -131,12 +131,19 @@ export interface DeckEntry {
   quantity: number;
 }
 
+export interface DeckFolder {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export interface Deck {
   id: string;
   name: string;
   leaderId: CardId | null;
   entries: DeckEntry[];
   updatedAt: string;
+  folderId?: string | null;
 }
 
 export interface DeckValidationIssue {

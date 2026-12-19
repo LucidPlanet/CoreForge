@@ -50,6 +50,7 @@ function sanitizeDeckList(raw: unknown): Deck[] {
         )
         .map((e) => ({ cardId: e.cardId, quantity: Math.floor(e.quantity) })),
       updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : new Date().toISOString(),
+      ...(typeof d.folderId === 'string' && d.folderId.trim() ? { folderId: d.folderId } : {}),
     }));
 }
 

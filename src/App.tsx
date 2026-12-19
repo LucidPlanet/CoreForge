@@ -23,7 +23,7 @@ import {
   REQUIRED_DECK_SIZE,
   addCardToEntries,
 } from '@/src/engine/deckValidation';
-import { CardId, Deck } from '@/src/engine/types';
+import { CardId, Deck, DeckFolder } from '@/src/engine/types';
 import { APP_VERSION, APP_VERSION_NOTES } from '@/src/utils/appVersion';
 import {
   CoreForgeBackupPayload,
@@ -31,8 +31,11 @@ import {
   mergeStats,
 } from '@/src/utils/backupSerialization';
 import {
+  createDeckFolder,
   createEmptyDeck,
+  loadDeckFolders,
   loadSavedDecks,
+  persistDeckFolders,
   persistSavedDecks,
 } from '@/src/utils/deckStorage';
 import {
@@ -69,6 +72,7 @@ function getInitialRoomCodeFromUrl(): string {
 export default function App() {
   const [initialRoomCode] = useState<string>(() => getInitialRoomCodeFromUrl());
   const [savedDecks, setSavedDecks] = useState<Deck[]>(() => loadSavedDecks());
+  const [deckFolders, setDeckFolders] = useState<DeckFolder[]>(() => loadDeckFolders());
   const [activeDeck, setActiveDeck] = useState<Deck>(() => {
     const existing = loadSavedDecks();
     return existing.length > 0 ? existing[0] : createEmptyDeck('Starter Deck');
@@ -114,6 +118,10 @@ export default function App() {
   useEffect(() => {
     persistSavedDecks(savedDecks);
   }, [savedDecks]);
+
+  useEffect(() => {
+    persistDeckFolders(deckFolders);
+  }, [deckFolders]);
 
   useEffect(() => {
     const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
@@ -307,6 +315,71 @@ export default function App() {
       setActiveDeck(createEmptyDeck('Untitled Deck'));
       setLeaderSelectOpen(true);
     }
+  };
+
+  const handleCreateFolder = (name: string) => {
+    const folder = createDeckFolder(name);
+    setDeckFolders((prev) => [...prev, folder]);
+    showNotice(`Created folder "${folder.name}"`);
+  };
+
+  const handleRenameFolder = (folderId: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed) return;
+    setDeckFolders((prev) =>
+      prev.map((f) => (f.id === folderId ? { ...f, name: trimmed } : f))
+    );
+    showNotice(`Renamed folder to "${trimmed}"`);
+  };
+
+  const handleDeleteFolder = (folderId: string) => {
+    const target = deckFolders.find((f) => f.id === folderId);
+    setDeckFolders((prev) => prev.filter((f) => f.id !== folderId));
+    setSavedDecks((prev) =>
+      prev.map((d) => (d.folderId === folderId ? { ...d, folderId: null } : d))
+    );
+    setActiveDeck((prev) =>
+      prev.folderId === folderId ? { ...prev, folderId: null } : prev
+    );
+    if (target) {
+      showNotice(`Deleted folder "${target.name}"`);
+    }
+  };
+
+  const handleMoveDeckToFolder = (deckId: string, folderId: string | null) => {
+    const updatedAt = new Date().toISOString();
+    setSavedDecks((prev) =>
+      prev.map((d) => (d.id === deckId ? { ...d, folderId, updatedAt } : d))
+    );
+    setActiveDeck((prev) =>
+      prev.id === deckId ? { ...prev, folderId, updatedAt } : prev
+    );
+    if (folderId) {
+      const folder = deckFolders.find((f) => f.id === folderId);
+      if (folder) showNotice(`Moved deck to "${folder.name}"`);
+    } else {
+      showNotice('Moved deck out of folder');
+    }
+  };
+
+  const handleCloneStarterDeck = (deck: Deck) => {
+    setSavedDrawerOpen(false);
+    confirmOrRunLeaveMatch(() => {
+      const clone: Deck = {
+        ...deck,
+        id: `deck_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: `${deck.name} (Clone)`,
+        folderId: null,
+        entries: deck.entries.map((entry) => ({ ...entry })),
+        updatedAt: new Date().toISOString(),
+      };
+      setSavedDecks((prev) => [clone, ...prev]);
+      setActiveDeck(clone);
+      setLeaderSelectOpen(!clone.leaderId);
+      setActiveReplay(null);
+      setActivePage('deckbuilder');
+      showNotice(`Cloned starter deck "${deck.name}"`);
+    });
   };
 
   const handleImportDeck = (parsed: {
@@ -601,6 +674,7 @@ export default function App() {
         isOpen={savedDrawerOpen}
         onClose={() => setSavedDrawerOpen(false)}
         savedDecks={savedDecks}
+        folders={deckFolders}
         activeDeckId={activeDeck.id}
         onLoadDeck={(deck) => {
           setSavedDrawerOpen(false);
@@ -614,6 +688,11 @@ export default function App() {
         onDuplicateDeck={handleDuplicateDeck}
         onDeleteDeck={handleDeleteDeck}
         onNewDeck={handleNewDeck}
+        onCreateFolder={handleCreateFolder}
+        onRenameFolder={handleRenameFolder}
+        onDeleteFolder={handleDeleteFolder}
+        onMoveDeckToFolder={handleMoveDeckToFolder}
+        onCloneStarterDeck={handleCloneStarterDeck}
       />
 
       <DeckImportExportModal
