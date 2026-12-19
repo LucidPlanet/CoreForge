@@ -751,18 +751,20 @@ function tryPlayFormify(
 
   // Check 045 Enchain
   if (cpu.hand.includes('045') && !cpu.lockedHandCardIds.includes('045') && cpu.coreEnergy >= 3) {
-    const anyCore =
+    const yujiTargets = cpu.board.filter((b) => {
+      const bc = getCardById(b.cardId);
+      return bc?.type === 'Core Character' && bc.name === 'Yuji Itadori';
+    });
+    const yuji =
       difficulty === 'hard'
-        ? cpu.board
-            .filter((b) => getCardById(b.cardId)?.type === 'Core Character')
-            .sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0]
-        : cpu.board.find((b) => getCardById(b.cardId)?.type === 'Core Character');
-    if (anyCore && (cpu.hand.includes('044') || cpu.deck.includes('044'))) {
+        ? yujiTargets.sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0]
+        : yujiTargets[0];
+    if (yuji && (cpu.hand.includes('044') || cpu.deck.includes('044'))) {
       return {
         type: 'PLAY_ACTION_CARD',
         playerId: cpuPlayerId,
         cardId: '045',
-        targetIds: ['044', anyCore.instanceId],
+        targetIds: ['044', yuji.instanceId],
       };
     }
   }
@@ -1532,13 +1534,15 @@ export function chooseCpuAction(
         }
       }
 
-      // 4b. Emergency lethal soak: multi-block with any ready blocker to survive lethal Core damage
+      // 4b. Emergency lethal soak: multi-block with any ready blocker that still has defense left to survive Pair 1
       if (incomingUnblockedDamage >= cpu.coreHealth && alreadyAssigned.length > 0) {
-        const lethalSoak = [...alreadyAssigned].sort((a, b) => {
-          const defDiff = getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a);
-          if (defDiff !== 0) return defDiff;
-          return scoreThreat(state, a) - scoreThreat(state, b);
-        })[0];
+        const lethalSoak = [...alreadyAssigned]
+          .filter((b) => getEffectiveBlockRemDef(b) > 0)
+          .sort((a, b) => {
+            const defDiff = getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a);
+            if (defDiff !== 0) return defDiff;
+            return scoreThreat(state, a) - scoreThreat(state, b);
+          })[0];
         if (lethalSoak) {
           return {
             type: 'DECLARE_BLOCKER',

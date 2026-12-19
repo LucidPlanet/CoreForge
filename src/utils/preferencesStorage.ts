@@ -154,6 +154,7 @@ export interface UserPreferences {
   defaultCpuDifficulty: CpuDifficulty;
   cpuSpeed: CpuSpeedPreset;
   autoStepSetupDraw: boolean;
+  excludeCpuFromStats: boolean;
 
   // Deckbuilder
   autoZoomOnHover: boolean;
@@ -183,6 +184,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   defaultCpuDifficulty: 'medium',
   cpuSpeed: 'normal',
   autoStepSetupDraw: true,
+  excludeCpuFromStats: false,
   autoZoomOnHover: false,
   hideStarterDecks: false,
   defaultLegalOnly: false,
@@ -343,6 +345,10 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       typeof obj.autoStepSetupDraw === 'boolean'
         ? obj.autoStepSetupDraw
         : DEFAULT_USER_PREFERENCES.autoStepSetupDraw,
+    excludeCpuFromStats:
+      typeof obj.excludeCpuFromStats === 'boolean'
+        ? obj.excludeCpuFromStats
+        : DEFAULT_USER_PREFERENCES.excludeCpuFromStats,
     autoZoomOnHover:
       typeof obj.autoZoomOnHover === 'boolean'
         ? obj.autoZoomOnHover

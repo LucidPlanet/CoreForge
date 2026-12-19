@@ -1211,8 +1211,14 @@ function resolveEffectByCardId(
       };
     }
     case '045': {
-      // Enchain: Formify Ryomen Sukuna (Vessel) from hand or deck onto a character you control; revert at end of turn
+      // Enchain: Formify Ryomen Sukuna (Vessel) from hand or deck onto Yuji Itadori; revert at end of turn
       const baseId = targetIds[1] ?? targetIds[0];
+      const sukunaCard = getCardById('044');
+      const baseChar = player.board.find((c) => c.instanceId === baseId);
+      const baseCard = baseChar ? getCardById(baseChar.cardId) : undefined;
+      if (!sukunaCard || !baseChar || !baseCard || baseCard.type !== 'Core Character' || baseCard.name !== sukunaCard.formOf) {
+        return next;
+      }
       const zone = player.hand.includes('044') ? 'hand' : player.deck.includes('044') ? 'deck' : null;
       if (!zone) return next;
       next = performFormify(next, playerId, '044', baseId, zone, {
@@ -2375,33 +2381,6 @@ function advanceCombatDamagePairs(state: GameState): GameState {
   const activeId = next.activePlayerId;
   const defenderId = getOpponentId(activeId);
 
-  // Snapshot each blocking character's combat power once at the start of COMBAT_DAMAGE
-  // (after any pre-damage Response Window) so multi-blocking defenders still deal
-  // simultaneous damage to every attacker they blocked even if defeated in an earlier pair.
-  if (
-    next.pendingAttack.length > 0 &&
-    !next.pendingAttack.some((p) => p.damageResolved) &&
-    !next.pendingAttack.some((p) => p.blockerCombatPowerById)
-  ) {
-    const snapshotPowerMap: Record<string, number> = {};
-    for (const p of next.pendingAttack) {
-      for (const bid of p.blockerInstanceIds) {
-        if (snapshotPowerMap[bid] !== undefined) continue;
-        const blk = next.players[defenderId].board.find((c) => c.instanceId === bid);
-        if (blk) {
-          snapshotPowerMap[bid] = getCombatDamageValue(next, blk);
-        }
-      }
-    }
-    next = {
-      ...next,
-      pendingAttack: next.pendingAttack.map((p) => ({
-        ...p,
-        blockerCombatPowerById: snapshotPowerMap,
-      })),
-    };
-  }
-
   let safety = 0;
   while (safety < 20) {
     safety += 1;
@@ -2425,22 +2404,14 @@ function advanceCombatDamagePairs(state: GameState): GameState {
     const atkCard = getCardById(attacker.cardId);
     const atkDmg = pair.damageToBlockerPrevented ? 0 : getCombatDamageValue(next, attacker);
 
-    const activeBlockers: BoardCharacter[] = [];
-    const defeatedCombatBlockers: { instanceId: string; dmgToAttacker: number }[] = [];
-    for (const bid of pair.blockerInstanceIds) {
-      const living = next.players[defenderId].board.find((c) => c.instanceId === bid);
-      if (living) {
-        activeBlockers.push(living);
-      } else if (pair.blockerCombatPowerById?.[bid] !== undefined) {
-        defeatedCombatBlockers.push({
-          instanceId: bid,
-          dmgToAttacker: pair.damageToAttackerPrevented ? 0 : pair.blockerCombatPowerById[bid],
-        });
-      }
-    }
+    const activeBlockers = pair.blockerInstanceIds
+      .map((bid) => next.players[defenderId].board.find((c) => c.instanceId === bid))
+      .filter((c): c is BoardCharacter => Boolean(c));
 
-    if (activeBlockers.length === 0 && defeatedCombatBlockers.length === 0) {
-      // If blockers were assigned earlier and vanished (e.g. Vergil Judgement Cut / Light Snap), attack stays blocked!
+    if (activeBlockers.length === 0) {
+      // If blockers were removed before damage (e.g. Vergil Judgement Cut / Light Snap), attack stays blocked.
+      // If a shared multi-blocker was defeated by an earlier attacker in this combat, wasBlocked was cleared
+      // on this later pair so the attacker goes through unblocked.
       if (!pair.wasBlocked && pair.blockerInstanceIds.length === 0) {
         // Unblocked: deals combat damage directly to defending player's Core Health
         if (atkDmg > 0) {
@@ -2520,28 +2491,19 @@ function advanceCombatDamagePairs(state: GameState): GameState {
       };
     }
 
-    // Snapshot simultaneous blocker combat damage before applying damage to blockers
+    // Snapshot simultaneous blocker combat damage within this pair before applying damage to blockers
     const blockerDamageEntries = activeBlockers.map((blk) => {
       const effs = getActiveEffects(next, blk);
-      const snapPower = pair.blockerCombatPowerById?.[blk.instanceId];
       return {
         blocker: blk,
         cardName: getCardById(blk.cardId)?.name ?? 'Blocker',
-        dmgToAttacker: pair.damageToAttackerPrevented
-          ? 0
-          : snapPower ?? getCombatDamageValue(next, blk),
+        dmgToAttacker: pair.damageToAttackerPrevented ? 0 : getCombatDamageValue(next, blk),
         dmgFromAttacker: dmgToBlockerMap.get(blk.instanceId) ?? 0,
         had052: effs.some((e) => e.id === '052_blitz'),
         had059: effs.some((e) => e.id === '059_scar_drawback'),
       };
     });
-    const defeatedBlockerTotalDmg = defeatedCombatBlockers.reduce(
-      (sum, entry) => sum + entry.dmgToAttacker,
-      0
-    );
-    const totalBlockerDmg =
-      blockerDamageEntries.reduce((sum, e) => sum + e.dmgToAttacker, 0) +
-      defeatedBlockerTotalDmg;
+    const totalBlockerDmg = blockerDamageEntries.reduce((sum, e) => sum + e.dmgToAttacker, 0);
 
     // Also check fallen Kyrie for the attacking player's character taking combat damage from blockers
     const atkPlayer = next.players[activeId];
@@ -2647,15 +2609,10 @@ function advanceCombatDamagePairs(state: GameState): GameState {
     // Simultaneous battle damage: combined blockers damage attacker
     let attackerDefeated = false;
     if (totalBlockerDmg > 0) {
-      const blockerNameList = [
-        ...blockerDamageEntries.map((e) => e.cardName),
-        ...defeatedCombatBlockers.map(() => 'Blocker'),
-      ];
-      const blockerNames = blockerNameList.join(' + ');
+      const blockerNames = blockerDamageEntries.map((e) => e.cardName).join(' + ');
       const attackerRes = applyDamageToCharacter(next, attacker.instanceId, totalBlockerDmg, {
         isBattle: true,
-        sourceInstanceId:
-          blockerDamageEntries[0]?.blocker.instanceId ?? defeatedCombatBlockers[0]?.instanceId,
+        sourceInstanceId: blockerDamageEntries[0]?.blocker.instanceId,
         reason: `Blocked by ${blockerNames}`,
         battleTriggerEntries: blockerBattleTriggerEntries,
       });
@@ -4283,12 +4240,29 @@ function handleResolveInteractionBody(
                   }
                 : {}),
             },
-            pendingAttack: next.pendingAttack
-              .filter((a) => a.attackerInstanceId !== char.instanceId)
-              .map((a) => ({
-                ...a,
-                blockerInstanceIds: a.blockerInstanceIds.filter((id) => id !== char.instanceId),
-              })),
+            pendingAttack: (() => {
+              const currentPairId =
+                next.phase === 'COMBAT_DAMAGE' && !next.responseWindow
+                  ? next.pendingAttack.find((p) => !p.damageResolved)?.attackerInstanceId
+                  : undefined;
+              return next.pendingAttack
+                .filter((a) => a.attackerInstanceId !== char.instanceId)
+                .map((a) => {
+                  const hadBlocker = a.blockerInstanceIds.includes(char.instanceId);
+                  if (!hadBlocker) return a;
+                  const nextBlockers = a.blockerInstanceIds.filter((id) => id !== char.instanceId);
+                  const clearedLaterPair =
+                    currentPairId !== undefined &&
+                    !a.damageResolved &&
+                    a.attackerInstanceId !== currentPairId &&
+                    nextBlockers.length === 0;
+                  return {
+                    ...a,
+                    blockerInstanceIds: nextBlockers,
+                    ...(clearedLaterPair ? { wasBlocked: false } : {}),
+                  };
+                });
+            })(),
             lastEvent: {
               id: nextCounter,
               type: 'PLAY_CARD',

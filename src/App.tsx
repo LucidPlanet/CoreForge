@@ -24,6 +24,7 @@ import {
   addCardToEntries,
 } from '@/src/engine/deckValidation';
 import { CardId, Deck } from '@/src/engine/types';
+import { APP_VERSION, APP_VERSION_NOTES } from '@/src/utils/appVersion';
 import {
   CoreForgeBackupPayload,
   mergeDecks,
@@ -380,7 +381,7 @@ export default function App() {
     <div className="min-h-screen bg-[#041520] text-slate-100">
       {/* Three-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#14394f] bg-[#041520]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-[52px] max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
+        <div className="mx-auto flex h-[44px] sm:h-[52px] [@media(max-height:520px)]:h-[40px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6">
           {/* Zone 1: Brand Wordmark in Firlest */}
           <a
             href="#top"
@@ -388,13 +389,30 @@ export default function App() {
               e.preventDefault();
               navigateTo('home');
             }}
-            className="font-logo text-xl font-bold tracking-wider text-white whitespace-nowrap shrink-0"
+            className="inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0"
           >
-            Core Forge
+            <span className="font-logo text-base sm:text-xl [@media(max-height:520px)]:text-base font-bold tracking-wider text-white">
+              Core Forge
+            </span>
+            <span
+              className="group/ver relative inline-flex items-baseline"
+              tabIndex={0}
+              aria-label={APP_VERSION_NOTES}
+            >
+              <span className="font-mono text-[10px] sm:text-[11px] font-medium tracking-normal text-sky-300/65 transition-colors group-hover/ver:text-sky-200 tabular-nums">
+                v{APP_VERSION}
+              </span>
+              <span
+                role="tooltip"
+                className="pointer-events-none invisible absolute left-0 top-full z-50 mt-2 w-max max-w-[260px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 font-sans text-[11px] font-medium leading-snug tracking-normal text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/ver:visible group-hover/ver:opacity-100 group-focus-visible/ver:visible group-focus-visible/ver:opacity-100 whitespace-normal"
+              >
+                {APP_VERSION_NOTES}
+              </span>
+            </span>
           </a>
 
           {/* Zone 2: Concise Single-Line Navigation Links */}
-          <nav className="flex items-center gap-4 sm:gap-5 text-sm font-medium text-sky-100/80 overflow-x-auto cf-scroll">
+          <nav className="flex min-w-0 items-center gap-3 sm:gap-5 text-xs sm:text-sm font-medium text-sky-100/80 overflow-x-auto cf-scroll">
             {navItems.map((item) => (
               <button
                 key={item.id}
@@ -412,19 +430,24 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Player Name, Decks Drawer & Save Deck */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setPlayerNameModalOpen(true)}
+              aria-label={
+                preferences.playerName.trim()
+                  ? `Player name: ${preferences.playerName.trim()}`
+                  : 'Set your player name'
+              }
               title={
                 preferences.playerName.trim()
                   ? `Player name: ${preferences.playerName.trim()} (click to change)`
                   : 'Set your player name'
               }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-2 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
             >
               <User className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-              <span className="max-w-[110px] truncate">
+              <span className="hidden md:inline max-w-[110px] truncate">
                 {preferences.playerName.trim() || 'Set Name'}
               </span>
             </button>
@@ -433,7 +456,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setSavedDrawerOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-l-lg border border-[#1f4b66] bg-[#072030] px-3 py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 tabular-nums"
+                aria-label={`Saved decks (${savedDecks.length})`}
+                className="inline-flex h-8 sm:h-auto items-center gap-1 rounded-l-lg border border-[#1f4b66] bg-[#072030] px-2 sm:px-3 sm:py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 tabular-nums"
               >
                 <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
                 <span className="hidden sm:inline">Decks</span> ({savedDecks.length})
@@ -443,7 +467,7 @@ export default function App() {
                 onClick={handleNewDeck}
                 title="Create Blank Deck"
                 aria-label="Create Blank Deck"
-                className="inline-flex items-center justify-center rounded-r-lg border border-l-0 border-[#1f4b66] bg-[#072030] px-2 py-1.5 text-sky-300 transition-colors hover:border-sky-400 hover:bg-sky-500/15 hover:text-white shrink-0"
+                className="inline-flex h-8 sm:h-auto items-center justify-center rounded-r-lg border border-l-0 border-[#1f4b66] bg-[#072030] px-1.5 sm:px-2 sm:py-1.5 text-sky-300 transition-colors hover:border-sky-400 hover:bg-sky-500/15 hover:text-white shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -452,7 +476,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSaveDeck}
-                className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 whitespace-nowrap shrink-0"
+                className="rounded-lg bg-sky-500 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 whitespace-nowrap shrink-0"
               >
                 Save Deck
               </button>

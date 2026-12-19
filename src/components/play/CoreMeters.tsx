@@ -76,11 +76,12 @@ export const CoreHealthZone: React.FC<MeterProps> = ({ value, max, tone, label }
             : { x: 0, scale: 1 }
       }
       transition={{ type: 'tween', duration: 0.3 }}
-      className={`@container relative flex aspect-[5/7] w-full flex-col items-center justify-between overflow-visible rounded-lg border-2 p-1.5 @[76px]:p-2 shadow-inner ${borderClass}`}
+      className={`@container relative flex aspect-[5/7] w-full flex-col items-center justify-between overflow-visible rounded-lg border-2 p-1 @[64px]:p-1.5 @[76px]:p-2 shadow-inner ${borderClass}`}
       aria-label={`${label} Core Health ${value} of ${max}`}
     >
-      <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[10px] @[104px]:text-[11px] font-bold tracking-wider uppercase text-slate-200/90 text-center leading-tight">
-        Core Health
+      <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[10px] @[104px]:text-[11px] font-bold tracking-wider uppercase text-slate-200/90 text-center leading-none">
+        <span className="@[62px]:hidden">HP</span>
+        <span className="hidden @[62px]:inline">Core Health</span>
       </span>
 
       <div className="relative flex flex-col items-center justify-center my-auto">
@@ -119,7 +120,7 @@ export const CoreHealthZone: React.FC<MeterProps> = ({ value, max, tone, label }
               duration: isGain || isLoss ? 0.42 : 1.4,
               repeat: !isGain && !isLoss && isCritical ? Infinity : 0,
             }}
-            className={`relative z-10 flex h-7 w-7 @[64px]:h-9 @[64px]:w-9 @[82px]:h-11 @[82px]:w-11 @[104px]:h-13 @[104px]:w-13 items-center justify-center rounded-full border-2 transition-colors ${
+            className={`relative z-10 flex h-5 w-5 @[54px]:h-7 @[54px]:w-7 @[64px]:h-9 @[64px]:w-9 @[82px]:h-11 @[82px]:w-11 @[104px]:h-13 @[104px]:w-13 items-center justify-center rounded-full border-2 transition-colors ${
               isGain
                 ? 'border-emerald-300 bg-emerald-500/30 shadow-[0_0_16px_rgba(52,211,153,0.55)]'
                 : isLoss
@@ -130,7 +131,7 @@ export const CoreHealthZone: React.FC<MeterProps> = ({ value, max, tone, label }
             }`}
           >
             <Heart
-              className={`h-4 w-4 @[64px]:h-5 @[64px]:w-5 @[82px]:h-6 @[82px]:w-6 @[104px]:h-7 @[104px]:w-7 fill-current ${iconColor}`}
+              className={`h-3 w-3 @[54px]:h-4 @[54px]:w-4 @[64px]:h-5 @[64px]:w-5 @[82px]:h-6 @[82px]:w-6 @[104px]:h-7 @[104px]:w-7 fill-current ${iconColor}`}
             />
           </motion.div>
         </div>
@@ -140,12 +141,12 @@ export const CoreHealthZone: React.FC<MeterProps> = ({ value, max, tone, label }
           initial={{ scale: 1.28, opacity: 0.65 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'tween', duration: 0.24, ease: 'easeOut' }}
-          className={`mt-1 @[82px]:mt-1.5 font-mono text-base @[64px]:text-xl @[82px]:text-2xl @[104px]:text-3xl font-extrabold tabular-nums leading-none transition-colors ${
+          className={`mt-0.5 @[64px]:mt-1 @[82px]:mt-1.5 font-mono text-sm @[54px]:text-base @[64px]:text-xl @[82px]:text-2xl @[104px]:text-3xl font-extrabold tabular-nums leading-none transition-colors ${
             isGain ? 'text-emerald-300' : isLoss ? 'text-rose-300' : 'text-white'
           }`}
         >
           {value}
-          <span className="text-[9px] @[68px]:text-xs @[90px]:text-sm font-medium text-slate-400">
+          <span className="hidden @[60px]:inline text-[9px] @[68px]:text-xs @[90px]:text-sm font-medium text-slate-400">
             /{max}
           </span>
         </motion.div>
@@ -170,7 +171,7 @@ export const CoreHealthZone: React.FC<MeterProps> = ({ value, max, tone, label }
         </AnimatePresence>
       </div>
 
-      <div className="text-center text-[7.5px] @[72px]:text-[9.5px] @[96px]:text-[10.5px] font-semibold uppercase tracking-wider text-slate-300/80 truncate max-w-full leading-tight">
+      <div className="hidden @[52px]:block text-center text-[7.5px] @[72px]:text-[9.5px] @[96px]:text-[10.5px] font-semibold uppercase tracking-wider text-slate-300/80 truncate max-w-full leading-tight">
         {label}
       </div>
     </motion.div>
@@ -226,11 +227,12 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
             : { scale: 1 }
       }
       transition={{ type: 'tween', duration: isLoss ? 0.22 : 0.28 }}
-      className={`@container relative flex aspect-[5/7] w-full flex-col items-center justify-between overflow-visible rounded-lg border-2 p-1.5 @[76px]:p-2 shadow-inner ${borderClass}`}
+      className={`@container relative flex aspect-[5/7] w-full flex-col items-center justify-between overflow-visible rounded-lg border-2 p-1 @[64px]:p-1.5 @[76px]:p-2 shadow-inner ${borderClass}`}
       aria-label={`${label} Core Energy ${value} of ${max}`}
     >
-      <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[10px] @[104px]:text-[11px] font-bold tracking-wider uppercase text-slate-200/90 text-center leading-tight">
-        Core Energy
+      <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[10px] @[104px]:text-[11px] font-bold tracking-wider uppercase text-slate-200/90 text-center leading-none">
+        <span className="@[62px]:hidden">ENG</span>
+        <span className="hidden @[62px]:inline">Core Energy</span>
       </span>
 
       <div className="relative flex flex-col items-center justify-center my-auto">
@@ -273,7 +275,7 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
                   : { scale: 1, rotate: 0, y: 0 }
             }
             transition={{ type: 'tween', duration: isLoss ? 0.28 : 0.4 }}
-            className={`relative z-10 flex h-7 w-7 @[64px]:h-9 @[64px]:w-9 @[82px]:h-11 @[82px]:w-11 @[104px]:h-13 @[104px]:w-13 items-center justify-center rounded-full border-2 transition-colors ${
+            className={`relative z-10 flex h-5 w-5 @[54px]:h-7 @[54px]:w-7 @[64px]:h-9 @[64px]:w-9 @[82px]:h-11 @[82px]:w-11 @[104px]:h-13 @[104px]:w-13 items-center justify-center rounded-full border-2 transition-colors ${
               isGain
                 ? 'border-sky-300 bg-sky-500/35 text-sky-200 shadow-[0_0_18px_rgba(56,189,248,0.65)]'
                 : isLoss
@@ -283,7 +285,7 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
                     : 'border-rose-400/50 bg-rose-500/15 text-rose-300'
             }`}
           >
-            <Zap className="h-4 w-4 @[64px]:h-5 @[64px]:w-5 @[82px]:h-6 @[82px]:w-6 @[104px]:h-7 @[104px]:w-7 fill-current" />
+            <Zap className="h-3 w-3 @[54px]:h-4 @[54px]:w-4 @[64px]:h-5 @[64px]:w-5 @[82px]:h-6 @[82px]:w-6 @[104px]:h-7 @[104px]:w-7 fill-current" />
           </motion.div>
         </div>
 
@@ -292,12 +294,12 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
           initial={{ scale: isLoss ? 1.08 : 1.28, opacity: isLoss ? 0.85 : 0.65 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'tween', duration: isLoss ? 0.18 : 0.24, ease: 'easeOut' }}
-          className={`mt-1 @[82px]:mt-1.5 font-mono text-base @[64px]:text-xl @[82px]:text-2xl @[104px]:text-3xl font-extrabold tabular-nums leading-none transition-colors ${
+          className={`mt-0.5 @[64px]:mt-1 @[82px]:mt-1.5 font-mono text-sm @[54px]:text-base @[64px]:text-xl @[82px]:text-2xl @[104px]:text-3xl font-extrabold tabular-nums leading-none transition-colors ${
             isGain ? 'text-sky-300' : isLoss ? 'text-amber-300' : 'text-white'
           }`}
         >
           {value}
-          <span className="text-[9px] @[68px]:text-xs @[90px]:text-sm font-medium text-slate-400">
+          <span className="hidden @[60px]:inline text-[9px] @[68px]:text-xs @[90px]:text-sm font-medium text-slate-400">
             /{max}
           </span>
         </motion.div>
@@ -335,7 +337,7 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
         </AnimatePresence>
       </div>
 
-      <div className="text-center text-[7.5px] @[72px]:text-[9.5px] @[96px]:text-[10.5px] font-semibold uppercase tracking-wider text-slate-300/80 truncate max-w-full leading-tight">
+      <div className="hidden @[52px]:block text-center text-[7.5px] @[72px]:text-[9.5px] @[96px]:text-[10.5px] font-semibold uppercase tracking-wider text-slate-300/80 truncate max-w-full leading-tight">
         {label}
       </div>
     </motion.div>
@@ -435,9 +437,10 @@ export const DiscardZoneSlot: React.FC<{
       ) : (
         <div className="flex flex-col items-center justify-center p-1 @[76px]:p-1.5 text-center">
           <span className="font-sans text-[6.5px] @[68px]:text-[8px] @[82px]:text-[9px] font-bold uppercase tracking-wider text-slate-400/75 leading-tight">
-            Discard Pile
+            <span className="@[58px]:hidden">Disc</span>
+            <span className="hidden @[58px]:inline">Discard Pile</span>
           </span>
-          <span className="mt-0.5 @[76px]:mt-1 font-mono text-[9px] @[76px]:text-[10px] text-slate-500 tabular-nums">0</span>
+          <span className="mt-0.5 @[76px]:mt-1 font-mono text-[10px] @[76px]:text-[11px] font-bold text-slate-400 tabular-nums">0</span>
         </div>
       )}
     </button>

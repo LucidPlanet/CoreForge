@@ -93,6 +93,7 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
   const [selectedPlayerDeckId, setSelectedPlayerDeckId] = useState<string>(
     () => playerChoices[0]?.deck.id ?? ''
   );
+  const [cpuDeckTab, setCpuDeckTab] = useState<'preset' | 'saved'>('preset');
   const [selectedCpuDeckId, setSelectedCpuDeckId] = useState<string>(PRESET_DECKS[1].id);
   const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(defaultCpuDifficulty);
   const [firstPlayer, setFirstPlayer] = useState<'player1' | 'player2' | 'random'>('player1');
@@ -113,12 +114,18 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
     setTurnTimerSeconds(sanitizeTurnTimerSeconds(defaultTurnTimerSeconds));
   }, [defaultTurnTimerSeconds]);
 
+  const cpuDeckList = cpuDeckTab === 'preset' ? PRESET_DECKS : validSaved;
+  const allCpuDecks = useMemo(
+    () => [...PRESET_DECKS, ...validSaved],
+    [validSaved]
+  );
+
   const selectedPlayerDeck =
     playerChoices.find((p) => p.deck.id === selectedPlayerDeckId)?.deck ??
     playerChoices[0]?.deck ??
     null;
   const selectedCpuDeck =
-    PRESET_DECKS.find((d) => d.id === selectedCpuDeckId) ?? PRESET_DECKS[1];
+    allCpuDecks.find((d) => d.id === selectedCpuDeckId) ?? PRESET_DECKS[1];
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
@@ -250,56 +257,98 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
         {/* CPU Deck & Match Options */}
         <section className="flex flex-col justify-between gap-6 rounded-xl border border-[#14394f] bg-[#072030] p-5">
           <div>
-            <div className="mb-4 flex items-center justify-between gap-2">
+            <div className="mb-3 space-y-2.5">
               <h2 className="text-base font-bold text-white">
                 CPU Opponent Deck
               </h2>
+
+              <div
+                role="tablist"
+                aria-label="CPU deck source"
+                className="inline-flex rounded-lg border border-[#1f4b66] bg-[#041520] p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cpuDeckTab === 'preset'}
+                  onClick={() => setCpuDeckTab('preset')}
+                  className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap ${
+                    cpuDeckTab === 'preset'
+                      ? 'bg-rose-500/25 text-white'
+                      : 'text-sky-200/75 hover:text-white'
+                  }`}
+                >
+                  Pre-Made
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={cpuDeckTab === 'saved'}
+                  onClick={() => setCpuDeckTab('saved')}
+                  className={`rounded-md px-3 py-1 font-semibold transition-colors whitespace-nowrap ${
+                    cpuDeckTab === 'saved'
+                      ? 'bg-rose-500/25 text-white'
+                      : 'text-sky-200/75 hover:text-white'
+                  }`}
+                >
+                  Your Decks
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 max-h-[300px] overflow-y-auto cf-scroll pr-1">
-              {PRESET_DECKS.map((deck) => {
-                const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
-                const selected = deck.id === selectedCpuDeck.id;
-                return (
-                  <button
-                    key={deck.id}
-                    type="button"
-                    onClick={() => setSelectedCpuDeckId(deck.id)}
-                    onMouseEnter={() => leader && onHoverCard?.(leader.id)}
-                    onMouseLeave={() => onHoverCard?.(null)}
-                    className={`flex items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
-                      selected
-                        ? 'border-rose-400 bg-rose-500/15'
-                        : 'border-[#14394f] bg-[#041520]/80 hover:border-rose-500/45'
-                    }`}
-                  >
-                    <div className="w-11 shrink-0">
-                      {leader && (
-                        <CardVisual
-                          card={leader}
-                          size="xs"
-                          cosmetics={EMPTY_CARD_COSMETICS}
-                        />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold text-sm text-white">
-                        {deck.name}
-                      </span>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-300/75 truncate">
-                        {leader?.class && (
-                          <ClassIcon characterClass={leader.class} className="h-3.5 w-3.5" />
+            {cpuDeckList.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[#1b4965] bg-[#041520]/60 px-6 py-10 text-center">
+                <p className="text-sm font-semibold text-white">No valid saved decks found</p>
+                <p className="mt-1 max-w-xs text-xs text-sky-200/70">
+                  Build and save a legal 30-card deck in the Deckbuilder to have the CPU play it.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2.5 max-h-[300px] overflow-y-auto cf-scroll pr-1">
+                {cpuDeckList.map((deck) => {
+                  const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
+                  const selected = deck.id === selectedCpuDeck.id;
+                  return (
+                    <button
+                      key={deck.id}
+                      type="button"
+                      onClick={() => setSelectedCpuDeckId(deck.id)}
+                      onMouseEnter={() => leader && onHoverCard?.(leader.id)}
+                      onMouseLeave={() => onHoverCard?.(null)}
+                      className={`flex items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
+                        selected
+                          ? 'border-rose-400 bg-rose-500/15'
+                          : 'border-[#14394f] bg-[#041520]/80 hover:border-rose-500/45'
+                      }`}
+                    >
+                      <div className="w-11 shrink-0">
+                        {leader && (
+                          <CardVisual
+                            card={leader}
+                            size="xs"
+                            cosmetics={EMPTY_CARD_COSMETICS}
+                          />
                         )}
-                        <span className="truncate">
-                          Leader: {leader?.name ?? '—'} · {leader?.series ?? 'Core'}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-sm text-white">
+                          {deck.name}
                         </span>
-                      </p>
-                    </div>
-                    {selected && <Check className="h-4 w-4 text-rose-400 shrink-0" />}
-                  </button>
-                );
-              })}
-            </div>
+                        <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-300/75 truncate">
+                          {leader?.class && (
+                            <ClassIcon characterClass={leader.class} className="h-3.5 w-3.5" />
+                          )}
+                          <span className="truncate">
+                            Leader: {leader?.name ?? '—'} · {leader?.series ?? 'Core'}
+                          </span>
+                        </p>
+                      </div>
+                      {selected && <Check className="h-4 w-4 text-rose-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="space-y-4 border-t border-[#14394f] pt-4">

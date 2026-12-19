@@ -342,7 +342,6 @@ export interface PendingAttackEntry {
   damageToAttackerPrevented?: boolean;
   damageResolved?: boolean;
   kyrieDeclinedInstanceIds?: string[];
-  blockerCombatPowerById?: Record<string, number>;
 }
 
 export interface LastActionEvent {

@@ -51,7 +51,7 @@ export const PRESET_DECKS: Deck[] = [
   },
   {
     id: 'preset_lis_rewind',
-    name: 'Arcadia Bay Time',
+    name: 'Time Rewind',
     leaderId: '014',
     updatedAt: '2026-01-01T00:00:00.000Z',
     entries: [

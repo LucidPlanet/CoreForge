@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   ArrowRight,
+  BookOpen,
   Cpu,
   Eye,
   Flag,
   Globe,
   Layers,
   Minus,
+  MoreHorizontal,
   Plus,
   ScrollText,
   Shield,
@@ -34,6 +36,8 @@ import {
   getFormifyDurationMs,
 } from '@/src/components/play/BattleAnimationLayer';
 import { BattleCardInfoPanel } from '@/src/components/play/BattleCardInfoPanel';
+import { CardPeekBanner } from '@/src/components/play/CardPeekBanner';
+import { HandCardItem } from '@/src/components/play/HandCardItem';
 import {
   CoreEnergyZone,
   CoreHealthZone,
@@ -217,6 +221,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     cardId: CardId;
     handIndex: number;
   } | null>(null);
+  const [touchDragState, setTouchDragState] = useState<{
+    cardId: CardId;
+    handIndex: number;
+    x: number;
+    y: number;
+    hoverSlot: { kind: 'board' | 'set'; idx: number } | null;
+  } | null>(null);
   const [selectedBoardCharId, setSelectedBoardCharId] = useState<string | null>(null);
   const [selectedAttackerForBlock, setSelectedAttackerForBlock] = useState<string | null>(null);
   const [selectedBlockerToAssign, setSelectedBlockerToAssign] = useState<string | null>(null);
@@ -229,6 +240,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [battleStartKey, setBattleStartKey] = useState<string | null>(null);
   const battleStartSessionIdRef = useRef<string>('');
   const dragActiveRef = useRef<boolean>(false);
+  const pendingTouchDragRef = useRef<{
+    cardId: CardId;
+    handIndex: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const touchDragCleanupRef = useRef<(() => void) | null>(null);
+  const suppressHandClickRef = useRef<boolean>(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
+  const peekActiveRef = useRef<boolean>(false);
+  const touchDragContextRef = useRef<{
+    viewerId: PlayerId;
+    isCoreCharCard: (cardId: CardId) => boolean;
+    isActionOrReactionCard: (cardId: CardId) => boolean;
+    meBoardSlots: (BoardCharacter | undefined)[];
+    meSetSlots: (SetCard | undefined)[];
+    placeCharacterIntoSlot: (slotIdx: number, cardId?: CardId) => void;
+    placeIntoSetSlot: (slotIdx: number, cardId?: CardId) => void;
+  } | null>(null);
   const pendingActionSlotRef = useRef<number | undefined>(undefined);
   const lastSeenEventIdRef = useRef<number | null>(null);
   const lastTurnSfxRef = useRef<string>('');
@@ -257,10 +289,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
     cardId: CardId;
     ownerId?: PlayerId;
   } | null>(null);
+  const [peekCardState, setPeekCardState] = useState<{
+    cardId: CardId;
+    ownerId?: PlayerId;
+    placement: 'top' | 'bottom';
+  } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const [cardInfoCollapsed, setCardInfoCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 900 : false
   );
+  const [mobileInfoOpen, setMobileInfoOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 820,
+  }));
+  const isCompactLandscape =
+    viewportSize.height <= 520 && viewportSize.width > viewportSize.height;
+  const isMobilePortrait = viewportSize.width < 768 && !isCompactLandscape;
+  const isCompactMobile = isMobilePortrait || isCompactLandscape;
   const [inspectedPanelCard, setInspectedPanelCard] = useState<{
     cardId: CardId;
     ownerId?: PlayerId;
@@ -275,6 +323,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const battleColumnRef = useRef<HTMLDivElement | null>(null);
   const arenaInnerRef = useRef<HTMLDivElement | null>(null);
   const centerBarRef = useRef<HTMLDivElement | null>(null);
+  const handTrayRef = useRef<HTMLDivElement | null>(null);
+  const [handTraySize, setHandTraySize] = useState<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? Math.max(240, window.innerWidth - 24) : 640,
+    height: 112,
+  });
 
   // Card movement flights, Formify surge bursts, and Victory/Defeat banner state
   const prevAnimStateRef = useRef<GameState | null>(null);
@@ -351,6 +404,44 @@ export const PlayView: React.FC<PlayViewProps> = ({
     };
   }, [isMatchInProgress]);
 
+  // Track viewport size for responsive portrait / landscape / desktop switching
+  useEffect(() => {
+    const updateViewport = () => {
+      setViewportSize((prev) => {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        if (prev.width === w && prev.height === h) return prev;
+        return { width: w, height: h };
+      });
+    };
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    window.addEventListener('orientationchange', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('orientationchange', updateViewport);
+    };
+  }, []);
+
+  // Close mobile toolbar overflow menu on outside tap or Escape
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
+
   useEffect(() => {
     if (!isMatchActive) return;
 
@@ -358,12 +449,23 @@ export const PlayView: React.FC<PlayViewProps> = ({
       const rootEl = rootContainerRef.current;
       const arenaEl = arenaInnerRef.current;
       const barEl = centerBarRef.current;
+      const handEl = handTrayRef.current;
       if (!rootEl && !arenaEl) return;
 
       const nextRootH = rootEl ? rootEl.clientHeight : Math.max(320, window.innerHeight - 53);
-      const nextArenaW = arenaEl ? arenaEl.clientWidth : Math.max(320, window.innerWidth - 48);
-      const nextArenaH = arenaEl ? arenaEl.clientHeight : Math.max(220, nextRootH - 200);
-      const nextBarH = barEl ? barEl.getBoundingClientRect().height : 44;
+      const nextArenaW = arenaEl ? arenaEl.clientWidth : Math.max(280, window.innerWidth - 16);
+      const nextArenaH = arenaEl ? arenaEl.clientHeight : Math.max(180, nextRootH - 180);
+      const nextBarH = barEl ? barEl.getBoundingClientRect().height : 40;
+
+      if (handEl) {
+        const nextHandW = handEl.clientWidth;
+        const nextHandH = handEl.clientHeight;
+        setHandTraySize((prev) =>
+          Math.abs(prev.width - nextHandW) < 1 && Math.abs(prev.height - nextHandH) < 1
+            ? prev
+            : { width: nextHandW, height: nextHandH }
+        );
+      }
 
       setLayoutMetrics((prev) => {
         if (
@@ -390,6 +492,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (rootContainerRef.current) observer.observe(rootContainerRef.current);
       if (arenaInnerRef.current) observer.observe(arenaInnerRef.current);
       if (centerBarRef.current) observer.observe(centerBarRef.current);
+      if (handTrayRef.current) observer.observe(handTrayRef.current);
     }
     window.addEventListener('resize', measure);
 
@@ -398,7 +501,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
       observer?.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [isMatchActive, preferences.battleScale.hudScale, cardInfoCollapsed]);
+  }, [
+    isMatchActive,
+    preferences.battleScale.hudScale,
+    cardInfoCollapsed,
+    isCompactLandscape,
+    isMobilePortrait,
+    selectedHandIdx,
+  ]);
 
   // Clear temporary local prompts when switching out of an active match or starting a new match
   useEffect(() => {
@@ -847,27 +957,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const matchId = matchSessionRef.current.id || `match_${Date.now()}`;
     matchSessionRef.current.id = matchId;
 
-    onRecordMatchResult({
-      id: matchId,
-      mode: isOnlineMatch ? 'online' : 'cpu',
-      result: didWin ? 'win' : 'loss',
-      turns: gameState.turnNumber,
-      durationSeconds,
-      playerDeckId,
-      playerDeckName,
-      playerLeaderId: mePlayer.leaderId ?? null,
-      opponentName: oppPlayer.name,
-      opponentDeckName: oppDeckName,
-      opponentLeaderId: oppPlayer.leaderId ?? null,
-      playerFinalHealth: mePlayer.coreHealth,
-      opponentFinalHealth: oppPlayer.coreHealth,
-      cardsPlayed: matchSessionRef.current.cardsPlayed,
-      coreDamageDealt: Math.max(
-        matchSessionRef.current.coreDamageDealt,
-        Math.max(0, STARTING_CORE_HEALTH - oppPlayer.coreHealth)
-      ),
-      charactersDefeated: matchSessionRef.current.charactersDefeated,
-    });
+    if (isOnlineMatch || !preferences.excludeCpuFromStats) {
+      onRecordMatchResult({
+        id: matchId,
+        mode: isOnlineMatch ? 'online' : 'cpu',
+        result: didWin ? 'win' : 'loss',
+        turns: gameState.turnNumber,
+        durationSeconds,
+        playerDeckId,
+        playerDeckName,
+        playerLeaderId: mePlayer.leaderId ?? null,
+        opponentName: oppPlayer.name,
+        opponentDeckName: oppDeckName,
+        opponentLeaderId: oppPlayer.leaderId ?? null,
+        playerFinalHealth: mePlayer.coreHealth,
+        opponentFinalHealth: oppPlayer.coreHealth,
+        cardsPlayed: matchSessionRef.current.cardsPlayed,
+        coreDamageDealt: Math.max(
+          matchSessionRef.current.coreDamageDealt,
+          Math.max(0, STARTING_CORE_HEALTH - oppPlayer.coreHealth)
+        ),
+        charactersDefeated: matchSessionRef.current.charactersDefeated,
+      });
+    }
 
     if (!isOnlineMatch && cpuReplayRef.current && !cpuReplayRef.current.finalized) {
       cpuReplayRef.current.finalized = true;
@@ -897,6 +1009,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     onRecordMatchResult,
     onSaveReplay,
     preferences.soundEffectsEnabled,
+    preferences.excludeCpuFromStats,
   ]);
 
   // Persist completed online match replay once received/built (align ID with MatchHistoryEntry if available)
@@ -943,6 +1056,205 @@ export const PlayView: React.FC<PlayViewProps> = ({
       gameState?.pendingInteraction,
     ]
   );
+
+  const handleStartPeek = useCallback(
+    (cardId: CardId, ownerId: PlayerId | undefined, placement: 'top' | 'bottom') => {
+      if (cardId === HIDDEN_CARD_ID || !getCardById(cardId)) return;
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      peekActiveRef.current = true;
+      setPeekCardState({ cardId, ownerId, placement });
+    },
+    []
+  );
+
+  const handleEndPeek = useCallback(() => {
+    peekActiveRef.current = false;
+    setPeekCardState(null);
+  }, []);
+
+  const clearTouchDragListeners = useCallback(() => {
+    if (touchDragCleanupRef.current) {
+      touchDragCleanupRef.current();
+      touchDragCleanupRef.current = null;
+    }
+  }, []);
+
+  const findValidTouchDropSlot = useCallback(
+    (x: number, y: number, cardId: CardId): { kind: 'board' | 'set'; idx: number } | null => {
+      const ctx = touchDragContextRef.current;
+      const container = rootContainerRef.current;
+      if (!ctx || !container) return null;
+
+      const wantBoard = ctx.isCoreCharCard(cardId);
+      const wantSet = ctx.isActionOrReactionCard(cardId);
+      if (!wantBoard && !wantSet) return null;
+
+      const slotCount = wantBoard ? MAX_BOARD_SLOTS : MAX_SET_SLOTS;
+      const kind: 'board' | 'set' = wantBoard ? 'board' : 'set';
+      const slots = wantBoard ? ctx.meBoardSlots : ctx.meSetSlots;
+
+      // First try exact hit-testing via elementsFromPoint
+      const els = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
+      for (const el of els) {
+        const anchorEl = (el as HTMLElement).closest?.('[data-zone-anchor]') as HTMLElement | null;
+        const anchor = anchorEl?.getAttribute('data-zone-anchor');
+        if (!anchor) continue;
+        const prefix = `${ctx.viewerId}:${kind}:`;
+        if (anchor.startsWith(prefix)) {
+          const idx = Number(anchor.slice(prefix.length));
+          if (Number.isInteger(idx) && idx >= 0 && idx < slotCount && !slots[idx]) {
+            return { kind, idx };
+          }
+        }
+      }
+
+      // Fallback: bounding-box hit-testing with a small touch forgiveness margin
+      const pad = 12;
+      for (let idx = 0; idx < slotCount; idx += 1) {
+        if (slots[idx]) continue;
+        const el = container.querySelector<HTMLElement>(
+          `[data-zone-anchor="${ctx.viewerId}:${kind}:${idx}"]`
+        );
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (
+          x >= rect.left - pad &&
+          x <= rect.right + pad &&
+          y >= rect.top - pad &&
+          y <= rect.bottom + pad
+        ) {
+          return { kind, idx };
+        }
+      }
+      return null;
+    },
+    []
+  );
+
+  const handleTouchHandPointerDown = useCallback(
+    (e: React.PointerEvent, cardId: CardId, handIndex: number) => {
+      if (e.pointerType !== 'touch') return;
+      clearTouchDragListeners();
+      pendingTouchDragRef.current = {
+        cardId,
+        handIndex,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+      };
+
+      const scheduleClickUnsuppress = () => {
+        if (suppressClickTimerRef.current !== null) {
+          window.clearTimeout(suppressClickTimerRef.current);
+        }
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickTimerRef.current = null;
+          suppressHandClickRef.current = false;
+        }, 160);
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        const pending = pendingTouchDragRef.current;
+        if (!pending || ev.pointerId !== pending.pointerId) return;
+        if (!pending.active) {
+          if (peekActiveRef.current) return;
+          const dist = Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY);
+          if (dist < 12) return;
+          pending.active = true;
+          suppressHandClickRef.current = true;
+          dragActiveRef.current = true;
+          setSelectedHandIdx(null);
+          setHandPlaceIntent('DEFAULT');
+          setDraggedHandCard({ cardId: pending.cardId, handIndex: pending.handIndex });
+        }
+        if (ev.cancelable) ev.preventDefault();
+        const hoverSlot = findValidTouchDropSlot(ev.clientX, ev.clientY, pending.cardId);
+        setTouchDragState({
+          cardId: pending.cardId,
+          handIndex: pending.handIndex,
+          x: ev.clientX,
+          y: ev.clientY,
+          hoverSlot,
+        });
+      };
+
+      const finish = (ev: PointerEvent, isCancel: boolean) => {
+        const pending = pendingTouchDragRef.current;
+        if (!pending || ev.pointerId !== pending.pointerId) return;
+        clearTouchDragListeners();
+        pendingTouchDragRef.current = null;
+        if (!pending.active) return;
+
+        const dropSlot = isCancel
+          ? null
+          : findValidTouchDropSlot(ev.clientX, ev.clientY, pending.cardId);
+        dragActiveRef.current = false;
+        setDraggedHandCard(null);
+        setTouchDragState(null);
+        scheduleClickUnsuppress();
+
+        if (dropSlot) {
+          const ctx = touchDragContextRef.current;
+          if (dropSlot.kind === 'board') {
+            ctx?.placeCharacterIntoSlot(dropSlot.idx, pending.cardId);
+          } else {
+            ctx?.placeIntoSetSlot(dropSlot.idx, pending.cardId);
+          }
+        }
+      };
+
+      const onUp = (ev: PointerEvent) => finish(ev, false);
+      const onCancel = (ev: PointerEvent) => finish(ev, true);
+
+      window.addEventListener('pointermove', onMove, { passive: false });
+      window.addEventListener('pointerup', onUp, { capture: true });
+      window.addEventListener('pointercancel', onCancel, { capture: true });
+      touchDragCleanupRef.current = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp, { capture: true });
+        window.removeEventListener('pointercancel', onCancel, { capture: true });
+      };
+    },
+    [clearTouchDragListeners, findValidTouchDropSlot]
+  );
+
+  const shouldSuppressHandClick = useCallback(() => {
+    if (suppressHandClickRef.current) {
+      suppressHandClickRef.current = false;
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+      return true;
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    if (!gameState || zoomedCardState) {
+      peekActiveRef.current = false;
+      setPeekCardState(null);
+    }
+    if (!gameState) {
+      clearTouchDragListeners();
+      pendingTouchDragRef.current = null;
+      setTouchDragState(null);
+    }
+  }, [gameState, zoomedCardState, clearTouchDragListeners]);
+
+  useEffect(() => {
+    return () => {
+      clearTouchDragListeners();
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = null;
+      }
+    };
+  }, [clearTouchDragListeners]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1455,9 +1767,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
         ids: me.board.map((c) => c.instanceId),
       },
       '045': {
-        title: 'Enchain: Select a Core Character you control to possess',
+        title: 'Enchain: Select Yuji Itadori to possess',
         ids: me.board
-          .filter((c) => getCardById(c.cardId)?.type === 'Core Character')
+          .filter((c) => {
+            const bc = getCardById(c.cardId);
+            return bc?.type === 'Core Character' && bc.name === 'Yuji Itadori';
+          })
           .map((c) => c.instanceId),
       },
       '047': {
@@ -1858,6 +2173,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [selectedChar, gameState, viewerId, opponentId]);
 
   const zoomedCard = zoomedCardState ? getCardById(zoomedCardState.cardId) ?? null : null;
+  const peekCard = peekCardState ? getCardById(peekCardState.cardId) ?? null : null;
 
   // =========================================================================
   // PRE-MATCH HUB: Switch between Play vs. CPU and Play Online (P2P)
@@ -2122,7 +2438,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (card.id === '045') {
         return (
           (me.hand.includes('044') || me.deck.includes('044')) &&
-          me.board.some((c) => getCardById(c.cardId)?.type === 'Core Character')
+          me.board.some((c) => {
+            const bc = getCardById(c.cardId);
+            return bc?.type === 'Core Character' && bc.name === 'Yuji Itadori';
+          })
         );
       }
       if (card.id === '046') {
@@ -2315,24 +2634,42 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return null;
   })();
 
-  const placeIntoSetSlot = (slotIdx: number) => {
-    if (!activeHandCard || !resolvedSetPlacementAction) return;
+  const placeIntoSetSlot = (slotIdx: number, explicitCardId?: CardId) => {
+    const targetCard = explicitCardId ? getCardById(explicitCardId) ?? null : activeHandCard;
+    if (!targetCard) return;
+    const playable = explicitCardId ? isHandCardPlayable(explicitCardId) : activeHandPlayable;
+    const settable = explicitCardId ? canSetCardFromHand(explicitCardId) : activeHandSettable;
+    const action: 'PLAY' | 'SET' | null =
+      targetCard.type === 'Reaction Card'
+        ? settable
+          ? 'SET'
+          : null
+        : !explicitCardId && !draggedHandCard && handPlaceIntent === 'SET' && settable
+          ? 'SET'
+          : playable
+            ? 'PLAY'
+            : settable
+              ? 'SET'
+              : null;
+    if (!action) return;
     dragActiveRef.current = false;
     setDraggedHandCard(null);
-    if (resolvedSetPlacementAction === 'SET') {
+    if (action === 'SET') {
       dispatch({
         type: 'SET_CARD',
         playerId: viewerId,
-        cardId: activeHandCard.id,
+        cardId: targetCard.id,
         slotIndex: slotIdx,
       });
     } else {
-      handlePlayActionCard(activeHandCard, slotIdx);
+      handlePlayActionCard(targetCard, slotIdx);
     }
   };
 
-  const placeCharacterIntoSlot = (slotIdx: number) => {
-    if (!activeHandCard || activeHandCard.type !== 'Core Character' || !activeHandPlayable) {
+  const placeCharacterIntoSlot = (slotIdx: number, explicitCardId?: CardId) => {
+    const targetCard = explicitCardId ? getCardById(explicitCardId) ?? null : activeHandCard;
+    const playable = explicitCardId ? isHandCardPlayable(explicitCardId) : activeHandPlayable;
+    if (!targetCard || targetCard.type !== 'Core Character' || !playable) {
       return;
     }
     dragActiveRef.current = false;
@@ -2340,9 +2677,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
     dispatch({
       type: 'PLAY_CORE_CHARACTER',
       playerId: viewerId,
-      cardId: activeHandCard.id,
+      cardId: targetCard.id,
       slotIndex: slotIdx,
     });
+  };
+
+  touchDragContextRef.current = {
+    viewerId,
+    isCoreCharCard: (cid) => getCardById(cid)?.type === 'Core Character',
+    isActionOrReactionCard: (cid) => {
+      const t = getCardById(cid)?.type;
+      return t === 'Action Card' || t === 'Reaction Card';
+    },
+    meBoardSlots,
+    meSetSlots,
+    placeCharacterIntoSlot,
+    placeIntoSetSlot,
   };
 
   const canToggleTimerInMatch = !isOnlineMatch || peer.role === 'host';
@@ -2413,19 +2763,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const arRel = battleScale.actionZoneScale / 100;
   const midRel = Math.max(charRel, arRel);
 
-  const rowGapPx = arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 8;
-  const barGapPx = arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 10;
-  const colGapPx = arenaWidth < 540 ? 4 : arenaWidth < 780 ? 8 : 12;
+  const rowGapPx = isCompactLandscape ? 2 : isMobilePortrait ? 4 : arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 8;
+  const barGapPx = isCompactLandscape ? 2 : isMobilePortrait ? 4 : arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 10;
+  const colGapPx = isCompactMobile ? 3 : arenaWidth < 540 ? 4 : arenaWidth < 780 ? 8 : 12;
 
   const totalColUnits = 2 * sideRel + 4 * midRel;
   const arRowUnitH = 1.4 * Math.max(sideRel, arRel);
   const charRowUnitH = 1.4 * Math.max(sideRel, charRel);
   const totalRowUnits = 2 * arRowUnitH + 2 * charRowUnitH;
 
-  const availArenaW = Math.max(220, arenaWidth - 2);
+  const availArenaW = Math.max(200, arenaWidth - 2);
   const availArenaH = Math.max(
     120,
-    arenaHeight - centerBarHeight - 2 * barGapPx - 2 * rowGapPx - 4
+    arenaHeight - centerBarHeight - 2 * barGapPx - 2 * rowGapPx - 2
   );
   const maxUByWidth = (availArenaW - 5 * colGapPx) / totalColUnits;
   const maxUByHeight = availArenaH / totalRowUnits;
@@ -2443,13 +2793,95 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const playmatWidthPx = 2 * sideColPx + 4 * midColPx + 5 * colGapPx;
   const unifiedGridCols = `${sideColPx}px ${midColPx}px ${midColPx}px ${midColPx}px ${midColPx}px ${sideColPx}px`;
   const hudZoomStyle: React.CSSProperties =
-    battleScale.hudScale !== 100 ? { zoom: battleScale.hudScale / 100 } : {};
+    !isCompactMobile && battleScale.hudScale !== 100
+      ? { zoom: battleScale.hudScale / 100 }
+      : {};
   const costBubbleSizeClass =
     handCardWidthPx < 54
       ? 'h-5 min-w-5 px-1 text-[10px] -top-1.5 -left-1.5'
       : handCardWidthPx < 70
         ? 'h-6 min-w-6 px-1.5 text-xs -top-2 -left-2'
         : 'h-[30px] min-w-[30px] px-1.5 text-[13px] -top-2.5 -left-2.5';
+
+  // Overlapping / fanned hand geometry for mobile portrait & compact landscape
+  const mobileHandCount = me.hand.length;
+  const landscapeRows =
+    isCompactLandscape && mobileHandCount > 5 && handTraySize.height >= 165 ? 2 : 1;
+  const fannedCardW = (() => {
+    if (isCompactLandscape) {
+      const availW = Math.max(160, handTraySize.width - 16);
+      const availH = Math.max(66, handTraySize.height - 16);
+      if (landscapeRows === 2) {
+        const maxHPerRow = Math.max(58, Math.floor((availH - 8) / 2));
+        const byH = Math.floor(maxHPerRow / 1.4);
+        const byW = Math.floor(availW / 3.4);
+        return Math.max(40, Math.min(64, byH, byW));
+      }
+      const byH = Math.floor(Math.max(60, availH - 8) / 1.4);
+      const target = Math.min(72, byH, Math.floor(availW * 0.25));
+      return Math.max(42, target);
+    }
+    // Mobile portrait: generous readable cards in a single overlapping fan with zero horizontal clipping
+    const availW = Math.max(220, handTraySize.width - 20);
+    const maxByH = Math.floor(Math.max(76, Math.min(124, rootHeight * 0.145)) / 1.4);
+    const target = Math.min(82, maxByH, Math.floor(availW * 0.235));
+    return Math.max(56, target);
+  })();
+  const fannedCardH = Math.round(fannedCardW * 1.4);
+  const fannedStageHeight = isCompactLandscape
+    ? landscapeRows === 2
+      ? fannedCardH * 2 + 20
+      : fannedCardH + 18
+    : fannedCardH + 24;
+
+  const getFannedCardLayout = (idx: number, count: number) => {
+    if (isCompactLandscape && landscapeRows === 2) {
+      const perRow = Math.ceil(count / 2);
+      const row = idx < perRow ? 0 : 1;
+      const col = row === 0 ? idx : idx - perRow;
+      const rowCount = row === 0 ? perRow : count - perRow;
+      const sidePad = 8;
+      const usableW = Math.max(fannedCardW, handTraySize.width - sidePad * 2);
+      const naturalW = rowCount * fannedCardW + Math.max(0, rowCount - 1) * 6;
+      const step =
+        rowCount <= 1
+          ? 0
+          : naturalW <= usableW
+            ? fannedCardW + 6
+            : (usableW - fannedCardW) / (rowCount - 1);
+      const totalRowW = rowCount <= 1 ? fannedCardW : fannedCardW + step * (rowCount - 1);
+      const startX = (handTraySize.width - totalRowW) / 2;
+      return {
+        leftPx: startX + col * step,
+        topPx: row === 0 ? 8 : 8 + fannedCardH + 6,
+        rotateDeg: 0,
+        zIndex: row * 10 + col + 1,
+      };
+    }
+
+    const sidePad = isMobilePortrait ? 12 : 8;
+    const usableW = Math.max(fannedCardW, handTraySize.width - sidePad * 2);
+    const naturalGap = count <= 4 ? 8 : 4;
+    const naturalW = count * fannedCardW + Math.max(0, count - 1) * naturalGap;
+    const step =
+      count <= 1
+        ? 0
+        : naturalW <= usableW
+          ? fannedCardW + naturalGap
+          : (usableW - fannedCardW) / (count - 1);
+    const totalFanW = count <= 1 ? fannedCardW : fannedCardW + step * (count - 1);
+    const startX = (handTraySize.width - totalFanW) / 2;
+    const mid = (count - 1) / 2;
+    const norm = mid > 0 ? (idx - mid) / mid : 0; // -1 .. 1
+    const maxRot = isCompactLandscape ? 0 : Math.min(6, Math.max(0, (count - 1) * 1.1));
+    const archDrop = isCompactLandscape ? 0 : Math.round(norm * norm * Math.min(8, count * 1.1));
+    return {
+      leftPx: startX + idx * step,
+      topPx: (isCompactLandscape ? 10 : 16) + archDrop,
+      rotateDeg: norm * maxRot,
+      zIndex: idx + 1,
+    };
+  };
 
   // Attacker index badges (#1, #2, ...) and projected incoming damage for multi-blocker clarity
   const attackerNumberMap = new Map<string, number>();
@@ -2488,9 +2920,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
     <MotionConfig reducedMotion={motionReducedPref}>
     <div
       ref={rootContainerRef}
-      className="relative mx-auto flex h-[calc(100dvh-53px)] max-w-[1640px] items-stretch gap-2 overflow-hidden px-2.5 py-1.5 sm:px-4"
+      className="relative mx-auto flex h-[calc(100dvh-45px)] sm:h-[calc(100dvh-53px)] [@media(max-height:520px)]:h-[calc(100dvh-41px)] max-w-[1640px] items-stretch gap-1.5 sm:gap-2 overflow-hidden p-1 sm:px-4 sm:py-1.5"
     >
-      {/* Collapsible Left Card Info Panel (Sticky Hover + Most Recently Played Public Card) */}
+      {/* Card Info: Left Sidebar on Desktop, Dismissible Bottom Sheet on Mobile Portrait & Compact Landscape */}
       <BattleCardInfoPanel
         cardId={inspectedPanelCard?.cardId ?? null}
         cosmetics={
@@ -2503,12 +2935,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
         onZoomCard={(cid) =>
           setZoomedCardState({ cardId: cid, ownerId: inspectedPanelCard?.ownerId })
         }
+        mobileSheet={isCompactMobile}
+        mobileOpen={mobileInfoOpen}
+        onCloseMobile={() => setMobileInfoOpen(false)}
       />
 
-      {/* Right Main Battle Column: Top Bar + Playmat Arena + Hand Dock */}
+      {/* Right Main Battle Column: Top Bar + (Arena + Hand Dock stacked vertically on portrait/desktop, side-by-side on compact landscape) */}
       <div
         ref={battleColumnRef}
-        className="relative flex min-w-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden"
+        className="relative flex min-w-0 flex-1 flex-col justify-between gap-1 sm:gap-1.5 overflow-hidden"
       >
       <BattleAnimationLayer
         flights={cardFlights}
@@ -2518,177 +2953,387 @@ export const PlayView: React.FC<PlayViewProps> = ({
       />
 
       {/* Compact Match Top Bar: Opponent Hand + Controls */}
-      <div
-        style={hudZoomStyle}
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#14394f] bg-[#061c2a] px-3 py-1.5"
-      >
-        {/* Opponent Status & Face-Down Hand */}
-        <div data-zone-anchor={`${opponentId}:hand`} className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300">
+      {isCompactMobile ? (
+        <div className="relative z-30 flex shrink-0 items-center justify-between gap-1.5 rounded-xl border border-[#14394f] bg-[#061c2a] px-2 py-0.5">
+          {/* Compact Opponent Summary */}
+          <div
+            data-zone-anchor={`${opponentId}:hand`}
+            className="flex min-w-0 flex-1 items-center gap-1.5"
+          >
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300">
               {isOnlineMatch ? <Globe className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
             </span>
-            <div>
-              <div className="text-xs font-bold text-white leading-tight">
-                {opp.name} · {opponentDeckLabel}
-                {isOnlineMatch && peer.roomCode ? ` · Room ${peer.roomCode}` : ''}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-bold text-white leading-tight">
+                {opp.name}
+                {isOnlineMatch && peer.roomCode ? ` · ${peer.roomCode}` : ''}
               </div>
-              <div className="text-[10px] text-rose-200/75 tabular-nums">
-                Hand: {opp.hand.length} cards
+              <div className="flex items-center gap-1.5 text-[10px] text-rose-200/80 tabular-nums leading-tight">
+                <span>Hand: {opp.hand.length}</span>
+                {isTurnTimerActive && activeRemainingSeconds !== null && !gameState.winnerId && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 font-mono font-bold ${
+                      activeRemainingSeconds <= 15 ? 'text-rose-300' : 'text-sky-200'
+                    }`}
+                  >
+                    · <Timer className="h-2.5 w-2.5" />
+                    {formatTimerClock(activeRemainingSeconds)}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center -space-x-2 pl-2">
-            {opp.hand.slice(0, 7).map((_, idx) => (
-              <img
-                key={idx}
-                src={CARD_BACK_IMAGE_URL}
-                alt={`${opp.name} hidden hand card`}
-                className="h-7 w-5 rounded border border-rose-500/40 object-cover shadow"
-              />
-            ))}
-            {opp.hand.length > 7 && (
-              <span className="pl-2.5 font-mono text-[11px] font-bold text-rose-200 tabular-nums">
-                +{opp.hand.length - 7}
+          {/* Mobile Icon Row + Overflow Menu (>= 44px touch targets) */}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {isOnlineMatch && peer.status === 'disconnected' && (
+              <span
+                className="inline-flex h-[44px] items-center justify-center rounded-lg border border-rose-500/50 bg-rose-500/15 px-2 text-rose-200"
+                title="Disconnected"
+                aria-label="Disconnected"
+              >
+                <ShieldAlert className="h-4 w-4" />
               </span>
             )}
-          </div>
-        </div>
 
-        {/* Right Arena Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {isOnlineMatch && peer.status === 'disconnected' && (
-            <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200">
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Disconnected
-            </span>
-          )}
-
-          {isOnlineMatch && peer.role === 'host' && peer.rematchRequestedByGuest && (
-            <button
-              type="button"
-              onClick={() => peer.startOnlineMatch()}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 whitespace-nowrap"
-            >
-              Accept Rematch
-            </button>
-          )}
-
-          {canToggleTimerInMatch ? (
-            <div className="inline-flex items-center rounded-lg border border-[#1f4b66] bg-[#041520]/80 p-0.5">
+            {isOnlineMatch && peer.role === 'host' && peer.rematchRequestedByGuest && (
               <button
                 type="button"
-                onClick={handleToggleMatchTimer}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  isTurnTimerActive
-                    ? 'bg-sky-500/20 text-sky-200'
-                    : 'text-sky-200/80 hover:text-white'
-                }`}
-                title={
-                  isOnlineMatch
-                    ? 'Host control: Toggle turn timer for both players'
-                    : 'Toggle turn timer on or off'
-                }
+                onClick={() => peer.startOnlineMatch()}
+                className="inline-flex min-h-[44px] items-center rounded-lg bg-emerald-500 px-2.5 text-xs font-bold text-slate-950 whitespace-nowrap"
               >
-                {isTurnTimerActive ? (
-                  <Timer className="h-3.5 w-3.5" />
-                ) : (
-                  <TimerOff className="h-3.5 w-3.5" />
-                )}
-                {isTurnTimerActive && currentTurnTimerLimit
-                  ? formatTurnTimer(currentTurnTimerLimit)
-                  : 'Timer: Off'}
+                Rematch
               </button>
-              {isTurnTimerActive && currentTurnTimerLimit && (
-                <div className="ml-0.5 flex items-center border-l border-[#1f4b66] pl-0.5">
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileInfoOpen(true)}
+              aria-label="Open Card Info"
+              title="Card Info"
+              className={`inline-flex h-[44px] w-[44px] items-center justify-center rounded-lg border transition-colors ${
+                mobileInfoOpen
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                  : 'border-transparent text-sky-200 hover:bg-[#0b2a3e] hover:text-white'
+              }`}
+            >
+              <BookOpen className="h-4.5 w-4.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setLogOpen((v) => !v);
+              }}
+              aria-label={`Battle Log (${gameState.log.length} entries)`}
+              title="Battle Log"
+              className={`relative inline-flex h-[44px] w-[44px] items-center justify-center rounded-lg border transition-colors ${
+                logOpen
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                  : 'border-transparent text-sky-200 hover:bg-[#0b2a3e] hover:text-white'
+              }`}
+            >
+              <ScrollText className="h-4.5 w-4.5" />
+              {gameState.log.length > 0 && (
+                <span className="absolute right-1.5 top-2 h-2 w-2 rounded-full bg-sky-400" aria-hidden="true" />
+              )}
+            </button>
+
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setLogOpen(false);
+                  setMoreMenuOpen((v) => !v);
+                }}
+                aria-label="More match controls"
+                aria-expanded={moreMenuOpen}
+                title="More"
+                className={`inline-flex h-[44px] w-[44px] items-center justify-center rounded-lg border transition-colors ${
+                  moreMenuOpen
+                    ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                    : 'border-transparent text-sky-200 hover:bg-[#0b2a3e] hover:text-white'
+                }`}
+              >
+                <MoreHorizontal className="h-5 w-5" />
+              </button>
+
+              {moreMenuOpen && (
+                <div className="absolute right-0 top-full z-50 mt-1 w-60 rounded-xl border border-[#1b4965] bg-[#061c2a]/98 p-1.5 shadow-2xl backdrop-blur-md">
+                  {canToggleTimerInMatch ? (
+                    <div className="flex items-center justify-between gap-1 rounded-lg px-2 py-1 hover:bg-[#0a293d]">
+                      <button
+                        type="button"
+                        onClick={handleToggleMatchTimer}
+                        className="flex min-h-[44px] flex-1 items-center gap-2 text-left text-xs font-medium text-sky-100"
+                      >
+                        {isTurnTimerActive ? (
+                          <Timer className="h-4 w-4 text-sky-300 shrink-0" />
+                        ) : (
+                          <TimerOff className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                        <span className="tabular-nums">
+                          {isTurnTimerActive && currentTurnTimerLimit
+                            ? `Timer: ${formatTurnTimer(currentTurnTimerLimit)}`
+                            : 'Timer: Off'}
+                        </span>
+                      </button>
+                      {isTurnTimerActive && currentTurnTimerLimit && (
+                        <div className="flex items-center gap-0.5">
+                          <button
+                            type="button"
+                            disabled={currentTurnTimerLimit <= MIN_TURN_TIMER_SECONDS}
+                            onClick={() => handleStepMatchTimer(-TURN_TIMER_STEP_SECONDS)}
+                            className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-md border border-[#1f4b66] text-sky-200 disabled:opacity-35"
+                            aria-label="Decrease turn timer by 30 seconds"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={currentTurnTimerLimit >= MAX_TURN_TIMER_SECONDS}
+                            onClick={() => handleStepMatchTimer(TURN_TIMER_STEP_SECONDS)}
+                            className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-md border border-[#1f4b66] text-sky-200 disabled:opacity-35"
+                            aria-label="Increase turn timer by 30 seconds"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-xs text-sky-200/75 tabular-nums">
+                      {isTurnTimerActive ? (
+                        <Timer className="h-4 w-4 text-sky-400" />
+                      ) : (
+                        <TimerOff className="h-4 w-4 text-sky-200/50" />
+                      )}
+                      Host Timer:{' '}
+                      {isTurnTimerActive && currentTurnTimerLimit
+                        ? formatTurnTimer(currentTurnTimerLimit)
+                        : 'Off'}
+                    </div>
+                  )}
+
                   <button
                     type="button"
-                    disabled={currentTurnTimerLimit <= MIN_TURN_TIMER_SECONDS}
-                    onClick={() => handleStepMatchTimer(-TURN_TIMER_STEP_SECONDS)}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-                    aria-label="Decrease turn timer by 30 seconds"
-                    title="-30 seconds"
+                    onClick={() => {
+                      onToggleAutoZoom();
+                      setMoreMenuOpen(false);
+                    }}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-xs font-medium text-sky-100 hover:bg-[#0a293d]"
                   >
-                    <Minus className="h-3 w-3" />
+                    <span className="flex items-center gap-2">
+                      <ZoomIn className="h-4 w-4 text-sky-300" />
+                      Tap/Hover Zoom
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        autoZoomOnHover
+                          ? 'bg-sky-500/25 text-sky-200'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {autoZoomOnHover ? 'ON' : 'OFF'}
+                    </span>
                   </button>
+
+                  <div className="my-1 border-t border-[#14394f]" />
+
                   <button
                     type="button"
-                    disabled={currentTurnTimerLimit >= MAX_TURN_TIMER_SECONDS}
-                    onClick={() => handleStepMatchTimer(TURN_TIMER_STEP_SECONDS)}
-                    className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-                    aria-label="Increase turn timer by 30 seconds"
-                    title="+30 seconds"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      if (isMatchInProgress) {
+                        setConfirmExitMatchOpen(true);
+                      } else {
+                        exitMatch();
+                      }
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-semibold text-rose-300 hover:bg-rose-500/15"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Flag className="h-4 w-4" />
+                    {isOnlineMatch ? 'Leave Room' : 'End Game'}
                   </button>
                 </div>
               )}
             </div>
-          ) : (
-            <span
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#14394f] bg-[#041520]/80 px-2.5 py-1 text-xs font-medium text-sky-200/75 whitespace-nowrap tabular-nums"
-              title="Turn timer is controlled by the room host"
-            >
-              {isTurnTimerActive ? (
-                <Timer className="h-3.5 w-3.5 text-sky-400" />
-              ) : (
-                <TimerOff className="h-3.5 w-3.5 text-sky-200/50" />
-              )}
-              Host Timer:{' '}
-              {isTurnTimerActive && currentTurnTimerLimit
-                ? formatTurnTimer(currentTurnTimerLimit)
-                : 'Off'}
-            </span>
-          )}
-
-          <button
-            type="button"
-            onClick={onToggleAutoZoom}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-              autoZoomOnHover
-                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
-            }`}
-            title="Toggle automatic hover card zoom (or press Q anytime)"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-            {autoZoomOnHover ? 'Auto-Zoom On' : 'Q to Zoom'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLogOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-              logOpen
-                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
-            }`}
-          >
-            <ScrollText className="h-3.5 w-3.5" />
-            Log ({gameState.log.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (isMatchInProgress) {
-                setConfirmExitMatchOpen(true);
-              } else {
-                exitMatch();
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs font-medium text-sky-200/80 hover:border-rose-400/60 hover:text-rose-200 whitespace-nowrap"
-          >
-            <Flag className="h-3.5 w-3.5" />
-            {isOnlineMatch ? 'Leave Room' : 'End Game'}
-          </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div
+          style={hudZoomStyle}
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#14394f] bg-[#061c2a] px-3 py-1.5"
+        >
+          {/* Opponent Status & Face-Down Hand */}
+          <div data-zone-anchor={`${opponentId}:hand`} className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-500/15 text-rose-300">
+                {isOnlineMatch ? <Globe className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
+              </span>
+              <div>
+                <div className="text-xs font-bold text-white leading-tight">
+                  {opp.name} · {opponentDeckLabel}
+                  {isOnlineMatch && peer.roomCode ? ` · Room ${peer.roomCode}` : ''}
+                </div>
+                <div className="text-[10px] text-rose-200/75 tabular-nums">
+                  Hand: {opp.hand.length} cards
+                </div>
+              </div>
+            </div>
+
+            <div className="hidden sm:flex items-center -space-x-2 pl-2">
+              {opp.hand.slice(0, 7).map((_, idx) => (
+                <img
+                  key={idx}
+                  src={CARD_BACK_IMAGE_URL}
+                  alt={`${opp.name} hidden hand card`}
+                  className="h-7 w-5 rounded border border-rose-500/40 object-cover shadow"
+                />
+              ))}
+              {opp.hand.length > 7 && (
+                <span className="pl-2.5 font-mono text-[11px] font-bold text-rose-200 tabular-nums">
+                  +{opp.hand.length - 7}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Right Arena Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {isOnlineMatch && peer.status === 'disconnected' && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-200">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                Disconnected
+              </span>
+            )}
+
+            {isOnlineMatch && peer.role === 'host' && peer.rematchRequestedByGuest && (
+              <button
+                type="button"
+                onClick={() => peer.startOnlineMatch()}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400 whitespace-nowrap"
+              >
+                Accept Rematch
+              </button>
+            )}
+
+            {canToggleTimerInMatch ? (
+              <div className="inline-flex items-center rounded-lg border border-[#1f4b66] bg-[#041520]/80 p-0.5">
+                <button
+                  type="button"
+                  onClick={handleToggleMatchTimer}
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    isTurnTimerActive
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'text-sky-200/80 hover:text-white'
+                  }`}
+                  title={
+                    isOnlineMatch
+                      ? 'Host control: Toggle turn timer for both players'
+                      : 'Toggle turn timer on or off'
+                  }
+                >
+                  {isTurnTimerActive ? (
+                    <Timer className="h-3.5 w-3.5" />
+                  ) : (
+                    <TimerOff className="h-3.5 w-3.5" />
+                  )}
+                  {isTurnTimerActive && currentTurnTimerLimit
+                    ? formatTurnTimer(currentTurnTimerLimit)
+                    : 'Timer: Off'}
+                </button>
+                {isTurnTimerActive && currentTurnTimerLimit && (
+                  <div className="ml-0.5 flex items-center border-l border-[#1f4b66] pl-0.5">
+                    <button
+                      type="button"
+                      disabled={currentTurnTimerLimit <= MIN_TURN_TIMER_SECONDS}
+                      onClick={() => handleStepMatchTimer(-TURN_TIMER_STEP_SECONDS)}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label="Decrease turn timer by 30 seconds"
+                      title="-30 seconds"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentTurnTimerLimit >= MAX_TURN_TIMER_SECONDS}
+                      onClick={() => handleStepMatchTimer(TURN_TIMER_STEP_SECONDS)}
+                      className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-200/85 hover:bg-[#0c2d42] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                      aria-label="Increase turn timer by 30 seconds"
+                      title="+30 seconds"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#14394f] bg-[#041520]/80 px-2.5 py-1 text-xs font-medium text-sky-200/75 whitespace-nowrap tabular-nums"
+                title="Turn timer is controlled by the room host"
+              >
+                {isTurnTimerActive ? (
+                  <Timer className="h-3.5 w-3.5 text-sky-400" />
+                ) : (
+                  <TimerOff className="h-3.5 w-3.5 text-sky-200/50" />
+                )}
+                Host Timer:{' '}
+                {isTurnTimerActive && currentTurnTimerLimit
+                  ? formatTurnTimer(currentTurnTimerLimit)
+                  : 'Off'}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleAutoZoom}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                autoZoomOnHover
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                  : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
+              }`}
+              title="Toggle automatic hover card zoom (or press Q anytime)"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+              {autoZoomOnHover ? 'Auto-Zoom On' : 'Q to Zoom'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLogOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                logOpen
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                  : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
+              }`}
+            >
+              <ScrollText className="h-3.5 w-3.5" />
+              Log ({gameState.log.length})
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (isMatchInProgress) {
+                  setConfirmExitMatchOpen(true);
+                } else {
+                  exitMatch();
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] px-2.5 py-1 text-xs font-medium text-sky-200/80 hover:border-rose-400/60 hover:text-rose-200 whitespace-nowrap"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              {isOnlineMatch ? 'Leave Room' : 'End Game'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Floating Battle Log Drawer */}
       {logOpen && (
-        <div className="absolute right-3 top-12 z-30 w-80 sm:right-5 sm:w-96 rounded-xl border border-[#1b4965] bg-[#041520]/95 p-3 shadow-2xl backdrop-blur-md">
+        <div className="fixed inset-x-2 top-14 z-40 sm:inset-x-auto sm:absolute sm:right-5 sm:top-12 sm:w-96 rounded-xl border border-[#1b4965] bg-[#041520]/98 p-3 shadow-2xl backdrop-blur-md">
           <div className="mb-1.5 flex items-center justify-between border-b border-[#14394f] pb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
               Battle Log
@@ -2696,10 +3341,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <button
               type="button"
               onClick={() => setLogOpen(false)}
-              className="rounded p-0.5 text-slate-400 hover:text-white"
+              className="inline-flex h-[44px] w-[44px] sm:h-auto sm:w-auto items-center justify-center rounded p-1 text-slate-400 hover:text-white"
               aria-label="Close battle log"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
             </button>
           </div>
           <div className="max-h-52 overflow-y-auto cf-scroll text-xs text-sky-100/85 space-y-1">
@@ -2715,10 +3360,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
         </div>
       )}
 
+      {/* Responsive Split: Vertical on Portrait/Desktop, Side-by-Side (Board Left, Hand Right) on Compact Landscape */}
+      <div
+        className={`flex min-h-0 flex-1 overflow-hidden ${
+          isCompactLandscape ? 'flex-row gap-1.5' : 'flex-col gap-1 sm:gap-1.5'
+        }`}
+      >
       {/* ================================================================== */}
       {/* CORE PLAYMAT ARENA (Mirrored 6-column x 4-row grid, fit to screen) */}
       {/* ================================================================== */}
-      <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-2xl border border-[#1a435c] bg-radial-[at_50%_50%] from-[#0a2b3f] via-[#051825] to-[#030f18] px-2 py-1.5 sm:px-4 sm:py-2 shadow-2xl">
+      <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-[#1a435c] bg-radial-[at_50%_50%] from-[#0a2b3f] via-[#051825] to-[#030f18] px-1 py-1 sm:px-4 sm:py-2 shadow-2xl">
         {/* BATTLE START! Opening Animation Overlay (Firlest Font) */}
         <AnimatePresence>
           {battleStartKey && (
@@ -2801,6 +3452,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   onInspectCard={(cid, oid) =>
                     setZoomedCardState({ cardId: cid, ownerId: oid ?? opponentId })
                   }
+                  onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? opponentId, 'bottom')}
+                  onPeekEnd={handleEndPeek}
                   onHoverCard={handleHoverCard}
                 />
               </div>
@@ -2889,6 +3542,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                                 : undefined
                     }
                     onHoverCard={handleHoverCard}
+                    onZoomCard={(cid, oid) =>
+                      setZoomedCardState({ cardId: cid, ownerId: oid ?? opponentId })
+                    }
+                    onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? opponentId, 'bottom')}
+                    onPeekEnd={handleEndPeek}
                     onClick={
                       char && isTarget
                         ? () => targeting?.onPick(char.instanceId)
@@ -2936,38 +3594,54 @@ export const PlayView: React.FC<PlayViewProps> = ({
             marginTop: `${barGapPx}px`,
             marginBottom: `${barGapPx}px`,
           }}
-          className="relative w-full max-w-[1160px] shrink-0 rounded-xl border border-[#1b4965] bg-[#041520]/95 px-3 py-1.5 shadow-lg"
+          className={`relative w-full max-w-[1160px] shrink-0 rounded-xl border border-[#1b4965] bg-[#041520]/95 shadow-lg ${
+            isCompactMobile ? 'min-h-[36px] px-2 py-1' : 'px-3 py-1.5'
+          }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1 sm:gap-2">
             {/* Turn + Active Player + Step Pipeline */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-[#0a2d42] px-2.5 py-1 font-mono text-xs font-bold text-sky-200 tabular-nums border border-sky-500/30">
-                Turn {gameState.turnNumber}
+            <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+              <span className={`inline-flex items-center rounded-md bg-[#0a2d42] font-mono font-bold text-sky-200 tabular-nums border border-sky-500/30 ${
+                isCompactMobile ? 'h-[26px] px-1.5 text-[10px] leading-none' : 'px-2.5 py-1 text-xs'
+              }`}>
+                {isCompactMobile ? `T${gameState.turnNumber}` : `Turn ${gameState.turnNumber}`}
               </span>
               <motion.span
                 key={`${gameState.turnNumber}_${gameState.activePlayerId}`}
                 initial={{ scale: 0.92, opacity: 0.7 }}
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 24 }}
-                className={`rounded-md px-2.5 py-1 text-xs font-bold ${
+                className={`inline-flex items-center rounded-md font-bold ${
+                  isCompactMobile ? 'h-[26px] px-1.5 text-[10px] leading-none' : 'px-2.5 py-1 text-xs'
+                } ${
                   isPlayerTurn
                     ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                     : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
                 }`}
               >
-                {isPlayerTurn ? 'Your Turn' : `${opp.name}'s Turn`}
+                {isCompactMobile
+                  ? isPlayerTurn
+                    ? 'You'
+                    : opp.name.slice(0, 8)
+                  : isPlayerTurn
+                    ? 'Your Turn'
+                    : `${opp.name}'s Turn`}
               </motion.span>
 
               {isTurnTimerActive && activeRemainingSeconds !== null && !gameState.winnerId && (
                 <span
                   aria-label="Turn time remaining"
-                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-xs font-bold tabular-nums transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-md border font-mono font-bold tabular-nums transition-colors ${
+                    isCompactMobile
+                      ? 'h-[26px] px-2 text-[11px] leading-none'
+                      : 'px-2.5 py-1 text-xs'
+                  } ${
                     activeRemainingSeconds <= 15
                       ? 'border-rose-400/70 bg-rose-500/25 text-rose-100'
                       : 'border-sky-400/35 bg-[#0a2d42] text-sky-100'
                   }`}
                 >
-                  <Timer className="h-3.5 w-3.5" />
+                  <Timer className={isCompactMobile ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5'} />
                   {formatTimerClock(activeRemainingSeconds)}
                 </span>
               )}
@@ -3002,7 +3676,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </div>
 
             {/* Center Prompt / Primary CTA */}
-            <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <div className="flex flex-wrap items-center gap-1 sm:gap-2 ml-auto">
               <AnimatePresence mode="wait">
                 {eventFlash && !targeting && !gameState.responseWindow && !playerDefendingBlockers && (
                   <motion.span
@@ -3018,21 +3692,39 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 )}
               </AnimatePresence>
               {gameState.responseWindow && (
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-200">
-                  <Sparkles className="h-3.5 w-3.5" />
+                <span
+                  className={`inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 font-semibold text-emerald-200 ${
+                    isCompactMobile
+                      ? 'h-[26px] px-2 text-[10px] leading-none'
+                      : 'gap-1.5 px-2.5 py-1 text-xs'
+                  }`}
+                >
+                  <Sparkles className={isCompactMobile ? 'h-3 w-3 shrink-0' : 'h-3.5 w-3.5'} />
                   {playerHasPriority
-                    ? 'Response Window: Activate Snap/Reaction or Pass'
+                    ? isCompactMobile
+                      ? 'Respond or Pass'
+                      : 'Response Window: Activate Snap/Reaction or Pass'
                     : `${opp.name} checking responses…`}
                 </span>
               )}
 
               {targeting && (
-                <div className="flex items-center gap-2 rounded-md border border-emerald-400/50 bg-emerald-500/15 px-3 py-1">
-                  <span className="text-xs font-semibold text-emerald-200">{targeting.title}</span>
+                <div
+                  className={`flex items-center gap-1.5 rounded-md border border-emerald-400/50 bg-emerald-500/15 ${
+                    isCompactMobile ? 'h-[26px] pl-2 pr-0.5' : 'gap-2 px-3 py-1'
+                  }`}
+                >
+                  <span className={`font-semibold text-emerald-200 truncate ${
+                    isCompactMobile ? 'max-w-[140px] text-[10px] leading-none' : 'text-xs'
+                  }`}>
+                    {targeting.title}
+                  </span>
                   <button
                     type="button"
                     onClick={() => setTargeting(null)}
-                    className="rounded bg-slate-900/80 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:text-white"
+                    className={`rounded bg-slate-900/80 font-semibold text-slate-200 hover:text-white ${
+                      isCompactMobile ? 'h-[20px] px-1.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px]'
+                    }`}
                   >
                     Cancel
                   </button>
@@ -3040,14 +3732,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
               )}
 
               {playerCanBlockAnyAttacker && !targeting && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200">
-                    <Shield className="h-3.5 w-3.5" />
-                    {selectedBlockerToAssign
-                      ? 'Click an enemy attacker to assign this blocker'
-                      : selectedAttackerForBlock
-                        ? `Blocking Atk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: click defenders (can block multiple)`
-                        : 'Select an enemy attacker to block'}
+                <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/15 font-semibold text-sky-200 ${
+                      isCompactMobile ? 'h-[26px] px-1.5 text-[10px] leading-none' : 'px-2.5 py-1 text-xs'
+                    }`}
+                  >
+                    <Shield className="h-3 w-3 shrink-0" />
+                    {isCompactMobile
+                      ? selectedBlockerToAssign
+                        ? 'Tap attacker'
+                        : selectedAttackerForBlock
+                          ? `Blk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: tap ally`
+                          : 'Tap attacker'
+                      : selectedBlockerToAssign
+                        ? 'Click an enemy attacker to assign this blocker'
+                        : selectedAttackerForBlock
+                          ? `Blocking Atk #${attackerNumberMap.get(selectedAttackerForBlock) ?? 1}: click defenders (can block multiple)`
+                          : 'Select an enemy attacker to block'}
                   </span>
                   {gameState.pendingAttack.length > 1 && (
                     <div className="inline-flex items-center gap-1">
@@ -3066,7 +3768,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                             type="button"
                             disabled={unblockable}
                             onClick={() => setSelectedAttackerForBlock(entry.attackerInstanceId)}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-bold transition-colors tabular-nums ${
+                            className={`inline-flex items-center gap-1 rounded-md border font-bold transition-colors tabular-nums ${
+                              isCompactMobile
+                                ? 'h-[26px] px-2 text-[10px] leading-none'
+                                : 'px-2 py-1 text-[11px]'
+                            } ${
                               unblockable
                                 ? 'border-slate-700 bg-slate-900/60 text-slate-500 cursor-not-allowed line-through'
                                 : active
@@ -3081,7 +3787,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                                 : `Target Attacker #${idx + 1} (${blkCount} blocker${blkCount === 1 ? '' : 's'})`
                             }
                           >
-                            Atk #{idx + 1}
+                            {isCompactMobile ? `#${idx + 1}` : `Atk #${idx + 1}`}
                             {blkCount > 0 && (
                               <span className="rounded bg-sky-500/30 px-1 text-[10px] text-sky-100">
                                 {blkCount}
@@ -3108,9 +3814,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         }
                         setSelectedBlockerToAssign(null);
                       }}
-                      className="rounded-md border border-[#1f4b66] bg-[#061c2a] px-2 py-1 text-[11px] font-semibold text-sky-200/85 hover:border-sky-400/60 hover:text-white"
+                      className={`inline-flex items-center rounded-md border border-[#1f4b66] bg-[#061c2a] font-semibold text-sky-200/85 hover:border-sky-400/60 hover:text-white ${
+                        isCompactMobile
+                          ? 'h-[26px] px-2 text-[10px] leading-none'
+                          : 'px-2 py-1 text-[11px]'
+                      }`}
                     >
-                      Clear Blockers
+                      {isCompactMobile ? 'Clear' : 'Clear Blockers'}
                     </button>
                   )}
                 </div>
@@ -3135,11 +3845,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       },
                     });
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-500/30 whitespace-nowrap shrink-0"
+                  className={`inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-500/20 font-bold text-emerald-200 transition-colors hover:bg-emerald-500/30 whitespace-nowrap shrink-0 ${
+                    isCompactMobile
+                      ? 'h-[26px] px-2 text-[10px] leading-none'
+                      : 'rounded-lg px-3 py-1.5 text-xs'
+                  }`}
                   title="Pay 1 Core Energy to prevent a character you control from taking damage this turn (once per turn)"
                 >
-                  <Shield className="h-3.5 w-3.5" />
-                  Kyrie (1 Energy)
+                  <Shield className={isCompactMobile ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
+                  {isCompactMobile ? 'Kyrie (1)' : 'Kyrie (1 Energy)'}
                 </button>
               )}
 
@@ -3148,10 +3862,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   type="button"
                   disabled={primaryCta.disabled}
                   onClick={primaryCta.onClick}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  className={`inline-flex items-center gap-1 rounded-md bg-sky-500 font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                    isCompactMobile
+                      ? 'h-[26px] px-2.5 text-[11px] leading-none'
+                      : 'rounded-lg px-4 py-1.5 text-xs'
+                  }`}
                 >
                   {primaryCta.label}
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  <ArrowRight className={isCompactMobile ? 'h-3 w-3' : 'h-3.5 w-3.5'} />
                 </button>
               )}
             </div>
@@ -3159,11 +3877,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
           {/* Floating Selected Board Character Ability Bar */}
           {selectedChar && selectedCharAbilities.length > 0 && !targeting && (
-            <div className="absolute left-1/2 top-full z-20 mt-1.5 flex w-max max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-[#041520]/95 px-3 py-1.5 shadow-xl backdrop-blur-md">
-              <span className="text-xs font-semibold text-sky-200">
-                {getCardById(selectedChar.cardId)?.name} Abilities:
+            <div
+              className={
+                isCompactMobile
+                  ? 'mt-1.5 flex w-full flex-wrap items-center justify-between gap-1 rounded-lg border border-emerald-400/50 bg-[#061f2e] px-2 py-1'
+                  : 'absolute left-1/2 top-full z-20 mt-1.5 flex w-max max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-[#041520]/95 px-3 py-1.5 shadow-xl backdrop-blur-md'
+              }
+            >
+              <span className="text-xs font-semibold text-sky-200 truncate">
+                {getCardById(selectedChar.cardId)?.name}:
               </span>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selectedCharAbilities.map((eff) => (
                   <button
                     key={eff.id}
@@ -3191,7 +3915,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         handleActivateBoardAbility(selectedChar, eff);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                    className={`inline-flex items-center gap-1 rounded-md bg-emerald-500 font-bold text-slate-950 hover:bg-emerald-400 ${
+                      isCompactMobile ? 'h-[26px] px-2.5 text-[11px] leading-none' : 'rounded-lg px-3 py-1 text-xs'
+                    }`}
                   >
                     <Sparkles className="h-3 w-3" />
                     {eff.name ?? eff.trigger} ({eff.trigger})
@@ -3200,7 +3926,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setSelectedBoardCharId(null)}
-                  className="rounded px-2 py-1 text-xs text-slate-300 hover:text-white"
+                  className={`inline-flex items-center rounded text-xs text-slate-300 hover:text-white ${
+                    isCompactMobile ? 'h-[26px] px-2 text-[11px] leading-none' : 'px-2 py-1'
+                  }`}
                 >
                   Close
                 </button>
@@ -3351,10 +4079,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     canClick={canClick}
                     hintLabel={hint}
                     canPlaceHere={canPlaceCharacterInEmptySlot}
+                    isExternalDragOver={
+                      touchDragState?.hoverSlot?.kind === 'board' &&
+                      touchDragState.hoverSlot.idx === slotIdx
+                    }
                     placeLabel={draggedHandCard ? 'Drop Here' : 'Play Here'}
                     onPlaceHere={() => placeCharacterIntoSlot(slotIdx)}
                     onDropCard={() => placeCharacterIntoSlot(slotIdx)}
                     onHoverCard={handleHoverCard}
+                    onZoomCard={(cid, oid) =>
+                      setZoomedCardState({ cardId: cid, ownerId: oid ?? viewerId })
+                    }
+                    onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? viewerId, 'top')}
+                    onPeekEnd={handleEndPeek}
                     onClick={
                       !char
                         ? undefined
@@ -3476,6 +4213,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   tone="player"
                   cosmetics={cosmeticsByPlayer[viewerId]}
                   canPlaceHere={canPlaceInEmptySetSlot}
+                  isExternalDragOver={
+                    touchDragState?.hoverSlot?.kind === 'set' &&
+                    touchDragState.hoverSlot.idx === idx
+                  }
                   placeLabel={
                     resolvedSetPlacementAction === 'SET'
                       ? draggedHandCard
@@ -3491,6 +4232,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   onInspectCard={(cid, oid) =>
                     setZoomedCardState({ cardId: cid, ownerId: oid ?? viewerId })
                   }
+                  onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? viewerId, 'top')}
+                  onPeekEnd={handleEndPeek}
                   onHoverCard={handleHoverCard}
                 />
               </div>
@@ -3505,20 +4248,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
       </div>
 
       {/* ================================================================== */}
-      {/* PLAYER HAND DOCK                                                   */}
+      {/* PLAYER HAND DOCK (Bottom on Portrait/Desktop, Right on Landscape)  */}
       {/* ================================================================== */}
       <section
         data-zone-anchor={`${viewerId}:hand`}
-        className="relative shrink-0 rounded-xl border border-[#14394f] bg-[#061c2a] px-3 py-1.5"
+        className={`relative shrink-0 flex flex-col rounded-xl border border-[#14394f] bg-[#061c2a] ${
+          isCompactLandscape
+            ? 'w-[clamp(260px,40vw,340px)] justify-between p-2 overflow-hidden'
+            : isMobilePortrait
+              ? 'px-2 py-1.5'
+              : 'px-3 py-1.5'
+        }`}
       >
         <AnimatePresence>
-        {selectedHandIdx !== null && me.hand[selectedHandIdx] && (
+        {!isCompactMobile && selectedHandIdx !== null && me.hand[selectedHandIdx] && (
           <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            initial={{ opacity: 0, y: 6, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 6, scale: 0.98 }}
-            transition={{ duration: 0.16 }}
-            className="absolute bottom-full left-0 right-0 z-20 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/60 bg-[#072233]/95 px-3 py-2 shadow-2xl backdrop-blur-md"
+            exit={{ opacity: 0, y: 4, scale: 0.98 }}
+            transition={{ duration: 0.14 }}
+            className={
+              isCompactMobile
+                ? 'mb-1.5 flex flex-col gap-1.5 rounded-lg border border-sky-400/60 bg-[#072233] p-2 shadow-lg'
+                : 'absolute bottom-full left-0 right-0 z-20 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/60 bg-[#072233]/95 px-3 py-2 shadow-2xl backdrop-blur-md'
+            }
           >
             {(() => {
               const cid = me.hand[selectedHandIdx];
@@ -3527,8 +4280,104 @@ export const PlayView: React.FC<PlayViewProps> = ({
               const playable = isHandCardPlayable(cid);
               const settable = canSetCardFromHand(cid);
               const locked = me.lockedHandCardIds.includes(cid);
-
               const emptySetCount = meSetSlots.filter((s) => s === undefined).length;
+
+              if (isCompactMobile) {
+                return (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-bold text-white leading-tight">
+                          {card.name}
+                        </div>
+                        <div className="truncate text-[10px] text-sky-200/75 leading-tight tabular-nums">
+                          {card.type} · Cost {getCardCostDisplay(card)}
+                          {locked ? ' · Locked' : ''}
+                          {card.type === 'Character Form' ? ' · Formify only' : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedHandIdx(null);
+                          setHandPlaceIntent('DEFAULT');
+                        }}
+                        className="inline-flex h-[44px] w-[44px] -my-1.5 -mr-1.5 shrink-0 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
+                        aria-label="Dismiss card action bar"
+                      >
+                        <X className="h-4.5 w-4.5" />
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {card.type === 'Core Character' && playable && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dispatch({
+                              type: 'PLAY_CORE_CHARACTER',
+                              playerId: viewerId,
+                              cardId: card.id,
+                            })
+                          }
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-2.5 text-xs font-bold text-slate-950 active:bg-sky-400 whitespace-nowrap"
+                        >
+                          <Swords className="h-3.5 w-3.5 shrink-0" />
+                          Play ({card.cost})
+                        </button>
+                      )}
+
+                      {card.type === 'Action Card' && playable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHandPlaceIntent('DEFAULT');
+                            handlePlayActionCard(card);
+                          }}
+                          className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-2.5 text-xs font-bold text-slate-950 active:bg-emerald-400 whitespace-nowrap"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          Play
+                        </button>
+                      )}
+
+                      {settable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (playable && emptySetCount > 1 && handPlaceIntent !== 'SET') {
+                              setHandPlaceIntent('SET');
+                            } else {
+                              dispatch({
+                                type: 'SET_CARD',
+                                playerId: viewerId,
+                                cardId: card.id,
+                              });
+                            }
+                          }}
+                          className={`inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            handPlaceIntent === 'SET'
+                              ? 'border-sky-300 bg-sky-500 text-slate-950 font-bold'
+                              : 'border-sky-400/50 bg-sky-500/15 text-sky-100'
+                          }`}
+                        >
+                          <Eye className="h-3.5 w-3.5 shrink-0" />
+                          {handPlaceIntent === 'SET' ? 'Tap Slot' : 'Set'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setZoomedCardState({ cardId: card.id, ownerId: viewerId })}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1 rounded-lg border border-[#1f4b66] bg-[#041520]/80 px-2.5 text-xs font-semibold text-sky-100 hover:text-white whitespace-nowrap"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5 text-sky-300 shrink-0" />
+                        Inspect
+                      </button>
+                    </div>
+                  </>
+                );
+              }
+
               return (
                 <>
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -3646,27 +4495,144 @@ export const PlayView: React.FC<PlayViewProps> = ({
         )}
         </AnimatePresence>
 
-        <div className="mb-0 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="h-3.5 w-3.5 text-sky-400" />
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-white">
-              Your Hand ({me.hand.length})
+        <div className="mb-0 flex shrink-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <Layers className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+            <h2 className="truncate text-[11px] font-bold uppercase tracking-wider text-white">
+              {isCompactLandscape ? `Hand (${me.hand.length})` : `Your Hand (${me.hand.length})`}
             </h2>
             {me.hand.length > HAND_LIMIT_THRESHOLD && (
-              <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
-                Over Hand Limit (7 max · discard to 6 at End)
+              <span className="truncate rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                {isCompactMobile ? 'Over 7!' : 'Over Hand Limit (7 max · discard to 6 at End)'}
               </span>
             )}
           </div>
-          <span className="text-[10px] text-sky-200/70">
-            Click or drag a highlighted card onto a zone - Q to zoom
+          <span className="shrink-0 text-[10px] text-sky-200/70">
+            {isCompactMobile
+              ? 'Tap or drag · Hold for info'
+              : 'Click or drag a highlighted card onto a zone - Q to zoom'}
           </span>
         </div>
 
         {me.hand.length === 0 ? (
           <p className="py-3 text-center text-xs text-sky-200/55">Your hand is empty.</p>
+        ) : isCompactMobile ? (
+          <div
+            ref={handTrayRef}
+            className="relative w-full overflow-visible"
+            style={
+              isCompactLandscape
+                ? { flex: '1 1 0%', minHeight: 0 }
+                : { height: fannedStageHeight, minHeight: fannedStageHeight }
+            }
+          >
+            <AnimatePresence initial={false}>
+              {(() => {
+                const occCounts = new Map<CardId, number>();
+                return me.hand.map((cid, idx) => {
+                  const occ = occCounts.get(cid) ?? 0;
+                  occCounts.set(cid, occ + 1);
+                  const stableKey = `${cid}_occ_${occ}`;
+                  const card = getCardById(cid);
+                  if (!card) return null;
+                  const playable = isHandCardPlayable(cid);
+                  const settable = canSetCardFromHand(cid);
+                  const locked = me.lockedHandCardIds.includes(cid);
+                  const canDrag = !locked && (playable || settable);
+                  const isSelected = selectedHandIdx === idx;
+                  const isDragging = draggedHandCard?.handIndex === idx;
+
+                  const effectiveActionCost =
+                    card.type === 'Action Card'
+                      ? getActionCardCost(gameState, viewerId, card)
+                      : card.cost;
+                  const costBubbleLabel =
+                    card.type === 'Action Card' && effectiveActionCost !== null
+                      ? String(effectiveActionCost)
+                      : getCardCostDisplay(card);
+                  const numericCost =
+                    card.type === 'Action Card' ? effectiveActionCost : card.cost;
+                  const canAffordCost =
+                    numericCost === null ? true : me.coreEnergy >= numericCost;
+
+                  const layout = getFannedCardLayout(idx, me.hand.length);
+
+                  return (
+                    <HandCardItem
+                      key={stableKey}
+                      stableKey={stableKey}
+                      cardId={cid}
+                      card={card}
+                      idx={idx}
+                      handIndex={idx}
+                      viewerId={viewerId}
+                      localCosmetics={localCosmetics}
+                      widthPx={fannedCardW}
+                      playable={playable}
+                      settable={settable}
+                      locked={locked}
+                      canDrag={canDrag}
+                      isSelected={isSelected}
+                      isDragging={isDragging}
+                      showPlayableGlow={preferences.showPlayableGlow}
+                      showCostBubble={preferences.showHandCostBubble}
+                      costBubbleLabel={costBubbleLabel}
+                      costBubbleSizeClass={costBubbleSizeClass}
+                      canAffordCost={canAffordCost}
+                      fannedMode
+                      leftPx={layout.leftPx}
+                      topPx={layout.topPx}
+                      rotateDeg={layout.rotateDeg}
+                      zIndex={layout.zIndex}
+                      onSelect={() => {
+                        setHandPlaceIntent('DEFAULT');
+                        setSelectedHandIdx(isSelected ? null : idx);
+                        if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
+                          setInspectedPanelCard({
+                            cardId: cid,
+                            ownerId: viewerId,
+                            source: 'Selected',
+                          });
+                        }
+                      }}
+                      onZoom={() => {
+                        if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
+                          setZoomedCardState({ cardId: cid, ownerId: viewerId });
+                        }
+                      }}
+                      onPeekStart={() => handleStartPeek(cid, viewerId, 'top')}
+                      onPeekEnd={handleEndPeek}
+                      onTouchPointerDown={(e) => handleTouchHandPointerDown(e, cid, idx)}
+                      shouldSuppressClick={shouldSuppressHandClick}
+                      onHover={handleHoverCard}
+                      onDragStartCard={(e) => {
+                        if (!canDrag) {
+                          e.preventDefault();
+                          return;
+                        }
+                        e.dataTransfer.setData('text/plain', cid);
+                        e.dataTransfer.effectAllowed = 'move';
+                        dragActiveRef.current = true;
+                        setSelectedHandIdx(null);
+                        setHandPlaceIntent('DEFAULT');
+                        window.requestAnimationFrame(() => {
+                          if (dragActiveRef.current) {
+                            setDraggedHandCard({ cardId: cid, handIndex: idx });
+                          }
+                        });
+                      }}
+                      onDragEndCard={() => {
+                        dragActiveRef.current = false;
+                        setDraggedHandCard(null);
+                      }}
+                    />
+                  );
+                });
+              })()}
+            </AnimatePresence>
+          </div>
         ) : (
-          <div className="w-full overflow-x-auto cf-scroll pb-1.5 pt-[22px]">
+          <div ref={handTrayRef} className="w-full overflow-x-auto cf-scroll pb-1.5 pt-[22px]">
             <div className="mx-auto flex w-max min-w-full items-center justify-center gap-3 px-4">
               <AnimatePresence initial={false}>
                 {(() => {
@@ -3698,115 +4664,69 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       numericCost === null ? true : me.coreEnergy >= numericCost;
 
                     return (
-                      <motion.div
+                      <HandCardItem
                         key={stableKey}
-                        initial={{ opacity: 0, width: 0, y: 10, scale: 0.9 }}
-                        animate={{
-                          opacity: isDragging ? 0 : 1,
-                          width: isDragging ? 0 : handCardWidthPx,
-                          marginLeft: isDragging && idx > 0 ? -12 : 0,
-                          marginRight: isDragging && idx === 0 ? -12 : 0,
-                          y: isSelected ? -6 : 0,
-                          scale: isSelected ? 1.04 : 1,
-                        }}
-                        exit={{
-                          opacity: 0,
-                          width: 0,
-                          marginLeft: idx > 0 ? -12 : 0,
-                          marginRight: idx === 0 ? -12 : 0,
-                          y: -8,
-                          scale: 0.86,
-                          transition: { type: 'tween', duration: 0.12, ease: 'easeOut' },
-                        }}
-                        whileHover={isDragging ? undefined : { y: isSelected ? -7 : -5, scale: 1.05 }}
-                        transition={{
-                          width: { type: 'tween', duration: 0.11, ease: 'easeOut' },
-                          marginLeft: { type: 'tween', duration: 0.11, ease: 'easeOut' },
-                          marginRight: { type: 'tween', duration: 0.11, ease: 'easeOut' },
-                          opacity: { type: 'tween', duration: 0.1 },
-                          default: { type: 'spring', stiffness: 680, damping: 34 },
-                        }}
-                        className={`shrink-0 ${isDragging ? 'overflow-hidden pointer-events-none' : ''}`}
-                      >
-                        <div
-                          draggable={canDrag}
-                          onDragStart={(e) => {
-                            if (!canDrag) {
-                              e.preventDefault();
-                              return;
-                            }
-                            e.dataTransfer.setData('text/plain', cid);
-                            e.dataTransfer.effectAllowed = 'move';
-                            dragActiveRef.current = true;
-                            setSelectedHandIdx(null);
-                            setHandPlaceIntent('DEFAULT');
-                            window.requestAnimationFrame(() => {
-                              if (dragActiveRef.current) {
-                                setDraggedHandCard({ cardId: cid, handIndex: idx });
-                              }
+                        stableKey={stableKey}
+                        cardId={cid}
+                        card={card}
+                        idx={idx}
+                        handIndex={idx}
+                        viewerId={viewerId}
+                        localCosmetics={localCosmetics}
+                        widthPx={handCardWidthPx}
+                        playable={playable}
+                        settable={settable}
+                        locked={locked}
+                        canDrag={canDrag}
+                        isSelected={isSelected}
+                        isDragging={isDragging}
+                        showPlayableGlow={preferences.showPlayableGlow}
+                        showCostBubble={preferences.showHandCostBubble}
+                        costBubbleLabel={costBubbleLabel}
+                        costBubbleSizeClass={costBubbleSizeClass}
+                        canAffordCost={canAffordCost}
+                        onSelect={() => {
+                          setHandPlaceIntent('DEFAULT');
+                          setSelectedHandIdx(isSelected ? null : idx);
+                          if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
+                            setInspectedPanelCard({
+                              cardId: cid,
+                              ownerId: viewerId,
+                              source: 'Selected',
                             });
-                          }}
-                          onDragEnd={() => {
-                            dragActiveRef.current = false;
-                            setDraggedHandCard(null);
-                          }}
-                          className={canDrag ? 'cursor-grab active:cursor-grabbing' : ''}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setHandPlaceIntent('DEFAULT');
-                              setSelectedHandIdx(isSelected ? null : idx);
-                              if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
-                                setInspectedPanelCard({
-                                  cardId: cid,
-                                  ownerId: viewerId,
-                                  source: 'Selected',
-                                });
-                              }
-                            }}
-                            onMouseEnter={() => handleHoverCard(cid, viewerId)}
-                            onMouseLeave={() => handleHoverCard(null)}
-                            style={{ width: `${handCardWidthPx}px` }}
-                            className={`relative shrink-0 rounded-lg transition-shadow duration-150 focus-visible:outline-2 focus-visible:outline-sky-400 ${
-                              isSelected
-                                ? 'ring-2 ring-sky-400 shadow-[0_0_16px_rgba(56,189,248,0.45)]'
-                                : playable && preferences.showPlayableGlow
-                                  ? 'ring-2 ring-emerald-400/75 shadow-[0_0_12px_rgba(52,211,153,0.25)]'
-                                  : settable && preferences.showPlayableGlow
-                                    ? 'ring-1 ring-sky-400/45'
-                                    : playable || settable
-                                      ? 'ring-1 ring-white/25'
-                                      : 'opacity-70 hover:opacity-100'
-                            }`}
-                          >
-                            <CardVisual
-                              card={card}
-                              size="md"
-                              dimmed={locked}
-                              cosmetics={localCosmetics}
-                            />
-                            {preferences.showHandCostBubble && (
-                              <span
-                                aria-label={`Cost ${costBubbleLabel}`}
-                                title={`Cost: ${costBubbleLabel} Core Energy`}
-                                className={`pointer-events-none absolute z-20 inline-flex items-center justify-center rounded-full border-2 font-mono font-extrabold leading-none shadow-[0_3px_10px_rgba(0,0,0,0.9)] ring-2 ring-[#041520] tabular-nums ${costBubbleSizeClass} ${
-                                  canAffordCost
-                                    ? 'border-sky-300 bg-gradient-to-b from-[#0d6ca1] to-[#063859] text-white'
-                                    : 'border-slate-500/80 bg-slate-950/95 text-slate-300'
-                                }`}
-                              >
-                                {costBubbleLabel}
-                              </span>
-                            )}
-                            {locked && (
-                              <span className="absolute top-1 right-1 z-10 rounded bg-rose-600/95 px-1 py-0.5 text-[8px] font-bold text-white">
-                                Locked
-                              </span>
-                            )}
-                          </button>
-                        </div>
-                      </motion.div>
+                          }
+                        }}
+                        onZoom={() => {
+                          if (cid !== HIDDEN_CARD_ID && getCardById(cid)) {
+                            setZoomedCardState({ cardId: cid, ownerId: viewerId });
+                          }
+                        }}
+                        onPeekStart={() => handleStartPeek(cid, viewerId, 'top')}
+                        onPeekEnd={handleEndPeek}
+                        onTouchPointerDown={(e) => handleTouchHandPointerDown(e, cid, idx)}
+                        shouldSuppressClick={shouldSuppressHandClick}
+                        onHover={handleHoverCard}
+                        onDragStartCard={(e) => {
+                          if (!canDrag) {
+                            e.preventDefault();
+                            return;
+                          }
+                          e.dataTransfer.setData('text/plain', cid);
+                          e.dataTransfer.effectAllowed = 'move';
+                          dragActiveRef.current = true;
+                          setSelectedHandIdx(null);
+                          setHandPlaceIntent('DEFAULT');
+                          window.requestAnimationFrame(() => {
+                            if (dragActiveRef.current) {
+                              setDraggedHandCard({ cardId: cid, handIndex: idx });
+                            }
+                          });
+                        }}
+                        onDragEndCard={() => {
+                          dragActiveRef.current = false;
+                          setDraggedHandCard(null);
+                        }}
+                      />
                     );
                   });
                 })()}
@@ -3815,6 +4735,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         )}
       </section>
+      </div>
       </div>
 
       {/* MODALS */}
@@ -4015,6 +4936,37 @@ export const PlayView: React.FC<PlayViewProps> = ({
         onRemove={() => {}}
         onSetLeader={() => {}}
       />
+
+      <CardPeekBanner
+        card={peekCard}
+        placement={peekCardState?.placement ?? 'top'}
+        cosmetics={
+          peekCardState?.ownerId
+            ? cosmeticsByPlayer[peekCardState.ownerId]
+            : localCosmetics
+        }
+      />
+
+      {touchDragState && (() => {
+        const dragCard = getCardById(touchDragState.cardId);
+        if (!dragCard) return null;
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: `${touchDragState.x}px`,
+              top: `${touchDragState.y}px`,
+              width: '74px',
+              transform: 'translate(-50%, -72%) scale(1.06)',
+              zIndex: 70,
+            }}
+            className="pointer-events-none rounded-lg shadow-[0_14px_32px_rgba(0,0,0,0.85)] ring-2 ring-sky-300/90"
+          >
+            <CardVisual card={dragCard} size="sm" cosmetics={localCosmetics} />
+          </div>
+        );
+      })()}
 
       <LeaveMatchConfirmModal
         isOpen={confirmExitMatchOpen}

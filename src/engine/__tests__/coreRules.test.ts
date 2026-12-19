@@ -2478,14 +2478,14 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
   });
 
-  it('deals simultaneous combat damage to all attackers blocked by a multi-blocker even if defeated by an earlier attacker', () => {
+  it('leaves later attackers unblocked when a shared multi-blocker is defeated by an earlier attacker', () => {
     let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 808 });
     // P1 attacks with Apocalypse (067: 5/4) and Erica Slaughter (056: 2/3)
     const atk1 = createBoardCharacterFromCard(state, '067', 'player1', 'player1');
     state = atk1.state;
     const atk2 = createBoardCharacterFromCard(state, '056', 'player1', 'player1');
     state = atk2.state;
-    // P2 defends with boosted Blue Marvel (4 Power / 5 Defense) blocking BOTH
+    // P2 defends with Blue Marvel (065: 2/5, deals Defense 5) blocking BOTH
     const blk = createBoardCharacterFromCard(state, '065', 'player2', 'player2');
     state = blk.state;
 
@@ -2505,7 +2505,7 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
         },
         player2: {
           ...state.players.player2,
-          board: [{ ...blk.character, tempPowerMod: 2 }],
+          board: [blk.character],
           hand: [],
           setRow: [],
           discardPile: [],
@@ -2539,12 +2539,78 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
 
     state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
 
-    // Even though atk1 (5/4) defeated the 4/5 blocker in Pair 1, Pair 2 (2/3) is also blocked
-    // and takes the blocker's 4 simultaneous combat damage, defeating atk2 as well.
+    // Pair 1 (5/4 vs 2/5) trades: both are defeated.
+    // Because the shared blocker is now defeated, Pair 2 (2/3) goes through unblocked and deals 2 Core damage.
     expect(state.players.player2.board).toHaveLength(0);
     expect(state.players.player1.board.some((c) => c.instanceId === atk1.character.instanceId)).toBe(false);
-    expect(state.players.player1.board.some((c) => c.instanceId === atk2.character.instanceId)).toBe(false);
-    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
+    expect(state.players.player1.board.some((c) => c.instanceId === atk2.character.instanceId)).toBe(true);
+    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH - 2);
+  });
+
+  it('handles 4/4 and 3/3 attackers vs a 0/4 multi-blocker: 0/4 is defeated by 4/4 and 3/3 hits Core unblocked', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 818 });
+    // P1 attacks with Toji (042: 4/4) and Cinder Fall (031: 3/3)
+    const atk1 = createBoardCharacterFromCard(state, '042', 'player1', 'player1');
+    state = atk1.state;
+    const atk2 = createBoardCharacterFromCard(state, '031', 'player1', 'player1');
+    state = atk2.state;
+    // P2 defends with a vanilla 0/4 blocker (Kyrie 084: 0/2 with +2 Defense) blocking BOTH in order
+    const blk = createBoardCharacterFromCard(state, '084', 'player2', 'player2');
+    state = blk.state;
+
+    state = {
+      ...state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [atk1.character, atk2.character],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...state.players.player2,
+          board: [{ ...blk.character, tempDefenseMod: 2 }],
+          hand: [],
+          setRow: [],
+          discardPile: [],
+        },
+      },
+    };
+
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk1.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player1',
+      attackerInstanceId: atk2.character.instanceId,
+    });
+    state = applyAction(state, { type: 'CONFIRM_ATTACKERS', playerId: 'player1' });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk1.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+    state = applyAction(state, {
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk2.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+
+    state = applyAction(state, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+
+    expect(state.players.player2.board).toHaveLength(0);
+    expect(state.players.player1.board).toHaveLength(2);
+    expect(state.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH - 3);
   });
 
   it('queues Undyne search once when one Undyne blocks multiple attackers and CPU uses multi-blocking cleanly', () => {
@@ -2668,5 +2734,78 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(survivingCpuBm).toBeDefined();
     expect(getRemainingDefense(cpuState, survivingCpuBm!)).toBe(1);
     expect(cpuState.players.player2.coreHealth).toBe(STARTING_CORE_HEALTH);
+  });
+
+  it('Enchain (045) only works on Yuji Itadori (039) and rejects other Core Characters', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 450 });
+    const yuji = createBoardCharacterFromCard(state, '039', 'player1', 'player1', { slotIndex: 0 });
+    const other = createBoardCharacterFromCard(yuji.state, '040', 'player1', 'player1', { slotIndex: 1 });
+    state = {
+      ...other.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...other.state.players,
+        player1: {
+          ...other.state.players.player1,
+          coreEnergy: 5,
+          hand: ['045', '044'],
+          board: [other.character],
+        },
+      },
+    };
+
+    // Rejected when targeting non-Yuji Core Character (Aoi Todo)
+    const afterInvalid = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '045',
+      targetIds: ['044', other.character.instanceId],
+    });
+    expect(afterInvalid).toBe(state);
+    expect(chooseCpuAction(state, 'player1', 'hard')?.type).not.toBe('PLAY_ACTION_CARD');
+
+    // Also add Yuji Itadori onto the board
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [yuji.character, other.character],
+        },
+      },
+    };
+
+    // Still rejected on Aoi Todo even with Yuji in play
+    const stillInvalid = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '045',
+      targetIds: ['044', other.character.instanceId],
+    });
+    expect(stillInvalid).toBe(state);
+
+    // Succeeds on Yuji Itadori and reverts at end of turn
+    const afterValid = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '045',
+      targetIds: ['044', yuji.character.instanceId],
+    });
+    const sukuna = afterValid.players.player1.board.find((c) => c.cardId === '044');
+    expect(sukuna).toBeDefined();
+    expect(sukuna?.enchainRevertAtEndOfTurn).toBe(true);
+    expect(afterValid.players.player1.board.find((c) => c.cardId === '040')).toBeDefined();
+
+    // CPU picks Yuji specifically
+    const cpuPlay = chooseCpuAction(state, 'player1', 'hard');
+    expect(cpuPlay).toEqual({
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '045',
+      targetIds: ['044', yuji.character.instanceId],
+    });
   });
 });

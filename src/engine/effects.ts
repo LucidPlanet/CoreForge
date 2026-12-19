@@ -470,14 +470,15 @@ export function checkCardPlayCondition(
       return player.deck.some((cid) => getCardById(cid)?.series === 'RWBY');
     }
     case '045': {
-      // Enchain: Formify Ryomen Sukuna (Vessel) from hand or deck onto a character you control
+      // Enchain: Formify Ryomen Sukuna (Vessel) from hand or deck onto Yuji Itadori (its Core Character)
       const baseId = targetIds?.[1] ?? targetIds?.[0];
+      const sukunaCard = getCardById('044');
       const hasSukuna = player.hand.includes('044') || player.deck.includes('044');
-      if (!hasSukuna || !baseId) return false;
+      if (!sukunaCard || !hasSukuna || !baseId) return false;
       const baseChar = player.board.find((c) => c.instanceId === baseId);
       if (!baseChar) return false;
       const baseCard = getCardById(baseChar.cardId);
-      return Boolean(baseCard && baseCard.type === 'Core Character');
+      return Boolean(baseCard && baseCard.type === 'Core Character' && baseCard.name === sukunaCard.formOf);
     }
     case '046': {
       // Black Flash: Strong ally + opponent character
@@ -1212,14 +1213,29 @@ export function defeatBoardCharacter(
         board: remainingBoard,
       },
     },
-    pendingAttack: next.pendingAttack
-      .filter((a) => a.attackerInstanceId !== char.instanceId)
-      .map((a) => ({
-        ...a,
-        blockerInstanceIds: a.blockerCombatPowerById
-          ? a.blockerInstanceIds
-          : a.blockerInstanceIds.filter((id) => id !== char.instanceId),
-      })),
+    pendingAttack: (() => {
+      const currentPairId =
+        next.phase === 'COMBAT_DAMAGE' && !next.responseWindow
+          ? next.pendingAttack.find((p) => !p.damageResolved)?.attackerInstanceId
+          : undefined;
+      return next.pendingAttack
+        .filter((a) => a.attackerInstanceId !== char.instanceId)
+        .map((a) => {
+          const hadBlocker = a.blockerInstanceIds.includes(char.instanceId);
+          if (!hadBlocker) return a;
+          const nextBlockers = a.blockerInstanceIds.filter((id) => id !== char.instanceId);
+          const clearedLaterPair =
+            currentPairId !== undefined &&
+            !a.damageResolved &&
+            a.attackerInstanceId !== currentPairId &&
+            nextBlockers.length === 0;
+          return {
+            ...a,
+            blockerInstanceIds: nextBlockers,
+            ...(clearedLaterPair ? { wasBlocked: false } : {}),
+          };
+        });
+    })(),
   };
 
   // Send card(s) to owner's discard pile or removedFromPlay

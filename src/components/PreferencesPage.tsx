@@ -16,6 +16,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { Deck } from '@/src/engine/types';
+import { APP_VERSION, APP_VERSION_NOTES } from '@/src/utils/appVersion';
 import {
   CoreForgeBackupPayload,
   parseAndValidateBackup,
@@ -520,6 +521,13 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               checked={preferences.autoStepSetupDraw}
               onChange={(next) => onUpdatePreferences({ autoStepSetupDraw: next })}
             />
+
+            <ToggleRow
+              label="Exclude CPU Matches from Stats"
+              description="Don't record Play vs. CPU games in your match statistics or win/loss totals."
+              checked={preferences.excludeCpuFromStats}
+              onChange={(next) => onUpdatePreferences({ excludeCpuFromStats: next })}
+            />
           </div>
         </section>
 
@@ -867,6 +875,24 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             </div>
           </div>
         </section>
+      </div>
+
+      <div className="mt-6 border-t border-[#14394f] pt-4 text-center">
+        <span
+          className="group/ver relative inline-flex cursor-default items-center"
+          tabIndex={0}
+          aria-label={APP_VERSION_NOTES}
+        >
+          <span className="font-mono text-xs text-sky-200/55 transition-colors group-hover/ver:text-sky-200 tabular-nums">
+            Core Forge v{APP_VERSION}
+          </span>
+          <span
+            role="tooltip"
+            className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-max max-w-[260px] -translate-x-1/2 rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 font-sans text-[11px] font-medium leading-snug text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/ver:visible group-hover/ver:opacity-100 group-focus-visible/ver:visible group-focus-visible/ver:opacity-100 whitespace-normal"
+          >
+            {APP_VERSION_NOTES}
+          </span>
+        </span>
       </div>
     </div>
   );

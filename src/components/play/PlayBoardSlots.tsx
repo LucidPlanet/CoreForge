@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Flame, Lock, Plus, Shield, Sparkles, Swords, ZoomIn } from 'lucide-react';
 import { CardVisual } from '@/src/components/CardVisual';
+import { useLongPress } from '@/src/components/play/useLongPress';
 import { getCardById } from '@/src/data/cardCatalog';
 import { CARD_BACK_IMAGE_URL, STAT_TOKEN_IMAGE_MAP, decomposeStatTokens } from '@/src/data/cardImages';
 import {
@@ -37,10 +38,14 @@ interface CharacterSlotProps {
   canClick?: boolean;
   hintLabel?: string;
   canPlaceHere?: boolean;
+  isExternalDragOver?: boolean;
   placeLabel?: string;
   onPlaceHere?: () => void;
   onDropCard?: () => void;
   onClick?: () => void;
+  onZoomCard?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onPeekStart?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onPeekEnd?: () => void;
   onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
@@ -61,12 +66,29 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   canClick = false,
   hintLabel,
   canPlaceHere = false,
+  isExternalDragOver = false,
   placeLabel = 'Place Here',
   onPlaceHere,
   onDropCard,
   onClick,
+  onZoomCard,
+  onPeekStart,
+  onPeekEnd,
   onHoverCard,
 }) => {
+  const longPress = useLongPress({
+    onLongPress: () => {
+      if (!char) return;
+      const cid = char.cardId;
+      const oid = char.ownerId ?? ownerId;
+      if (onPeekStart) {
+        onPeekStart(cid, oid);
+      } else if (onZoomCard) {
+        onZoomCard(cid, oid);
+      }
+    },
+    onLongPressEnd: onPeekStart ? onPeekEnd : undefined,
+  });
   const [isDragOver, setIsDragOver] = useState(false);
   const prevInstanceIdRef = useRef<string | undefined>(char?.instanceId);
   const prevDmgRef = useRef<number>(char?.currentDamage ?? 0);
@@ -129,6 +151,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
 
   if (!char) {
     if (canPlaceHere) {
+      const showDragOver = isDragOver || isExternalDragOver;
       return (
         <motion.button
           type="button"
@@ -148,18 +171,18 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
             setIsDragOver(false);
             onDropCard?.();
           }}
-          animate={{ scale: isDragOver ? 1.05 : 1 }}
+          animate={{ scale: showDragOver ? 1.05 : 1 }}
           transition={{ type: 'spring', stiffness: 450, damping: 26 }}
-          className={`flex aspect-[5/7] w-full flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-emerald-400 cursor-pointer ${
-            isDragOver
+          className={`@container flex aspect-[5/7] w-full flex-col items-center justify-center gap-0.5 @[64px]:gap-1 overflow-hidden rounded-lg border-2 border-dashed p-0.5 @[64px]:p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-emerald-400 cursor-pointer touch-manipulation ${
+            showDragOver
               ? 'border-emerald-300 bg-emerald-500/25 text-emerald-100 shadow-[0_0_20px_rgba(52,211,153,0.5)]'
               : 'border-emerald-400/75 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 shadow-[0_0_14px_rgba(52,211,153,0.22)] animate-pulse'
           }`}
           title={`Click or drop card here to place in this Character zone`}
         >
-          <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
-          <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider leading-tight">
-            {isDragOver ? 'Drop Card' : placeLabel}
+          <Plus className="h-4 w-4 @[72px]:h-5 @[72px]:w-5 shrink-0" />
+          <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[9.5px] font-bold uppercase tracking-wide leading-tight">
+            {showDragOver ? 'Drop' : placeLabel}
           </span>
         </motion.button>
       );
@@ -167,10 +190,11 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
 
     return (
       <div
-        className={`flex aspect-[5/7] w-full items-center justify-center rounded-lg border-2 border-dashed p-1 text-center ${emptyBorder}`}
+        className={`@container flex aspect-[5/7] w-full items-center justify-center overflow-hidden rounded-lg border-2 border-dashed p-0.5 @[64px]:p-1 text-center ${emptyBorder}`}
       >
-        <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-widest select-none">
-          Character
+        <span className="font-sans text-[6.5px] @[62px]:text-[8px] @[82px]:text-[9px] font-bold uppercase tracking-wider @[72px]:tracking-widest select-none leading-tight">
+          <span className="@[62px]:hidden">Char</span>
+          <span className="hidden @[62px]:inline">Character</span>
         </span>
       </div>
     );
@@ -230,7 +254,16 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       key={char.instanceId}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
-      onClick={onClick}
+      onClick={() => {
+        if (longPress.consumeLongPress()) return;
+        onClick?.();
+      }}
+      onPointerDown={longPress.onPointerDown}
+      onPointerMove={longPress.onPointerMove}
+      onPointerUp={longPress.onPointerUp}
+      onPointerCancel={longPress.onPointerCancel}
+      onPointerLeave={longPress.onPointerLeave}
+      onContextMenu={longPress.onContextMenu}
       onKeyDown={
         onClick
           ? (e) => {
@@ -242,7 +275,10 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
           : undefined
       }
       onMouseEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId)}
-      onPointerEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId)}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'touch') return;
+        onHoverCard?.(char.cardId, char.ownerId ?? ownerId);
+      }}
       onMouseLeave={() => onHoverCard?.(null)}
       initial={{ opacity: 0, scale: 0.84, y: tone === 'player' ? 16 : -16 }}
       animate={{
@@ -257,7 +293,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         default: { type: 'spring', stiffness: 420, damping: 26 },
         x: { type: 'tween', duration: 0.28, ease: 'easeInOut' },
       }}
-      className={`group relative aspect-[5/7] w-full rounded-lg select-none focus-visible:outline-2 focus-visible:outline-sky-400 ${
+      className={`@container group relative aspect-[5/7] w-full overflow-hidden rounded-lg select-none touch-manipulation focus-visible:outline-2 focus-visible:outline-sky-400 ${
         canClick || isLegalTarget ? 'cursor-pointer' : 'cursor-default'
       } ${ringClass}`}
       title={`${card.name} — Power ${effPower} / Defense ${remDef}/${effDef}${
@@ -295,54 +331,65 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       </AnimatePresence>
 
       {/* Top status badges */}
-      <div className="pointer-events-none absolute top-1 inset-x-1 flex flex-wrap items-center justify-between gap-1">
+      <div className="pointer-events-none absolute top-0.5 @[68px]:top-1 inset-x-0.5 @[68px]:inset-x-1 flex flex-wrap items-center justify-between gap-0.5 @[68px]:gap-1">
         {char.tapped && (
-          <span className="rounded bg-slate-950/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-sky-200 border border-white/15">
-            Tapped
+          <span className="rounded bg-slate-950/90 px-1 @[68px]:px-1.5 py-0.5 text-[7px] @[68px]:text-[9px] font-bold uppercase tracking-wide text-sky-200 border border-white/15 leading-none">
+            <span className="@[62px]:hidden">Tap</span>
+            <span className="hidden @[62px]:inline">Tapped</span>
           </span>
         )}
         {showExhausted && (
-          <span className="rounded bg-slate-950/90 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-slate-300 border border-white/15">
-            Exhausted
+          <span className="rounded bg-slate-950/90 px-1 @[68px]:px-1.5 py-0.5 text-[7px] @[68px]:text-[9px] font-bold uppercase tracking-wide text-slate-300 border border-white/15 leading-none">
+            <span className="@[62px]:hidden">Exh</span>
+            <span className="hidden @[62px]:inline">Exhausted</span>
           </span>
         )}
         {isAttacking && (
-          <span className="inline-flex items-center gap-0.5 rounded bg-rose-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
-            <Swords className="h-2.5 w-2.5" />
-            Atk{attackBadgeNumber ? ` #${attackBadgeNumber}` : ''}
+          <span className="inline-flex items-center gap-0.5 rounded bg-rose-600/95 px-1 @[68px]:px-1.5 py-0.5 text-[7.5px] @[68px]:text-[9px] font-bold uppercase text-white tabular-nums leading-none">
+            <Swords className="h-2 w-2 @[68px]:h-2.5 @[68px]:w-2.5" />
+            <span className="@[60px]:hidden">{attackBadgeNumber ? `#${attackBadgeNumber}` : 'Atk'}</span>
+            <span className="hidden @[60px]:inline">Atk{attackBadgeNumber ? ` #${attackBadgeNumber}` : ''}</span>
           </span>
         )}
         {isAttacking && blockerCount > 0 && (
-          <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
-            <Shield className="h-2.5 w-2.5" />
+          <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/95 px-1 @[68px]:px-1.5 py-0.5 text-[7.5px] @[68px]:text-[9px] font-bold uppercase text-white tabular-nums leading-none">
+            <Shield className="h-2 w-2 @[68px]:h-2.5 @[68px]:w-2.5" />
             {blockerCount}
           </span>
         )}
         {isBlocking && (
-          <span className="inline-flex max-w-full items-center gap-0.5 truncate rounded bg-sky-600/95 px-1.5 py-0.5 text-[9px] font-bold uppercase text-white tabular-nums">
-            <Shield className="h-2.5 w-2.5 shrink-0" />
+          <span className="inline-flex max-w-full items-center gap-0.5 truncate rounded bg-sky-600/95 px-1 @[68px]:px-1.5 py-0.5 text-[7.5px] @[68px]:text-[9px] font-bold uppercase text-white tabular-nums leading-none">
+            <Shield className="h-2 w-2 @[68px]:h-2.5 @[68px]:w-2.5 shrink-0" />
             <span className="truncate">
-              Blk
-              {blockingBadgeNumbers && blockingBadgeNumbers.length > 0
-                ? ` → ${blockingBadgeNumbers.map((n) => `#${n}`).join(', ')}`
-                : ''}
+              <span className="@[62px]:hidden">
+                {blockingBadgeNumbers && blockingBadgeNumbers.length > 0
+                  ? blockingBadgeNumbers.map((n) => `#${n}`).join(',')
+                  : 'Blk'}
+              </span>
+              <span className="hidden @[62px]:inline">
+                Blk
+                {blockingBadgeNumbers && blockingBadgeNumbers.length > 0
+                  ? ` → ${blockingBadgeNumbers.map((n) => `#${n}`).join(', ')}`
+                  : ''}
+              </span>
             </span>
           </span>
         )}
         {char.blinkDirectDamageActive && (
-          <span className="inline-flex items-center gap-0.5 rounded bg-indigo-600/95 px-1 py-0.5 text-[9px] font-bold text-white">
-            <Flame className="h-2.5 w-2.5" />
-            Blink
+          <span className="inline-flex items-center gap-0.5 rounded bg-indigo-600/95 px-1 py-0.5 text-[7.5px] @[68px]:text-[9px] font-bold text-white leading-none">
+            <Flame className="h-2 w-2 @[68px]:h-2.5 @[68px]:w-2.5" />
+            <span className="hidden @[62px]:inline">Blink</span>
           </span>
         )}
         {char.trappedByFalseMercy && (
-          <span className="rounded bg-rose-900/95 px-1 py-0.5 text-[9px] font-bold text-rose-100">
-            Trapped
+          <span className="rounded bg-rose-900/95 px-1 py-0.5 text-[7px] @[68px]:text-[9px] font-bold text-rose-100 leading-none">
+            <span className="@[62px]:hidden">Trp</span>
+            <span className="hidden @[62px]:inline">Trapped</span>
           </span>
         )}
         {silenced && (
-          <span className="inline-flex items-center gap-0.5 rounded bg-slate-900/95 px-1 py-0.5 text-[9px] font-bold text-rose-300 border border-rose-400/40">
-            <Lock className="h-2.5 w-2.5" />
+          <span className="inline-flex items-center gap-0.5 rounded bg-slate-900/95 px-1 py-0.5 text-[7.5px] @[68px]:text-[9px] font-bold text-rose-300 border border-rose-400/40 leading-none">
+            <Lock className="h-2 w-2 @[68px]:h-2.5 @[68px]:w-2.5" />
           </span>
         )}
       </div>
@@ -350,7 +397,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       {/* Stacked Physical Stat Modifier Tokens */}
       {visibleTokens.length > 0 && (
         <div
-          className="pointer-events-none absolute bottom-6 left-1 z-10 flex items-center"
+          className="pointer-events-none absolute bottom-5 @[72px]:bottom-6 left-0.5 @[72px]:left-1 z-10 flex items-center"
           aria-label={`Stat tokens: ${statTokens.join(', ')}`}
         >
           {visibleTokens.map((tokenKey, idx) => (
@@ -361,13 +408,13 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
               transition={{ type: 'spring', stiffness: 460, damping: 22 }}
               src={STAT_TOKEN_IMAGE_MAP[tokenKey]}
               alt={tokenKey}
-              className={`h-5 w-5 sm:h-6 sm:w-6 rounded-full object-contain shadow-[0_2px_4px_rgba(0,0,0,0.8)] ring-1 ring-slate-950/90 ${
-                idx > 0 ? '-ml-2.5 sm:-ml-3' : ''
+              className={`h-3.5 w-3.5 @[64px]:h-5 @[64px]:w-5 @[90px]:h-6 @[90px]:w-6 rounded-full object-contain shadow-[0_2px_4px_rgba(0,0,0,0.8)] ring-1 ring-slate-950/90 ${
+                idx > 0 ? '-ml-1.5 @[64px]:-ml-2.5 @[90px]:-ml-3' : ''
               } ${idx % 2 === 1 ? '-translate-y-0.5' : 'translate-y-0'}`}
             />
           ))}
           {extraTokenCount > 0 && (
-            <span className="-ml-1.5 rounded-full border border-white/20 bg-slate-950/95 px-1 py-0.2 font-mono text-[8px] font-bold text-white shadow tabular-nums">
+            <span className="-ml-1 rounded-full border border-white/20 bg-slate-950/95 px-1 py-0.2 font-mono text-[7px] @[68px]:text-[8px] font-bold text-white shadow tabular-nums">
               +{extraTokenCount}
             </span>
           )}
@@ -375,16 +422,16 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       )}
 
       {/* Live Power / Remaining Defense Pill */}
-      <div className="pointer-events-none absolute bottom-1 inset-x-1 flex items-center justify-between gap-1">
+      <div className="pointer-events-none absolute bottom-0.5 @[68px]:bottom-1 inset-x-0.5 @[68px]:inset-x-1 flex items-center justify-between gap-0.5 @[68px]:gap-1">
         {hintLabel ? (
-          <span className="rounded bg-emerald-500/95 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 truncate">
+          <span className="hidden @[58px]:inline-block rounded bg-emerald-500/95 px-1 @[76px]:px-1.5 py-0.5 text-[7.5px] @[76px]:text-[9px] font-bold text-slate-950 truncate leading-none">
             {hintLabel}
           </span>
         ) : (
           <span />
         )}
         <span
-          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums border ${
+          className={`ml-auto inline-flex items-center gap-0.5 @[68px]:gap-1 rounded px-1 @[68px]:px-1.5 py-0.5 font-mono text-[8.5px] @[64px]:text-[10px] font-bold tabular-nums leading-none border ${
             statsChanged
               ? 'bg-slate-950/95 text-white border-sky-400/60'
               : 'bg-slate-950/85 text-slate-100 border-white/15'
@@ -410,11 +457,14 @@ interface SetSlotProps {
   cosmetics?: CardCosmeticsSnapshot | null;
   tone: 'player' | 'cpu';
   canPlaceHere?: boolean;
+  isExternalDragOver?: boolean;
   placeLabel?: string;
   onPlaceHere?: () => void;
   onDropCard?: () => void;
   onActivate?: (setCard: SetCard) => void;
   onInspectCard?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onPeekStart?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onPeekEnd?: () => void;
   onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
 }
 
@@ -427,14 +477,32 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
   cosmetics,
   tone,
   canPlaceHere = false,
+  isExternalDragOver = false,
   placeLabel = 'Set / Play',
   onPlaceHere,
   onDropCard,
   onActivate,
   onInspectCard,
+  onPeekStart,
+  onPeekEnd,
   onHoverCard,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
+  const longPress = useLongPress({
+    onLongPress: () => {
+      const targetId =
+        setCard && ownerId === viewerId
+          ? setCard.cardId
+          : resolvingCardId ?? null;
+      if (!targetId) return;
+      if (onPeekStart) {
+        onPeekStart(targetId, ownerId);
+      } else if (onInspectCard) {
+        onInspectCard(targetId, ownerId);
+      }
+    },
+    onLongPressEnd: onPeekStart ? onPeekEnd : undefined,
+  });
 
   useEffect(() => {
     if (!canPlaceHere) setIsDragOver(false);
@@ -452,13 +520,22 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         <motion.button
           key={`resolving_${resolvingCard.id}`}
           type="button"
-          onClick={() => onInspectCard?.(resolvingCard.id, ownerId)}
+          onClick={() => {
+            if (longPress.consumeLongPress()) return;
+            onInspectCard?.(resolvingCard.id, ownerId);
+          }}
+          onPointerDown={longPress.onPointerDown}
+          onPointerMove={longPress.onPointerMove}
+          onPointerUp={longPress.onPointerUp}
+          onPointerCancel={longPress.onPointerCancel}
+          onPointerLeave={longPress.onPointerLeave}
+          onContextMenu={longPress.onContextMenu}
           initial={{ opacity: 0, scale: 0.86, y: tone === 'player' ? 12 : -12 }}
           animate={{ opacity: 1, scale: 1.03, y: 0 }}
           transition={{ type: 'spring', stiffness: 420, damping: 24 }}
           onMouseEnter={() => onHoverCard?.(resolvingCard.id, ownerId)}
           onMouseLeave={() => onHoverCard?.(null)}
-          className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer"
+          className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer touch-manipulation select-none"
           title={`${resolvingCard.name} — Click to zoom`}
         >
           <CardVisual
@@ -477,6 +554,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
 
   if (!setCard) {
     if (canPlaceHere) {
+      const showDragOver = isDragOver || isExternalDragOver;
       return (
         <motion.button
           type="button"
@@ -496,18 +574,18 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
             setIsDragOver(false);
             onDropCard?.();
           }}
-          animate={{ scale: isDragOver ? 1.05 : 1 }}
+          animate={{ scale: showDragOver ? 1.05 : 1 }}
           transition={{ type: 'spring', stiffness: 450, damping: 26 }}
-          className={`flex aspect-[5/7] w-full flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 cursor-pointer ${
-            isDragOver
+          className={`@container flex aspect-[5/7] w-full flex-col items-center justify-center gap-0.5 @[64px]:gap-1 overflow-hidden rounded-lg border-2 border-dashed p-0.5 @[64px]:p-1 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 cursor-pointer touch-manipulation ${
+            showDragOver
               ? 'border-sky-300 bg-sky-500/25 text-white shadow-[0_0_20px_rgba(56,189,248,0.5)]'
               : 'border-sky-400/75 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20 shadow-[0_0_14px_rgba(56,189,248,0.22)] animate-pulse'
           }`}
           title="Click or drop card here to place in this Action/Reaction zone"
         >
-          <Plus className="h-4 w-4 sm:h-5 sm:w-5" />
-          <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider leading-tight">
-            {isDragOver ? 'Drop Card' : placeLabel}
+          <Plus className="h-4 w-4 @[72px]:h-5 @[72px]:w-5 shrink-0" />
+          <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[9.5px] font-bold uppercase tracking-wide leading-tight">
+            {showDragOver ? 'Drop' : placeLabel}
           </span>
         </motion.button>
       );
@@ -515,10 +593,11 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
 
     return (
       <div
-        className={`flex aspect-[5/7] w-full flex-col items-center justify-center rounded-lg border-2 border-dashed p-1 text-center ${emptyBorder}`}
+        className={`@container flex aspect-[5/7] w-full flex-col items-center justify-center overflow-hidden rounded-lg border-2 border-dashed p-0.5 @[64px]:p-1 text-center ${emptyBorder}`}
       >
-        <span className="font-sans text-[8px] sm:text-[9px] font-bold uppercase tracking-wider select-none leading-tight">
-          Action / Reaction
+        <span className="font-sans text-[7px] @[62px]:text-[8px] @[82px]:text-[9px] font-bold uppercase tracking-wider select-none leading-tight">
+          <span className="@[62px]:hidden">A / R</span>
+          <span className="hidden @[62px]:inline">Action / Reaction</span>
         </span>
       </div>
     );
@@ -569,19 +648,26 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
       <button
         type="button"
         onClick={() => {
+          if (longPress.consumeLongPress()) return;
           if (activatable) {
             onActivate?.(setCard);
           } else {
             onInspectCard?.(setCard.cardId, ownerId);
           }
         }}
-        className="block h-full w-full cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-sky-400"
+        onPointerDown={longPress.onPointerDown}
+        onPointerMove={longPress.onPointerMove}
+        onPointerUp={longPress.onPointerUp}
+        onPointerCancel={longPress.onPointerCancel}
+        onPointerLeave={longPress.onPointerLeave}
+        onContextMenu={longPress.onContextMenu}
+        className="block h-full w-full cursor-pointer rounded-lg touch-manipulation focus-visible:outline-2 focus-visible:outline-sky-400"
         title={`${card.name} (Set Turn ${setCard.turnSet})${
           activatable
-            ? ' — Click to activate! (Or click top-right icon to zoom)'
+            ? ' — Click to activate! (Or hold / tap icon to zoom)'
             : readyNextTurn
-              ? ' — Ready next turn · Click to zoom'
-              : ' — Waiting for trigger · Click to zoom'
+              ? ' — Ready next turn · Tap to zoom'
+              : ' — Waiting for trigger · Tap to zoom'
         }`}
       >
         {/* Hidden cards always show card back on the table! */}
@@ -596,7 +682,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
             e.stopPropagation();
             onInspectCard(setCard.cardId, ownerId);
           }}
-          className="absolute right-1 top-1 z-20 flex h-5 w-5 items-center justify-center rounded-md border border-sky-400/50 bg-[#041520]/90 text-sky-200 opacity-85 shadow transition-opacity hover:border-sky-300 hover:bg-sky-500 hover:text-slate-950 group-hover:opacity-100"
+          className="absolute right-0.5 top-0.5 z-20 flex h-6 w-6 items-center justify-center rounded-md border border-sky-400/50 bg-[#041520]/90 text-sky-200 opacity-90 shadow transition-opacity hover:border-sky-300 hover:bg-sky-500 hover:text-slate-950 group-hover:opacity-100"
           title={`Inspect ${card.name}`}
           aria-label={`Inspect ${card.name}`}
         >
@@ -604,17 +690,17 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         </button>
       )}
 
-      <div className="pointer-events-none absolute inset-x-1 bottom-1 flex flex-col items-center gap-0.5">
-        <span className="truncate max-w-full rounded bg-slate-950/90 px-1.5 py-0.5 text-[8px] font-semibold text-sky-100 border border-white/15">
+      <div className="pointer-events-none absolute inset-x-0.5 bottom-0.5 flex flex-col items-center gap-0.5">
+        <span className="truncate max-w-full rounded bg-slate-950/90 px-1 py-0.5 text-[7px] sm:text-[8px] font-semibold text-sky-100 border border-white/15 leading-none">
           {card.name}
         </span>
         {activatable ? (
-          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1.5 py-0.5 text-[8px] font-bold uppercase text-slate-950">
-            <Sparkles className="h-2.5 w-2.5" />
-            Activate
+          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1 py-0.5 text-[7px] sm:text-[8px] font-bold uppercase text-slate-950 leading-none">
+            <Sparkles className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
+            Act
           </span>
         ) : readyNextTurn ? (
-          <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[8px] text-slate-300">
+          <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[7px] sm:text-[8px] text-slate-300 leading-none">
             Next Turn
           </span>
         ) : null}
