@@ -193,12 +193,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
   );
 
   // CPU match state
+  const [cpuTestMode, setCpuTestMode] = useState(false);
   const [cpuMatchConfig, setCpuMatchConfig] = useState<{
     playerDeck: Deck;
     cpuDeck: Deck;
     startingPlayerId: PlayerId;
     turnTimerSeconds: number | null;
     difficulty: CpuDifficulty;
+    testMode: boolean;
   } | null>(null);
   const [cpuGameState, setCpuGameState] = useState<GameState | null>(null);
   const [cpuRemainingSeconds, setCpuRemainingSeconds] = useState<number | null>(null);
@@ -959,7 +961,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const matchId = matchSessionRef.current.id || `match_${Date.now()}`;
     matchSessionRef.current.id = matchId;
 
-    if (isOnlineMatch || !preferences.excludeCpuFromStats) {
+    if (isOnlineMatch || (!preferences.excludeCpuFromStats && !cpuMatchConfig?.testMode)) {
       onRecordMatchResult({
         id: matchId,
         mode: isOnlineMatch ? 'online' : 'cpu',
@@ -995,7 +997,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         durationSeconds,
       });
       setCpuCompletedReplay(replay);
-      if (!savedReplayIdsRef.current.has(replay.id)) {
+      if (!cpuMatchConfig?.testMode && !savedReplayIdsRef.current.has(replay.id)) {
         savedReplayIdsRef.current.add(replay.id);
         onSaveReplay(replay);
       }
@@ -1307,7 +1309,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     cpuDeck: Deck,
     firstChoice: 'player1' | 'player2' | 'random',
     turnTimerSeconds: number | null,
-    difficulty: CpuDifficulty = preferences.defaultCpuDifficulty
+    difficulty: CpuDifficulty = preferences.defaultCpuDifficulty,
+    testMode: boolean = false
   ) => {
     const startingPlayerId: PlayerId =
       firstChoice === 'random' ? (Math.random() < 0.5 ? 'player1' : 'player2') : firstChoice;
@@ -1343,7 +1346,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
       finalized: false,
     };
     setCpuCompletedReplay(null);
-    setCpuMatchConfig({ playerDeck, cpuDeck, startingPlayerId, turnTimerSeconds, difficulty });
+    setCpuMatchConfig({
+      playerDeck,
+      cpuDeck,
+      startingPlayerId,
+      turnTimerSeconds,
+      difficulty,
+      testMode,
+    });
     setCpuRemainingSeconds(turnTimerSeconds);
     const initial = createGameState(cleanSetup.player1Deck, cleanSetup.player2Deck, {
       player1Name: cleanSetup.player1Name,
@@ -2289,6 +2299,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
             defaultCpuDifficulty={preferences.defaultCpuDifficulty}
             defaultTurnTimerEnabled={preferences.defaultTurnTimerEnabled}
             defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
+            testMode={cpuTestMode}
+            onToggleTestMode={() => setCpuTestMode((prev) => !prev)}
             onStartMatch={startCpuMatch}
             onHoverCard={handleHoverCard}
           />
@@ -4793,7 +4805,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     cpuMatchConfig.cpuDeck,
                     cpuMatchConfig.startingPlayerId,
                     cpuMatchConfig.turnTimerSeconds,
-                    cpuMatchConfig.difficulty
+                    cpuMatchConfig.difficulty,
+                    cpuMatchConfig.testMode
                   )
               : undefined
         }

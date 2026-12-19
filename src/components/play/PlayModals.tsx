@@ -55,12 +55,15 @@ interface MatchSetupViewProps {
   defaultCpuDifficulty: CpuDifficulty;
   defaultTurnTimerEnabled: boolean;
   defaultTurnTimerSeconds: number;
+  testMode: boolean;
+  onToggleTestMode: () => void;
   onStartMatch: (
     playerDeck: Deck,
     cpuDeck: Deck,
     firstPlayer: 'player1' | 'player2' | 'random',
     turnTimerSeconds: number | null,
-    difficulty: CpuDifficulty
+    difficulty: CpuDifficulty,
+    testMode: boolean
   ) => void;
   onHoverCard?: (cardId: CardId | null) => void;
 }
@@ -72,6 +75,8 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
   defaultCpuDifficulty,
   defaultTurnTimerEnabled,
   defaultTurnTimerSeconds,
+  testMode,
+  onToggleTestMode,
   onStartMatch,
   onHoverCard,
 }) => {
@@ -136,24 +141,58 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
           </h1>
         </div>
 
-        <button
-          type="button"
-          disabled={!selectedPlayerDeck}
-          onClick={() =>
-            selectedPlayerDeck &&
-            onStartMatch(
-              selectedPlayerDeck,
-              selectedCpuDeck,
-              firstPlayer,
-              turnTimerEnabled ? turnTimerSeconds : null,
-              cpuDifficulty
-            )
-          }
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-sky-500 px-6 text-sm font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
-        >
-          <Play className="h-4 w-4 fill-current" />
-          Start Match
-        </button>
+        <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
+          <div className="group/test relative inline-flex items-center self-start sm:self-end">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={testMode}
+              onClick={onToggleTestMode}
+              className="peer inline-flex items-center gap-2 rounded-md py-0.5 text-xs font-medium text-sky-200/85 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <span
+                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+                  testMode
+                    ? 'border-sky-400 bg-sky-500'
+                    : 'border-[#255573] bg-[#041520]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
+                    testMode ? 'translate-x-3.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+              <span>Test mode</span>
+            </button>
+            <span
+              role="tooltip"
+              className="pointer-events-none invisible absolute bottom-full right-0 sm:right-0 left-0 sm:left-auto z-40 mb-2 w-max max-w-[240px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-[11px] font-medium leading-snug text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/test:visible group-hover/test:opacity-100 peer-focus-visible:visible peer-focus-visible:opacity-100"
+            >
+              Match won't save to match history
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={!selectedPlayerDeck}
+            onClick={() =>
+              selectedPlayerDeck &&
+              onStartMatch(
+                selectedPlayerDeck,
+                selectedCpuDeck,
+                firstPlayer,
+                turnTimerEnabled ? turnTimerSeconds : null,
+                cpuDifficulty,
+                testMode
+              )
+            }
+            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-sky-500 px-6 text-sm font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            Start Match
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
