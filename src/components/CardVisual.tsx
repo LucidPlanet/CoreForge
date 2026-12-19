@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Brain,
   Dumbbell,
@@ -16,6 +16,12 @@ import {
 import { useAltArt } from '@/src/context/AltArtContext';
 import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
 import { CardDefinition, CardType, CharacterClass } from '@/src/engine/types';
+import {
+  CardFoilPalette,
+  extractFoilPaletteFromImg,
+  getCachedFoilPalette,
+  loadFoilPalette,
+} from '@/src/utils/foilColorExtractor';
 import type { CardCosmeticsSnapshot, FoilType } from '@/src/utils/preferencesStorage';
 
 export function ClassIcon({
@@ -142,10 +148,40 @@ export const CardVisual: React.FC<CardVisualProps> = ({
         : foilVariant;
 
   const [imageFailed, setImageFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [foilPalette, setFoilPalette] = useState<CardFoilPalette | null>(() =>
+    activeFoil && !faceDown ? getCachedFoilPalette(imageSrc) : null
+  );
 
   useEffect(() => {
     setImageFailed(false);
   }, [imageSrc]);
+
+  useEffect(() => {
+    if (!activeFoil || faceDown) {
+      setFoilPalette(null);
+      return;
+    }
+    const cached = getCachedFoilPalette(imageSrc);
+    if (cached) {
+      setFoilPalette(cached);
+      return;
+    }
+    if (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0) {
+      const fromEl = extractFoilPaletteFromImg(imageSrc, imgRef.current);
+      if (fromEl) {
+        setFoilPalette(fromEl);
+        return;
+      }
+    }
+    let cancelled = false;
+    loadFoilPalette(imageSrc).then((palette) => {
+      if (!cancelled) setFoilPalette(palette);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeFoil, faceDown, imageSrc]);
 
   const isCompact = size === 'xs' || size === 'sm';
   const isZoom = size === 'zoom';
@@ -169,10 +205,17 @@ export const CardVisual: React.FC<CardVisualProps> = ({
     >
       {!imageFailed ? (
         <img
+          ref={imgRef}
           src={imageSrc}
           alt={faceDown ? 'Core card back' : `${card.id} ${card.name}`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          onLoad={(e) => {
+            if (activeFoil && !faceDown) {
+              const extracted = extractFoilPaletteFromImg(imageSrc, e.currentTarget);
+              if (extracted) setFoilPalette(extracted);
+            }
+          }}
           onError={() => setImageFailed(true)}
           className="h-full w-full object-cover"
         />
@@ -366,6 +409,15 @@ export const CardVisual: React.FC<CardVisualProps> = ({
       {activeFoil && (
         <div
           aria-hidden="true"
+          style={
+            foilPalette
+              ? ({
+                  '--foil-c1': foilPalette.c1,
+                  '--foil-c2': foilPalette.c2,
+                  '--foil-c3': foilPalette.c3,
+                } as React.CSSProperties)
+              : undefined
+          }
           className={`cf-foil-layer cf-foil-${activeFoil}`}
         />
       )}
