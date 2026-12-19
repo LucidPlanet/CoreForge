@@ -565,12 +565,7 @@ export const SavedDecksDrawer: React.FC<SavedDecksDrawerProps> = ({
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
-          <div>
-            <h2 className="text-xl font-bold text-white">Saved Decks</h2>
-            <p className="mt-0.5 text-xs text-sky-200/75">
-              Drag decks by the handle to organize into folders
-            </p>
-          </div>
+          <h2 className="text-xl font-bold text-white">Saved Decks</h2>
           <button
             type="button"
             onClick={handleClose}
