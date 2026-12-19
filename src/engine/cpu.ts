@@ -723,28 +723,32 @@ function tryPlayFormify(
 
   // Check 087 Trigger
   if (cpu.hand.includes('087') && !cpu.lockedHandCardIds.includes('087')) {
-    const anyCore =
-      difficulty === 'hard'
-        ? cpu.board
-            .filter((b) => getCardById(b.cardId)?.type === 'Core Character')
-            .sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0]
-        : cpu.board.find((b) => getCardById(b.cardId)?.type === 'Core Character');
-    if (anyCore) {
-      for (const fid of ['085', '086']) {
-        const fc = getCardById(fid);
-        if (
-          fc &&
-          fc.cost !== null &&
-          fc.cost <= cpu.coreEnergy &&
-          (cpu.hand.includes(fid) || cpu.deck.includes(fid))
-        ) {
-          return {
-            type: 'PLAY_ACTION_CARD',
-            playerId: cpuPlayerId,
-            cardId: '087',
-            targetIds: [fid, anyCore.instanceId],
-          };
-        }
+    for (const fid of ['085', '086']) {
+      const fc = getCardById(fid);
+      if (
+        !fc ||
+        !fc.formOf ||
+        fc.cost === null ||
+        fc.cost > cpu.coreEnergy ||
+        (!cpu.hand.includes(fid) && !cpu.deck.includes(fid))
+      ) {
+        continue;
+      }
+      const matchingBases = cpu.board.filter((b) => {
+        const bc = getCardById(b.cardId);
+        return bc?.type === 'Core Character' && bc.name === fc.formOf;
+      });
+      const targetBase =
+        difficulty === 'hard'
+          ? matchingBases.sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0]
+          : matchingBases[0];
+      if (targetBase) {
+        return {
+          type: 'PLAY_ACTION_CARD',
+          playerId: cpuPlayerId,
+          cardId: '087',
+          targetIds: [fid, targetBase.instanceId],
+        };
       }
     }
   }

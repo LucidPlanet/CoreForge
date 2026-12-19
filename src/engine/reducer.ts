@@ -1526,9 +1526,15 @@ function resolveEffectByCardId(
       };
     }
     case '087': {
-      // Trigger: Formify a Devil Trigger form from deck or hand onto a character you control
+      // Trigger: Formify a Devil Trigger form (085/086) from deck or hand onto its matching Core Character (Dante/Vergil)
       const formId = targetIds[0];
       const baseId = targetIds[1];
+      const formCard = getCardById(formId);
+      const baseChar = player.board.find((c) => c.instanceId === baseId);
+      const baseCard = baseChar ? getCardById(baseChar.cardId) : undefined;
+      if (!formCard?.formOf || baseCard?.type !== 'Core Character' || baseCard.name !== formCard.formOf) {
+        return next;
+      }
       const zone = player.hand.includes(formId)
         ? 'hand'
         : player.deck.includes(formId)

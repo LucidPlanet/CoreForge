@@ -2395,7 +2395,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
             fc &&
             (me.hand.includes(fid) || me.deck.includes(fid)) &&
             (fc.cost ?? 99) <= me.coreEnergy &&
-            me.board.some((b) => getCardById(b.cardId)?.type === 'Core Character')
+            me.board.some((b) => {
+              const bc = getCardById(b.cardId);
+              return bc?.type === 'Core Character' && bc.name === fc.formOf;
+            })
           );
         });
       }

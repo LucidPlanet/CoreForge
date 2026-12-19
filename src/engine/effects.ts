@@ -596,15 +596,17 @@ export function checkCardPlayCondition(
       );
     }
     case '087': {
-      // Trigger: Devil Trigger form (085/086) from hand or deck onto a Core Character you control
+      // Trigger: Devil Trigger form (085/086) from hand or deck onto its matching Core Character (Dante/Vergil)
       const formId = targetIds?.[0];
       const baseId = targetIds?.[1];
       if (!formId || !baseId) return false;
       if (formId !== '085' && formId !== '086') return false;
+      const formCard = getCardById(formId);
+      if (!formCard || !formCard.formOf) return false;
       if (!player.hand.includes(formId) && !player.deck.includes(formId)) return false;
       const baseChar = player.board.find((c) => c.instanceId === baseId);
       const baseCard = baseChar ? getCardById(baseChar.cardId) : undefined;
-      return Boolean(baseChar && baseCard?.type === 'Core Character');
+      return Boolean(baseChar && baseCard?.type === 'Core Character' && baseCard.name === formCard.formOf);
     }
     case '088': {
       const targetId = targetIds?.[0];

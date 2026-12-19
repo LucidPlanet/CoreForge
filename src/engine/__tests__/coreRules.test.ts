@@ -2808,4 +2808,128 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       targetIds: ['044', yuji.character.instanceId],
     });
   });
+
+  it('Trigger (087) only formifies Dante (Sin Devil Trigger) onto Dante and Vergil (Devil Trigger) onto Vergil', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 870 });
+    const dante = createBoardCharacterFromCard(state, '081', 'player1', 'player1', { slotIndex: 0 });
+    const vergil = createBoardCharacterFromCard(dante.state, '083', 'player1', 'player1', { slotIndex: 1 });
+    const nero = createBoardCharacterFromCard(vergil.state, '082', 'player1', 'player1', { slotIndex: 2 });
+
+    // Only Nero on board: neither 085 nor 086 is valid
+    state = {
+      ...nero.state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...nero.state.players,
+        player1: {
+          ...nero.state.players.player1,
+          coreEnergy: 8,
+          hand: ['087', '085', '086'],
+          board: [nero.character],
+        },
+      },
+    };
+    expect(
+      applyAction(state, {
+        type: 'PLAY_ACTION_CARD',
+        playerId: 'player1',
+        cardId: '087',
+        targetIds: ['085', nero.character.instanceId],
+      })
+    ).toBe(state);
+    expect(
+      applyAction(state, {
+        type: 'PLAY_ACTION_CARD',
+        playerId: 'player1',
+        cardId: '087',
+        targetIds: ['086', nero.character.instanceId],
+      })
+    ).toBe(state);
+    expect(chooseCpuAction(state, 'player1', 'hard')?.type).not.toBe('PLAY_ACTION_CARD');
+
+    // Dante and Vergil on board: cross-formifying is rejected
+    state = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [dante.character, vergil.character],
+        },
+      },
+    };
+    expect(
+      applyAction(state, {
+        type: 'PLAY_ACTION_CARD',
+        playerId: 'player1',
+        cardId: '087',
+        targetIds: ['085', vergil.character.instanceId],
+      })
+    ).toBe(state);
+    expect(
+      applyAction(state, {
+        type: 'PLAY_ACTION_CARD',
+        playerId: 'player1',
+        cardId: '087',
+        targetIds: ['086', dante.character.instanceId],
+      })
+    ).toBe(state);
+
+    // Valid: 085 onto Dante
+    const afterDanteForm = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '087',
+      targetIds: ['085', dante.character.instanceId],
+    });
+    expect(afterDanteForm.players.player1.board.find((c) => c.cardId === '085')).toBeDefined();
+    expect(afterDanteForm.players.player1.board.find((c) => c.cardId === '083')).toBeDefined();
+
+    // Valid: 086 onto Vergil
+    const afterVergilForm = applyAction(state, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '087',
+      targetIds: ['086', vergil.character.instanceId],
+    });
+    expect(afterVergilForm.players.player1.board.find((c) => c.cardId === '086')).toBeDefined();
+    expect(afterVergilForm.players.player1.board.find((c) => c.cardId === '081')).toBeDefined();
+
+    // CPU pairs each form strictly with its matching Core Character
+    const cpuOnlyVergil = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [vergil.character, nero.character],
+        },
+      },
+    };
+    expect(chooseCpuAction(cpuOnlyVergil, 'player1', 'hard')).toEqual({
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '087',
+      targetIds: ['086', vergil.character.instanceId],
+    });
+
+    const cpuOnlyDante = {
+      ...state,
+      players: {
+        ...state.players,
+        player1: {
+          ...state.players.player1,
+          board: [dante.character, nero.character],
+        },
+      },
+    };
+    expect(chooseCpuAction(cpuOnlyDante, 'player1', 'hard')).toEqual({
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '087',
+      targetIds: ['085', dante.character.instanceId],
+    });
+  });
 });

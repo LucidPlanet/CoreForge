@@ -1153,7 +1153,6 @@ export const CardPlayOptionModal: React.FC<{
         .filter((b) => {
           if (!b.card || b.card.type !== 'Core Character') return false;
           if (request.card.id === '070') return b.card.id === '062';
-          if (request.card.id === '087') return true;
           return b.card.name === fc.formOf;
         });
 
