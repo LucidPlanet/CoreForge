@@ -2932,4 +2932,100 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       targetIds: ['085', dante.character.instanceId],
     });
   });
+
+  it('CPU skips 0-power targets for Nero (082) and already-negated targets for Hana Kurusu (041)', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 4182 });
+    const nero = createBoardCharacterFromCard(state, '082', 'player1', 'player1', { slotIndex: 0 });
+    const zeroPow = createBoardCharacterFromCard(nero.state, '084', 'player2', 'player2', { slotIndex: 0 }); // Kyrie (0 power)
+    const highPow = createBoardCharacterFromCard(zeroPow.state, '081', 'player2', 'player2', { slotIndex: 1 }); // Dante (2 power)
+
+    // Only 0-power opponent: CPU must NOT use Nero's Devil Bringer
+    state = {
+      ...highPow.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...highPow.state.players,
+        player1: {
+          ...highPow.state.players.player1,
+          coreEnergy: 0,
+          hand: [],
+          board: [nero.character],
+        },
+        player2: {
+          ...highPow.state.players.player2,
+          board: [zeroPow.character],
+        },
+      },
+    };
+    expect(chooseCpuAction(state, 'player1', 'hard')?.type).not.toBe('ACTIVATE_ABILITY');
+    expect(chooseCpuAction(state, 'player1', 'medium')?.type).not.toBe('ACTIVATE_ABILITY');
+
+    // Add stronger opponent: CPU picks the highest-power target
+    const withHighPow = {
+      ...state,
+      players: {
+        ...state.players,
+        player2: {
+          ...state.players.player2,
+          board: [zeroPow.character, highPow.character],
+        },
+      },
+    };
+    expect(chooseCpuAction(withHighPow, 'player1', 'hard')).toEqual({
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: nero.character.instanceId,
+      abilityId: '082_devil_bringer',
+      targetIds: [highPow.character.instanceId],
+    });
+
+    // Hana Kurusu: skips character already negated by Hana
+    const hana = createBoardCharacterFromCard(withHighPow, '041', 'player1', 'player1', { slotIndex: 0 });
+    const negatedOpp = {
+      ...highPow.character,
+      abilitiesNegatedByInstanceId: hana.character.instanceId,
+    };
+    const hanaOnlyNegated = {
+      ...hana.state,
+      turnNumber: 3,
+      activePlayerId: 'player1' as const,
+      phase: 'MAIN' as const,
+      players: {
+        ...hana.state.players,
+        player1: {
+          ...hana.state.players.player1,
+          coreEnergy: 0,
+          hand: [],
+          board: [hana.character],
+        },
+        player2: {
+          ...hana.state.players.player2,
+          board: [negatedOpp],
+        },
+      },
+    };
+    expect(chooseCpuAction(hanaOnlyNegated, 'player1', 'hard')?.type).not.toBe('ACTIVATE_ABILITY');
+    expect(chooseCpuAction(hanaOnlyNegated, 'player1', 'medium')?.type).not.toBe('ACTIVATE_ABILITY');
+
+    // With a fresh second opponent, Hana targets the un-negated opponent
+    const hanaWithFreshOpp = {
+      ...hanaOnlyNegated,
+      players: {
+        ...hanaOnlyNegated.players,
+        player2: {
+          ...hanaOnlyNegated.players.player2,
+          board: [negatedOpp, zeroPow.character],
+        },
+      },
+    };
+    expect(chooseCpuAction(hanaWithFreshOpp, 'player1', 'hard')).toEqual({
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: hana.character.instanceId,
+      abilityId: '041_technique_extinguishment',
+      targetIds: [zeroPow.character.instanceId],
+    });
+  });
 });

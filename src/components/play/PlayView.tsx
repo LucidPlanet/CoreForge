@@ -292,6 +292,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [peekCardState, setPeekCardState] = useState<{
     cardId: CardId;
     ownerId?: PlayerId;
+    instanceId?: string;
     placement: 'top' | 'bottom';
   } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
@@ -312,6 +313,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [inspectedPanelCard, setInspectedPanelCard] = useState<{
     cardId: CardId;
     ownerId?: PlayerId;
+    instanceId?: string;
     source: string;
   } | null>(null);
   const seenBoardCardsRef = useRef<Map<string, CardId>>(new Map());
@@ -887,14 +889,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
       ...gameState.players[viewerId].board,
       ...gameState.players[opponentId].board,
     ];
-    let newlyVisible: { cardId: CardId; ownerId: PlayerId } | null = null;
+    let newlyVisible: { cardId: CardId; ownerId: PlayerId; instanceId: string } | null = null;
 
     for (const ch of publicBoardChars) {
       nextMap.set(ch.instanceId, ch.cardId);
       if (boardSnapshotInitializedRef.current) {
         const prevCardId = prevMap.get(ch.instanceId);
         if (prevCardId !== ch.cardId && ch.cardId !== HIDDEN_CARD_ID && getCardById(ch.cardId)) {
-          newlyVisible = { cardId: ch.cardId, ownerId: ch.ownerId };
+          newlyVisible = { cardId: ch.cardId, ownerId: ch.ownerId, instanceId: ch.instanceId };
         }
       }
     }
@@ -913,6 +915,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setInspectedPanelCard({
         cardId: newlyVisible.cardId,
         ownerId: newlyVisible.ownerId,
+        instanceId: newlyVisible.instanceId,
         source: actorLabel,
       });
     }
@@ -1026,11 +1029,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [isOnlineMatch, peer.completedReplay, onSaveReplay]);
 
   const handleHoverCard = useCallback(
-    (cardId: CardId | null, ownerId?: PlayerId) => {
+    (cardId: CardId | null, ownerId?: PlayerId, instanceId?: string) => {
       const safeId = cardId && cardId !== HIDDEN_CARD_ID ? cardId : null;
       setHoveredCard(safeId ? { cardId: safeId, ownerId } : null);
       if (safeId && getCardById(safeId)) {
-        setInspectedPanelCard({ cardId: safeId, ownerId, source: 'Hovered' });
+        setInspectedPanelCard({ cardId: safeId, ownerId, instanceId, source: 'Hovered' });
       }
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
@@ -1058,14 +1061,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
   );
 
   const handleStartPeek = useCallback(
-    (cardId: CardId, ownerId: PlayerId | undefined, placement: 'top' | 'bottom') => {
+    (
+      cardId: CardId,
+      ownerId: PlayerId | undefined,
+      placement: 'top' | 'bottom',
+      instanceId?: string
+    ) => {
       if (cardId === HIDDEN_CARD_ID || !getCardById(cardId)) return;
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
       }
       peekActiveRef.current = true;
-      setPeekCardState({ cardId, ownerId, placement });
+      setInspectedPanelCard({ cardId, ownerId, instanceId, source: 'Peeked' });
+      setPeekCardState({ cardId, ownerId, instanceId, placement });
     },
     []
   );
@@ -2928,6 +2937,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
       {/* Card Info: Left Sidebar on Desktop, Dismissible Bottom Sheet on Mobile Portrait & Compact Landscape */}
       <BattleCardInfoPanel
         cardId={inspectedPanelCard?.cardId ?? null}
+        boardChar={
+          inspectedPanelCard?.instanceId
+            ? (gameState.players.player1.board.find(
+                (c) => c.instanceId === inspectedPanelCard.instanceId
+              ) ??
+              gameState.players.player2.board.find(
+                (c) => c.instanceId === inspectedPanelCard.instanceId
+              ) ??
+              null)
+            : null
+        }
+        gameState={gameState}
         cosmetics={
           inspectedPanelCard?.ownerId
             ? cosmeticsByPlayer[inspectedPanelCard.ownerId]
@@ -3548,7 +3569,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     onZoomCard={(cid, oid) =>
                       setZoomedCardState({ cardId: cid, ownerId: oid ?? opponentId })
                     }
-                    onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? opponentId, 'bottom')}
+                    onPeekStart={(cid, oid, instanceId) =>
+                      handleStartPeek(cid, oid ?? opponentId, 'bottom', instanceId)
+                    }
                     onPeekEnd={handleEndPeek}
                     onClick={
                       char && isTarget
@@ -4093,7 +4116,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     onZoomCard={(cid, oid) =>
                       setZoomedCardState({ cardId: cid, ownerId: oid ?? viewerId })
                     }
-                    onPeekStart={(cid, oid) => handleStartPeek(cid, oid ?? viewerId, 'top')}
+                    onPeekStart={(cid, oid, instanceId) =>
+                      handleStartPeek(cid, oid ?? viewerId, 'top', instanceId)
+                    }
                     onPeekEnd={handleEndPeek}
                     onClick={
                       !char
@@ -4942,6 +4967,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       <CardPeekBanner
         card={peekCard}
+        boardChar={
+          peekCardState?.instanceId
+            ? (gameState.players.player1.board.find(
+                (c) => c.instanceId === peekCardState.instanceId
+              ) ??
+              gameState.players.player2.board.find(
+                (c) => c.instanceId === peekCardState.instanceId
+              ) ??
+              null)
+            : null
+        }
+        gameState={gameState}
         placement={peekCardState?.placement ?? 'top'}
         cosmetics={
           peekCardState?.ownerId

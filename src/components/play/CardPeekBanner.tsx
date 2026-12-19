@@ -1,12 +1,20 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
-import { getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
-import { CardDefinition } from '@/src/engine/types';
+import { getCardById, getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
+import {
+  areAbilitiesNegated,
+  getEffectiveDefense,
+  getEffectivePower,
+} from '@/src/engine/effects';
+import { HIDDEN_CARD_ID } from '@/src/engine/sanitize';
+import { BoardCharacter, CardDefinition, GameState } from '@/src/engine/types';
 import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface CardPeekBannerProps {
   card: CardDefinition | null;
+  boardChar?: BoardCharacter | null;
+  gameState?: GameState | null;
   placement: 'top' | 'bottom';
   cosmetics?: CardCosmeticsSnapshot | null;
 }
@@ -17,12 +25,37 @@ interface CardPeekBannerProps {
  */
 export const CardPeekBanner: React.FC<CardPeekBannerProps> = ({
   card,
+  boardChar,
+  gameState,
   placement,
   cosmetics,
 }) => {
   if (!card) return null;
 
   const isChar = isCharacterCard(card);
+  const matchingBoardChar =
+    boardChar && boardChar.cardId === card.id ? boardChar : null;
+  const copiedCard =
+    matchingBoardChar?.copiedFromCardId && matchingBoardChar.copiedFromCardId !== HIDDEN_CARD_ID
+      ? getCardById(matchingBoardChar.copiedFromCardId)
+      : undefined;
+  const displayGen = copiedCard
+    ? matchingBoardChar?.copiedGenerations ?? copiedCard.generates ?? 0
+    : card.generates;
+  const basePower = copiedCard
+    ? matchingBoardChar?.copiedPower ?? copiedCard.power ?? 0
+    : card.power ?? 0;
+  const baseDefense = copiedCard
+    ? matchingBoardChar?.copiedDefense ?? copiedCard.defense ?? 0
+    : card.defense ?? 0;
+  const powerDelta =
+    matchingBoardChar && gameState ? getEffectivePower(gameState, matchingBoardChar) - basePower : 0;
+  const defenseDelta =
+    matchingBoardChar && gameState
+      ? getEffectiveDefense(gameState, matchingBoardChar) - baseDefense
+      : 0;
+  const isSilenced =
+    matchingBoardChar && gameState ? areAbilitiesNegated(gameState, matchingBoardChar) : false;
   const positionClass =
     placement === 'top'
       ? 'top-[calc(env(safe-area-inset-top,0px)+0.5rem)]'
@@ -60,6 +93,14 @@ export const CardPeekBanner: React.FC<CardPeekBannerProps> = ({
             </span>
           </>
         )}
+        {copiedCard && (
+          <>
+            <span className="text-emerald-400/50">·</span>
+            <span className="font-semibold text-emerald-400">
+              Copied from <span className="font-bold">{copiedCard.name}</span>
+            </span>
+          </>
+        )}
       </div>
 
       {/* Condensed Stat Strip */}
@@ -73,13 +114,27 @@ export const CardPeekBanner: React.FC<CardPeekBannerProps> = ({
           </span>
         </span>
 
-        {card.generates !== undefined ? (
-          <span className="inline-flex items-center gap-1 rounded border border-[#1a435c] bg-[#041520]/90 px-1.5 py-0.5 leading-none">
-            <span className="text-[8px] font-bold uppercase tracking-wider text-sky-300/70">
+        {displayGen !== undefined ? (
+          <span
+            className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 leading-none ${
+              copiedCard
+                ? 'border-emerald-500/45 bg-[#062018]/90'
+                : 'border-[#1a435c] bg-[#041520]/90'
+            }`}
+          >
+            <span
+              className={`text-[8px] font-bold uppercase tracking-wider ${
+                copiedCard ? 'text-emerald-400/85' : 'text-sky-300/70'
+              }`}
+            >
               Gen
             </span>
-            <span className="font-mono text-[11px] font-extrabold text-sky-300 tabular-nums">
-              +{card.generates}
+            <span
+              className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                copiedCard ? 'text-emerald-400' : 'text-sky-300'
+              }`}
+            >
+              +{displayGen}
             </span>
           </span>
         ) : (
@@ -95,20 +150,66 @@ export const CardPeekBanner: React.FC<CardPeekBannerProps> = ({
 
         {isChar && (
           <>
-            <span className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-[#1a0a14]/85 px-1.5 py-0.5 leading-none">
-              <span className="text-[8px] font-bold uppercase tracking-wider text-rose-300/80">
+            <span
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 leading-none ${
+                copiedCard
+                  ? 'border-emerald-500/45 bg-[#062018]/90'
+                  : 'border-rose-500/35 bg-[#1a0a14]/85'
+              }`}
+            >
+              <span
+                className={`text-[8px] font-bold uppercase tracking-wider ${
+                  copiedCard ? 'text-emerald-400/85' : 'text-rose-300/80'
+                }`}
+              >
                 PWR
               </span>
-              <span className="font-mono text-[11px] font-extrabold text-rose-200 tabular-nums">
-                {card.power ?? 0}
+              <span
+                className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                  copiedCard ? 'text-emerald-400' : 'text-rose-200'
+                }`}
+              >
+                {basePower}
+                {powerDelta !== 0 && (
+                  <span
+                    className={`ml-0.5 text-[9.5px] font-bold ${
+                      powerDelta > 0 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    ({powerDelta > 0 ? `+${powerDelta}` : powerDelta})
+                  </span>
+                )}
               </span>
             </span>
-            <span className="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-[#1b1208]/85 px-1.5 py-0.5 leading-none">
-              <span className="text-[8px] font-bold uppercase tracking-wider text-amber-300/80">
+            <span
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 leading-none ${
+                copiedCard
+                  ? 'border-emerald-500/45 bg-[#062018]/90'
+                  : 'border-amber-500/35 bg-[#1b1208]/85'
+              }`}
+            >
+              <span
+                className={`text-[8px] font-bold uppercase tracking-wider ${
+                  copiedCard ? 'text-emerald-400/85' : 'text-amber-300/80'
+                }`}
+              >
                 DEF
               </span>
-              <span className="font-mono text-[11px] font-extrabold text-amber-200 tabular-nums">
-                {card.defense ?? 0}
+              <span
+                className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                  copiedCard ? 'text-emerald-400' : 'text-amber-200'
+                }`}
+              >
+                {baseDefense}
+                {defenseDelta !== 0 && (
+                  <span
+                    className={`ml-0.5 text-[9.5px] font-bold ${
+                      defenseDelta > 0 ? 'text-emerald-300' : 'text-rose-300'
+                    }`}
+                  >
+                    ({defenseDelta > 0 ? `+${defenseDelta}` : defenseDelta})
+                  </span>
+                )}
               </span>
             </span>
           </>
@@ -119,7 +220,37 @@ export const CardPeekBanner: React.FC<CardPeekBannerProps> = ({
 
   const abilitiesAndFlavor = (
     <div className="space-y-1">
-      <div className="rounded-md border border-[#14394f] bg-[#041520]/90 px-2 py-1 text-[10.5px] leading-[1.3] text-sky-50/95">
+      <div className="space-y-1 rounded-md border border-[#14394f] bg-[#041520]/90 px-2 py-1 text-[10.5px] leading-[1.3] text-sky-50/95">
+        {copiedCard && (
+          <div className="space-y-0.5 rounded border border-emerald-500/35 bg-[#062018]/70 px-1.5 py-1">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-emerald-400">
+              Copied from {copiedCard.name}
+              {isSilenced ? ' (Negated)' : ''}
+            </div>
+            {copiedCard.abilities.length > 0 ? (
+              <div className="space-y-0.5 text-emerald-300">
+                {copiedCard.abilities.map((ab, idx) => (
+                  <p key={`copied_${idx}`} className="whitespace-pre-line">
+                    {ab.name ? (
+                      <span className="font-bold italic text-emerald-200">{ab.name}</span>
+                    ) : null}
+                    {ab.triggerLabel ? (
+                      <span className="font-bold text-emerald-400">
+                        {ab.name ? ` - (${ab.triggerLabel}): ` : `(${ab.triggerLabel}) `}
+                      </span>
+                    ) : ab.name ? (
+                      ' - '
+                    ) : null}
+                    {ab.text}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className="italic text-emerald-300/75">No copied abilities.</p>
+            )}
+          </div>
+        )}
+
         {card.abilities.length > 0 ? (
           <div className="space-y-0.5">
             {card.abilities.map((ab, idx) => (

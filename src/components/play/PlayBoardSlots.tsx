@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Flame, Lock, Plus, Shield, Sparkles, Swords, ZoomIn } from 'lucide-react';
 import { CardVisual } from '@/src/components/CardVisual';
@@ -44,9 +45,9 @@ interface CharacterSlotProps {
   onDropCard?: () => void;
   onClick?: () => void;
   onZoomCard?: (cardId: CardId, ownerId?: PlayerId) => void;
-  onPeekStart?: (cardId: CardId, ownerId?: PlayerId) => void;
+  onPeekStart?: (cardId: CardId, ownerId?: PlayerId, instanceId?: string) => void;
   onPeekEnd?: () => void;
-  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
+  onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId, instanceId?: string) => void;
 }
 
 export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
@@ -82,7 +83,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       const cid = char.cardId;
       const oid = char.ownerId ?? ownerId;
       if (onPeekStart) {
-        onPeekStart(cid, oid);
+        onPeekStart(cid, oid, char.instanceId);
       } else if (onZoomCard) {
         onZoomCard(cid, oid);
       }
@@ -90,16 +91,64 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
     onLongPressEnd: onPeekStart ? onPeekEnd : undefined,
   });
   const [isDragOver, setIsDragOver] = useState(false);
+  const [tokenTooltip, setTokenTooltip] = useState<{
+    left: number;
+    top: number;
+    mode: 'hover' | 'tap';
+  } | null>(null);
+  const tokenWrapRef = useRef<HTMLDivElement | null>(null);
+  const tokenTimerRef = useRef<number | null>(null);
   const prevInstanceIdRef = useRef<string | undefined>(char?.instanceId);
   const prevDmgRef = useRef<number>(char?.currentDamage ?? 0);
   const damageTimerRef = useRef<number | null>(null);
   const [damageDelta, setDamageDelta] = useState<number | null>(null);
+
+  const openTokenTooltip = (mode: 'hover' | 'tap') => {
+    const el = tokenWrapRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const clampedLeft = Math.max(58, Math.min(window.innerWidth - 58, rect.left + rect.width / 2));
+    const top = Math.max(36, rect.top - 6);
+    if (tokenTimerRef.current !== null) {
+      window.clearTimeout(tokenTimerRef.current);
+      tokenTimerRef.current = null;
+    }
+    setTokenTooltip({ left: clampedLeft, top, mode });
+    if (mode === 'tap') {
+      tokenTimerRef.current = window.setTimeout(() => {
+        tokenTimerRef.current = null;
+        setTokenTooltip(null);
+      }, 2800);
+    }
+  };
+
+  const closeTokenTooltip = () => {
+    if (tokenTimerRef.current !== null) {
+      window.clearTimeout(tokenTimerRef.current);
+      tokenTimerRef.current = null;
+    }
+    setTokenTooltip(null);
+  };
+
+  useEffect(() => {
+    if (!tokenTooltip || tokenTooltip.mode !== 'tap') return;
+    const onOutside = (e: PointerEvent) => {
+      if (tokenWrapRef.current && tokenWrapRef.current.contains(e.target as Node)) return;
+      closeTokenTooltip();
+    };
+    window.addEventListener('pointerdown', onOutside, true);
+    return () => window.removeEventListener('pointerdown', onOutside, true);
+  }, [tokenTooltip]);
 
   useEffect(() => {
     return () => {
       if (damageTimerRef.current !== null) {
         window.clearTimeout(damageTimerRef.current);
         damageTimerRef.current = null;
+      }
+      if (tokenTimerRef.current !== null) {
+        window.clearTimeout(tokenTimerRef.current);
+        tokenTimerRef.current = null;
       }
     };
   }, []);
@@ -274,10 +323,10 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
             }
           : undefined
       }
-      onMouseEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId)}
+      onMouseEnter={() => onHoverCard?.(char.cardId, char.ownerId ?? ownerId, char.instanceId)}
       onPointerEnter={(e) => {
         if (e.pointerType === 'touch') return;
-        onHoverCard?.(char.cardId, char.ownerId ?? ownerId);
+        onHoverCard?.(char.cardId, char.ownerId ?? ownerId, char.instanceId);
       }}
       onMouseLeave={() => onHoverCard?.(null)}
       initial={{ opacity: 0, scale: 0.84, y: tone === 'player' ? 16 : -16 }}
@@ -394,11 +443,51 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         )}
       </div>
 
-      {/* Stacked Physical Stat Modifier Tokens */}
+      {/* Stacked Physical Stat Modifier Tokens (hover on desktop / tap on mobile for totals) */}
       {visibleTokens.length > 0 && (
         <div
-          className="pointer-events-none absolute bottom-5 @[72px]:bottom-6 left-0.5 @[72px]:left-1 z-10 flex items-center"
-          aria-label={`Stat tokens: ${statTokens.join(', ')}`}
+          ref={tokenWrapRef}
+          role="button"
+          tabIndex={0}
+          onMouseEnter={() => openTokenTooltip('hover')}
+          onMouseLeave={() => {
+            if (tokenTooltip?.mode === 'hover') closeTokenTooltip();
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (tokenTooltip) {
+              closeTokenTooltip();
+            } else {
+              openTokenTooltip('tap');
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              if (tokenTooltip) {
+                closeTokenTooltip();
+              } else {
+                openTokenTooltip('tap');
+              }
+            } else if (e.key === 'Escape' && tokenTooltip) {
+              e.stopPropagation();
+              closeTokenTooltip();
+            }
+          }}
+          onBlur={() => closeTokenTooltip()}
+          className="pointer-events-auto absolute bottom-5 @[72px]:bottom-6 left-0 @[72px]:left-0.5 z-20 flex min-h-[20px] min-w-[20px] cursor-help items-center p-0.5 focus-visible:outline-2 focus-visible:outline-sky-400 rounded-full"
+          aria-label={`Stat modifiers: ${
+            [
+              powerDelta !== 0 ? `${powerDelta > 0 ? `+${powerDelta}` : powerDelta} PWR` : '',
+              defenseDelta !== 0 ? `${defenseDelta > 0 ? `+${defenseDelta}` : defenseDelta} DEF` : '',
+            ]
+              .filter(Boolean)
+              .join(', ')
+          }`}
         >
           {visibleTokens.map((tokenKey, idx) => (
             <motion.img
@@ -420,6 +509,38 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
           )}
         </div>
       )}
+
+      {tokenTooltip &&
+        (powerDelta !== 0 || defenseDelta !== 0) &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              position: 'fixed',
+              left: `${tokenTooltip.left}px`,
+              top: `${tokenTooltip.top}px`,
+              transform: 'translate(-50%, -100%)',
+              zIndex: 90,
+            }}
+            className="pointer-events-none flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-sky-400/55 bg-[#041520]/96 px-2.5 py-1 font-mono text-[11px] font-extrabold shadow-[0_8px_24px_rgba(0,0,0,0.85)] backdrop-blur-sm tabular-nums"
+          >
+            {powerDelta !== 0 && (
+              <span className={powerDelta > 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                {powerDelta > 0 ? `+${powerDelta}` : powerDelta} PWR
+              </span>
+            )}
+            {powerDelta !== 0 && defenseDelta !== 0 && (
+              <span className="text-slate-500">/</span>
+            )}
+            {defenseDelta !== 0 && (
+              <span className={defenseDelta > 0 ? 'text-emerald-300' : 'text-rose-300'}>
+                {defenseDelta > 0 ? `+${defenseDelta}` : defenseDelta} DEF
+              </span>
+            )}
+          </div>,
+          document.body
+        )}
 
       {/* Live Power / Remaining Defense Pill */}
       <div className="pointer-events-none absolute bottom-0.5 @[68px]:bottom-1 inset-x-0.5 @[68px]:inset-x-1 flex items-center justify-between gap-0.5 @[68px]:gap-1">

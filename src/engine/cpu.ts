@@ -1206,14 +1206,32 @@ function tryActivateTapAbility(
           };
         }
 
+        const isNegatedByActiveHana = (target: BoardCharacter): boolean => {
+          if (!target.abilitiesNegatedByInstanceId) return false;
+          const srcId = target.abilitiesNegatedByInstanceId;
+          return Boolean(
+            state.players.player1.board.some((b) => b.instanceId === srcId) ||
+              state.players.player2.board.some((b) => b.instanceId === srcId)
+          );
+        };
+
         for (const abId of [
           '086_teleport',
           '041_technique_extinguishment',
           '082_devil_bringer',
         ]) {
+          const target =
+            abId === '041_technique_extinguishment'
+              ? legalOpp.find((c) => !isNegatedByActiveHana(c))
+              : abId === '082_devil_bringer'
+                ? [...legalOpp]
+                    .filter((c) => getEffectivePower(state, c) > 0)
+                    .sort((a, b) => getEffectivePower(state, b) - getEffectivePower(state, a))[0]
+                : legalOpp[0];
           if (
+            target &&
             canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, abId, [
-              legalOpp[0].instanceId,
+              target.instanceId,
             ])
           ) {
             return {
@@ -1221,11 +1239,19 @@ function tryActivateTapAbility(
               playerId: cpuPlayerId,
               instanceId: ch.instanceId,
               abilityId: abId,
-              targetIds: [legalOpp[0].instanceId],
+              targetIds: [target.instanceId],
             };
           }
         }
       } else {
+        const isNegatedByActiveHana = (target: BoardCharacter): boolean => {
+          if (!target.abilitiesNegatedByInstanceId) return false;
+          const srcId = target.abilitiesNegatedByInstanceId;
+          return Boolean(
+            state.players.player1.board.some((b) => b.instanceId === srcId) ||
+              state.players.player2.board.some((b) => b.instanceId === srcId)
+          );
+        };
         const easyAllowed =
           difficulty === 'easy'
             ? ['044_dismantle', '029_scythe_form', '056_cut_down']
@@ -1241,7 +1267,13 @@ function tryActivateTapAbility(
           const candidateTarget =
             abId === '056_cut_down'
               ? legalOpp.find((c) => getEffectivePower(state, c) >= 3)
-              : legalOpp[0];
+              : abId === '041_technique_extinguishment'
+                ? legalOpp.find((c) => !isNegatedByActiveHana(c))
+                : abId === '082_devil_bringer'
+                  ? [...legalOpp]
+                      .filter((c) => getEffectivePower(state, c) > 0)
+                      .sort((a, b) => getEffectivePower(state, b) - getEffectivePower(state, a))[0]
+                  : legalOpp[0];
           if (
             candidateTarget &&
             canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, abId, [

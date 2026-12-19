@@ -928,19 +928,6 @@ export const VictoryDefeatBannerOverlay: React.FC<{
         }`}
       />
 
-      {/* Expanding Energy Horizon Bar */}
-      <motion.div
-        initial={{ scaleX: 0, opacity: 0 }}
-        animate={{ scaleX: 1, opacity: 1 }}
-        exit={{ scaleX: 1.12, opacity: 0 }}
-        transition={{ type: 'tween', duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-        className={`pointer-events-none absolute inset-x-0 h-36 sm:h-44 border-y ${
-          isVictory
-            ? 'border-amber-300/55 bg-gradient-to-r from-transparent via-[#072940]/92 to-transparent shadow-[0_0_60px_rgba(56,189,248,0.35)]'
-            : 'border-rose-500/55 bg-gradient-to-r from-transparent via-[#280814]/92 to-transparent shadow-[0_0_60px_rgba(244,63,94,0.35)]'
-        }`}
-      />
-
       {/* Celebratory Rising Sparks (Victory) / Falling Embers (Defeat) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {VICTORY_SPARKS.map((sp, i) => (
@@ -971,59 +958,78 @@ export const VictoryDefeatBannerOverlay: React.FC<{
         ))}
       </div>
 
-      {/* Main Crest + Firlest Title */}
-      <motion.div
-        initial={{ scale: 0.62, opacity: 0, y: isVictory ? 20 : -18 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 1.12, opacity: 0 }}
-        transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-        className="relative z-10 flex flex-col items-center px-6 text-center"
-      >
+      {/* Expanding Energy Horizon Bar + Content Wrapper (auto-sized so text/icon never clip) */}
+      <div className="relative flex w-full items-center justify-center py-6 sm:py-8">
         <motion.div
-          initial={{ scale: 0.5, rotate: isVictory ? -18 : 14, opacity: 0 }}
-          animate={{ scale: 1, rotate: 0, opacity: 1 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 22, delay: 0.06 }}
-          className={`mb-2.5 flex h-14 w-14 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 ${
+          initial={{ scaleX: 0, opacity: 0 }}
+          animate={{ scaleX: 1, opacity: 1 }}
+          exit={{ scaleX: 1.12, opacity: 0 }}
+          transition={{ type: 'tween', duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+          className={`pointer-events-none absolute inset-0 border-y ${
             isVictory
-              ? 'border-amber-300/80 bg-gradient-to-b from-amber-400/25 to-sky-500/25 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.55)]'
-              : 'border-rose-400/75 bg-rose-500/20 text-rose-300 shadow-[0_0_28px_rgba(244,63,94,0.5)]'
-          }`}
-        >
-          {isVictory ? <Crown className="h-7 w-7 sm:h-8 sm:w-8" /> : <Swords className="h-7 w-7 sm:h-8 sm:w-8" />}
-        </motion.div>
-
-        <span
-          className={`font-logo text-5xl sm:text-7xl font-bold uppercase tracking-[0.14em] ${
-            isVictory
-              ? 'bg-gradient-to-b from-amber-100 via-white to-sky-300 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(56,189,248,0.65)]'
-              : 'bg-gradient-to-b from-rose-200 via-rose-400 to-rose-700 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(244,63,94,0.65)]'
-          }`}
-        >
-          {isVictory ? 'Victory!' : 'Defeat'}
-        </span>
-
-        <motion.span
-          initial={{ scaleX: 0 }}
-          animate={{ scaleX: 1 }}
-          transition={{ type: 'tween', duration: 0.36, delay: 0.14 }}
-          className={`mt-2 h-0.5 w-52 sm:w-72 rounded-full ${
-            isVictory
-              ? 'bg-gradient-to-r from-transparent via-amber-300 to-transparent'
-              : 'bg-gradient-to-r from-transparent via-rose-500 to-transparent'
+              ? 'border-amber-300/55 bg-gradient-to-r from-transparent via-[#072940]/92 to-transparent shadow-[0_0_60px_rgba(56,189,248,0.35)]'
+              : 'border-rose-500/55 bg-gradient-to-r from-transparent via-[#280814]/92 to-transparent shadow-[0_0_60px_rgba(244,63,94,0.35)]'
           }`}
         />
 
-        <motion.p
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ type: 'tween', duration: 0.3, delay: 0.22 }}
-          className={`mt-2 text-xs sm:text-sm font-semibold tracking-wide ${
-            isVictory ? 'text-sky-100' : 'text-rose-200/90'
-          }`}
+        {/* Main Crest + Firlest Title */}
+        <motion.div
+          initial={{ scale: 0.62, opacity: 0, y: isVictory ? 20 : -18 }}
+          animate={{ scale: 1, opacity: 1, y: 0 }}
+          exit={{ scale: 1.12, opacity: 0 }}
+          transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+          className="relative z-10 flex max-w-full flex-col items-center px-6 text-center"
         >
-          {subtitle}
-        </motion.p>
-      </motion.div>
+          <motion.div
+            initial={{ scale: 0.5, rotate: isVictory ? -18 : 14, opacity: 0 }}
+            animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 22, delay: 0.06 }}
+            className={`mb-2.5 flex h-12 w-12 shrink-0 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 ${
+              isVictory
+                ? 'border-amber-300/80 bg-gradient-to-b from-amber-400/25 to-sky-500/25 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.55)]'
+                : 'border-rose-400/75 bg-rose-500/20 text-rose-300 shadow-[0_0_28px_rgba(244,63,94,0.5)]'
+            }`}
+          >
+            {isVictory ? (
+              <Crown className="h-6 w-6 sm:h-8 sm:w-8" />
+            ) : (
+              <Swords className="h-6 w-6 sm:h-8 sm:w-8" />
+            )}
+          </motion.div>
+
+          <span
+            className={`font-logo text-4xl sm:text-6xl md:text-7xl leading-tight font-bold uppercase tracking-[0.14em] ${
+              isVictory
+                ? 'bg-gradient-to-b from-amber-100 via-white to-sky-300 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(56,189,248,0.65)]'
+                : 'bg-gradient-to-b from-rose-200 via-rose-400 to-rose-700 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(244,63,94,0.65)]'
+            }`}
+          >
+            {isVictory ? 'Victory!' : 'Defeat'}
+          </span>
+
+          <motion.span
+            initial={{ scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={{ type: 'tween', duration: 0.36, delay: 0.14 }}
+            className={`mt-2 h-0.5 w-48 sm:w-72 max-w-full rounded-full ${
+              isVictory
+                ? 'bg-gradient-to-r from-transparent via-amber-300 to-transparent'
+                : 'bg-gradient-to-r from-transparent via-rose-500 to-transparent'
+            }`}
+          />
+
+          <motion.p
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: 'tween', duration: 0.3, delay: 0.22 }}
+            className={`mt-2 max-w-xl break-words text-xs sm:text-sm font-semibold tracking-wide ${
+              isVictory ? 'text-sky-100' : 'text-rose-200/90'
+            }`}
+          >
+            {subtitle}
+          </motion.p>
+        </motion.div>
+      </div>
     </motion.div>
   );
 };

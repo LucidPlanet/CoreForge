@@ -1182,7 +1182,7 @@ export const CardPlayOptionModal: React.FC<{
         <div className="flex items-center justify-between border-b border-[#14394f] pb-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-              Configure Card
+              {request.card.id === '081' ? 'Style Switch' : 'Configure Card'}
             </p>
             <h3 className="text-lg font-bold text-white">{request.card.name}</h3>
           </div>
@@ -1354,21 +1354,21 @@ export const CardPlayOptionModal: React.FC<{
                     onClick={() => onSubmit({ branchIndex: 0 })}
                     className="w-full rounded-lg border border-rose-400/50 bg-[#041520] p-3 text-left text-xs text-white hover:bg-rose-500/15"
                   >
-                    <strong>Swordmaster:</strong> Gain +1 Power until your next turn &amp; Untap
+                    Gain +1 Power until your next turn &amp; Untap
                   </button>
                   <button
                     type="button"
                     onClick={() => onSubmit({ branchIndex: 1 })}
                     className="w-full rounded-lg border border-emerald-400/50 bg-[#041520] p-3 text-left text-xs text-white hover:bg-emerald-500/15"
                   >
-                    <strong>Royalguard:</strong> Gain +1 Defense until your next turn &amp; Untap
+                    Gain +1 Defense until your next turn &amp; Untap
                   </button>
                   <button
                     type="button"
                     onClick={() => onSubmit({ branchIndex: 2 })}
                     className="w-full rounded-lg border border-sky-400/50 bg-[#041520] p-3 text-left text-xs text-white hover:bg-sky-500/15"
                   >
-                    <strong>Trickster:</strong> Cannot be blocked until your next turn &amp; Untap
+                    Cannot be blocked until your next turn &amp; Untap
                   </button>
                 </>
               )}
