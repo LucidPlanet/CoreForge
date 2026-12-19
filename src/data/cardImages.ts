@@ -50,7 +50,7 @@ export const CARD_IMAGE_MAP: Record<string, string> = {
   '047': '/assets/aistudio/047_3bcacd35.webp',
   '048': '/assets/aistudio/048_cf0ebd65.webp',
   '049': '/assets/aistudio/049_b7580232.webp',
-  '050': '/assets/aistudio/050_fb74ffda.webp',
+  '050': '/assets/aistudio/050-Commander_Erwin_92f5f322.png',
   '051': '/assets/aistudio/051_1e0e8793.webp',
   '052': '/assets/aistudio/052_3000897e.webp',
   '053': '/assets/aistudio/053_09b9b2f4.webp',
