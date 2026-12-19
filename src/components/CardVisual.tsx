@@ -199,7 +199,7 @@ export const CardVisual: React.FC<CardVisualProps> = ({
 
   return (
     <div
-      className={`relative aspect-[5/7] w-full overflow-hidden rounded-lg select-none transition-transform duration-200 ease-out ${rotationClass} ${
+      className={`relative isolate aspect-[5/7] w-full overflow-hidden rounded-lg select-none transition-transform duration-200 ease-out ${rotationClass} ${
         dimmed ? 'opacity-45 grayscale-[35%]' : ''
       } ${className}`}
     >

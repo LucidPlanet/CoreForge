@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Crown, FlipHorizontal2, Minus, Plus, X } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
 import { useAltArt } from '@/src/context/AltArtContext';
@@ -105,33 +105,35 @@ export const CardZoomModal: React.FC<CardZoomModalProps> = ({
             onClick={() => setFlippedPreview((prev) => !prev)}
             title="Click or press F to flip card"
             aria-label={flippedPreview ? 'Flip card back to front' : 'Flip card to show back'}
-            className="group w-60 sm:w-64 py-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-xl [perspective:1200px]"
+            className="group w-60 sm:w-64 py-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400 rounded-xl"
           >
-            <motion.div
-              animate={{ rotateY: flippedPreview ? 180 : 0 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-              style={{ transformStyle: 'preserve-3d' }}
-              className="relative aspect-[5/7] w-full"
-            >
-              {/* Front Face */}
-              <div
-                style={{ backfaceVisibility: 'hidden' }}
-                className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
-              >
-                <CardVisual card={card} size="zoom" cosmetics={cosmetics} />
-              </div>
-
-              {/* Back Face */}
-              <div
-                style={{
-                  backfaceVisibility: 'hidden',
-                  transform: 'rotateY(180deg)',
-                }}
-                className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
-              >
-                <CardVisual card={card} faceDown size="zoom" />
-              </div>
-            </motion.div>
+            <div className="relative aspect-[5/7] w-full [perspective:1200px]">
+              <AnimatePresence mode="wait" initial={false}>
+                {!flippedPreview ? (
+                  <motion.div
+                    key="front"
+                    initial={{ rotateY: 90 }}
+                    animate={{ rotateY: 0 }}
+                    exit={{ rotateY: -90 }}
+                    transition={{ duration: 0.14, ease: 'easeInOut' }}
+                    className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
+                  >
+                    <CardVisual card={card} size="zoom" cosmetics={cosmetics} />
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="back"
+                    initial={{ rotateY: -90 }}
+                    animate={{ rotateY: 0 }}
+                    exit={{ rotateY: 90 }}
+                    transition={{ duration: 0.14, ease: 'easeInOut' }}
+                    className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
+                  >
+                    <CardVisual card={card} faceDown size="zoom" />
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </button>
 
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   ChevronLeft,
@@ -419,33 +419,35 @@ export const CardsPage: React.FC = () => {
                 onClick={() => setIsCardFlipped((prev) => !prev)}
                 title="Click or press F to flip card"
                 aria-label={isCardFlipped ? 'Show card front' : 'Flip card to show back'}
-                className="group w-60 sm:w-64 py-1 cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-sky-400 [perspective:1200px]"
+                className="group w-60 sm:w-64 py-1 cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-sky-400"
               >
-                <motion.div
-                  animate={{ rotateY: isCardFlipped ? 180 : 0 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 22 }}
-                  style={{ transformStyle: 'preserve-3d' }}
-                  className="relative aspect-[5/7] w-full"
-                >
-                  {/* Front */}
-                  <div
-                    style={{ backfaceVisibility: 'hidden' }}
-                    className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
-                  >
-                    <CardVisual card={selectedCard} size="zoom" />
-                  </div>
-
-                  {/* Back */}
-                  <div
-                    style={{
-                      backfaceVisibility: 'hidden',
-                      transform: 'rotateY(180deg)',
-                    }}
-                    className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
-                  >
-                    <CardVisual card={selectedCard} faceDown size="zoom" />
-                  </div>
-                </motion.div>
+                <div className="relative aspect-[5/7] w-full [perspective:1200px]">
+                  <AnimatePresence mode="wait" initial={false}>
+                    {!isCardFlipped ? (
+                      <motion.div
+                        key="front"
+                        initial={{ rotateY: 90 }}
+                        animate={{ rotateY: 0 }}
+                        exit={{ rotateY: -90 }}
+                        transition={{ duration: 0.14, ease: 'easeInOut' }}
+                        className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
+                      >
+                        <CardVisual card={selectedCard} size="zoom" />
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="back"
+                        initial={{ rotateY: -90 }}
+                        animate={{ rotateY: 0 }}
+                        exit={{ rotateY: 90 }}
+                        transition={{ duration: 0.14, ease: 'easeInOut' }}
+                        className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
+                      >
+                        <CardVisual card={selectedCard} faceDown size="zoom" />
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               </button>
 
               <button
