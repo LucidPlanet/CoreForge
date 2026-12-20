@@ -3114,4 +3114,59 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(afterFormify.players.player1.board[0].cardId).toBe('085');
     expect(afterFormify.players.player1.discardPile).toContain('001');
   });
+
+  it('Hard CPU deploys Core Characters before Dust Shopping (038) and never searches Dust Shopping into itself', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 942 });
+    const oppThreat = createBoardCharacterFromCard(state, '067', 'player2', 'player2', { slotIndex: 0 });
+    state = {
+      ...oppThreat.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...oppThreat.state.players,
+        player1: {
+          ...oppThreat.state.players.player1,
+          coreEnergy: 3,
+          board: [],
+          hand: ['038', '031'],
+          deck: ['038', '029'],
+          setRow: [],
+          discardPile: [],
+        },
+        player2: {
+          ...oppThreat.state.players.player2,
+          board: [oppThreat.character],
+        },
+      },
+    };
+
+    // With 3 Energy and an empty board under pressure, Hard CPU plays the Core Character (031) before Dust Shopping (038)
+    expect(chooseCpuAction(state, 'player1', 'hard')).toEqual({
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '031',
+    });
+
+    // When resolving Dust Shopping's SEARCH_DECK, Hard CPU never chooses another Dust Shopping (038) if another card exists
+    const searchState: GameState = {
+      ...state,
+      pendingInteraction: {
+        id: 'inter_dust',
+        kind: 'SEARCH_DECK',
+        playerId: 'player1',
+        sourceCardId: '038',
+        title: 'Dust Shopping',
+        description: 'Add a RWBY series card from your deck to your hand.',
+        candidateIds: ['038', '029'],
+        minSelect: 1,
+        maxSelect: 1,
+      },
+    };
+    expect(chooseCpuAction(searchState, 'player1', 'hard')).toEqual({
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      selectedIds: ['029'],
+    });
+  });
 });

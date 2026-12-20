@@ -48,10 +48,12 @@ function scoreActionCardValue(cardId: CardId): number {
   if (cardId === '026' || cardId === '047' || cardId === '078' || cardId === '080' || cardId === '028') {
     return 90;
   }
-  if (cardId === '002' || cardId === '055' || cardId === '009' || cardId === '038' || cardId === '071') {
+  if (cardId === '002' || cardId === '055' || cardId === '009') {
     return 80;
   }
   if (cardId === '046' || cardId === '037' || cardId === '005' || cardId === '004') return 75;
+  if (cardId === '071') return 62;
+  if (cardId === '038') return 48;
   if (card.type === 'Reaction Card') return 70;
   return 50 + (card.cost ?? 0) * 2;
 }
@@ -200,11 +202,17 @@ function chooseInteractionAction(
           selectedIds: candidates[0] ? [candidates[0]] : [],
         };
       }
+      const underPressure =
+        cpu.board.length < opp.board.length || cpu.coreHealth <= 10;
       const sorted = [...candidates].sort((a, b) => {
         const ca = getCardById(a);
         const cb = getCardById(b);
         const score = (c?: ReturnType<typeof getCardById>) => {
           if (!c) return 0;
+          // Never chain Dust Shopping into another Dust Shopping if anything else is available
+          if (inter.sourceCardId === '038' && c.id === '038') {
+            return -100;
+          }
           if (
             c.type === 'Character Form' &&
             cpu.board.some((bChar) => getCardById(bChar.cardId)?.name === c.formOf)
@@ -215,9 +223,12 @@ function chooseInteractionAction(
             return scoreActionCardValue(c.id);
           }
           if (c.type === 'Core Character') {
-            const genBonus = difficulty === 'hard' && state.turnNumber <= 3 ? (c.generates ?? 0) * 10 : 0;
+            const genBonus =
+              difficulty === 'hard' && state.turnNumber <= 3 ? (c.generates ?? 0) * 10 : 0;
+            const defenseBonus =
+              difficulty === 'hard' && underPressure ? 20 + (c.defense ?? 0) * 2 : 0;
             return (c.cost ?? 0) <= cpu.coreEnergy + 2
-              ? 60 + (c.power ?? 0) * 2 + genBonus
+              ? 60 + (c.power ?? 0) * 2 + genBonus + defenseBonus
               : 30 + (c.power ?? 0);
           }
           return 40;
@@ -838,7 +849,8 @@ function tryPlayCoreCharacter(
 function tryPlayHelpfulAction(
   state: GameState,
   cpuPlayerId: PlayerId,
-  difficulty: CpuDifficulty
+  difficulty: CpuDifficulty,
+  options?: { deferSearch?: boolean }
 ): GameAction | null {
   const cpu = state.players[cpuPlayerId];
   const opp = state.players[getOpponentId(cpuPlayerId)];
@@ -1001,6 +1013,7 @@ function tryPlayHelpfulAction(
 
     if ((cid === '038' || cid === '071' || cid === '011') && checkCardPlayCondition(state, cpuPlayerId, card)) {
       if (difficulty === 'easy' && cid === '011') continue;
+      if (options?.deferSearch) continue;
       return { type: 'PLAY_ACTION_CARD', playerId: cpuPlayerId, cardId: cid };
     }
 
@@ -1634,15 +1647,22 @@ export function chooseCpuAction(
 
   if (state.phase === 'MAIN') {
     if (difficulty === 'hard') {
-      // Hard sequencing: Formify spikes first -> Tap abilities & Removal -> Best Core Characters -> Set Reactions
+      // Hard sequencing: Formify spikes -> Immediate removal/buffs/draw -> Core Characters -> Search spells -> Tap abilities -> Set Reactions
       const formify = tryPlayFormify(state, cpuPlayerId, 'hard');
       if (formify) return formify;
 
-      const actionPlay = tryPlayHelpfulAction(state, cpuPlayerId, 'hard');
-      if (actionPlay) return actionPlay;
+      const tempoActionPlay = tryPlayHelpfulAction(state, cpuPlayerId, 'hard', {
+        deferSearch: true,
+      });
+      if (tempoActionPlay) return tempoActionPlay;
 
       const charPlay = tryPlayCoreCharacter(state, cpuPlayerId, 'hard');
       if (charPlay) return charPlay;
+
+      const searchActionPlay = tryPlayHelpfulAction(state, cpuPlayerId, 'hard', {
+        deferSearch: false,
+      });
+      if (searchActionPlay) return searchActionPlay;
 
       const tapAbility = tryActivateTapAbility(state, cpuPlayerId, 'hard');
       if (tapAbility) return tapAbility;
