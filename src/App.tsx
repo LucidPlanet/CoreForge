@@ -1,26 +1,46 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, FolderOpen, Plus, User } from 'lucide-react';
-import { CardsPage } from '@/src/components/CardsPage';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Check, FolderOpen, Menu, Plus, User } from 'lucide-react';
 import { DeckImportExportModal } from '@/src/components/DeckImportExportModal';
-import { DeckbuilderWorkspace } from '@/src/components/DeckbuilderWorkspace';
 import { HomePage } from '@/src/components/HomePage';
-import { LeaderSelectionScreen } from '@/src/components/LeaderSelectionScreen';
+import { MobileNavDrawer } from '@/src/components/MobileNavDrawer';
 import { OfflineIndicator } from '@/src/components/OfflineIndicator';
 import { PlayerNameModal } from '@/src/components/PlayerNameModal';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { LeaveMatchConfirmModal } from '@/src/components/play/LeaveMatchConfirmModal';
-import {
-  MatchResultPayload,
-  PlayMode,
-  PlayView,
-} from '@/src/components/play/PlayView';
-import { ReplayViewer } from '@/src/components/play/ReplayViewer';
-import { PreferencesPage } from '@/src/components/PreferencesPage';
-import { RulebookPage } from '@/src/components/RulebookPage';
+import type { MatchResultPayload, PlayMode } from '@/src/components/play/PlayView';
 import { RulesModal } from '@/src/components/RulesModal';
 import { SavedDecksDrawer } from '@/src/components/SavedDecksDrawer';
-import { StatsPage } from '@/src/components/StatsPage';
+import { VersionHistoryModal } from '@/src/components/VersionHistoryModal';
 import { AltArtProvider } from '@/src/context/AltArtContext';
+
+const CardsPage = lazy(() =>
+  import('@/src/components/CardsPage').then((m) => ({ default: m.CardsPage }))
+);
+const DeckbuilderWorkspace = lazy(() =>
+  import('@/src/components/DeckbuilderWorkspace').then((m) => ({
+    default: m.DeckbuilderWorkspace,
+  }))
+);
+const LeaderSelectionScreen = lazy(() =>
+  import('@/src/components/LeaderSelectionScreen').then((m) => ({
+    default: m.LeaderSelectionScreen,
+  }))
+);
+const PlayView = lazy(() =>
+  import('@/src/components/play/PlayView').then((m) => ({ default: m.PlayView }))
+);
+const ReplayViewer = lazy(() =>
+  import('@/src/components/play/ReplayViewer').then((m) => ({ default: m.ReplayViewer }))
+);
+const PreferencesPage = lazy(() =>
+  import('@/src/components/PreferencesPage').then((m) => ({ default: m.PreferencesPage }))
+);
+const RulebookPage = lazy(() =>
+  import('@/src/components/RulebookPage').then((m) => ({ default: m.RulebookPage }))
+);
+const StatsPage = lazy(() =>
+  import('@/src/components/StatsPage').then((m) => ({ default: m.StatsPage }))
+);
 import {
   REQUIRED_DECK_SIZE,
   addCardToEntries,
@@ -95,9 +115,11 @@ export default function App() {
     () => !activeDeck.leaderId
   );
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [playerNameModalOpen, setPlayerNameModalOpen] = useState(false);
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [matchInProgress, setMatchInProgress] = useState(false);
   const exitActiveMatchRef = useRef<(() => void) | null>(null);
@@ -407,6 +429,7 @@ export default function App() {
   };
 
   const navigateTo = (page: AppPage, mode?: PlayMode) => {
+    setMobileNavOpen(false);
     setSavedDrawerOpen(false);
     setImportExportOpen(false);
     setRulesModalOpen(false);
@@ -456,43 +479,60 @@ export default function App() {
     <div className="min-h-screen bg-[#041520] text-slate-100">
       {/* Three-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[#14394f] bg-[#041520]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="mx-auto flex h-[44px] sm:h-[52px] [@media(max-height:520px)]:h-[40px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-6">
-          {/* Zone 1: Brand Wordmark in Firlest */}
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              navigateTo('home');
-            }}
-            className="inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <span className="font-logo text-base sm:text-xl [@media(max-height:520px)]:text-base font-bold tracking-wider text-white">
-              Core Forge
-            </span>
-            <span
-              className="group/ver relative inline-flex items-baseline"
-              tabIndex={0}
-              aria-label={APP_VERSION_NOTES}
+        <div className="mx-auto flex h-[44px] sm:h-[52px] [@media(max-height:520px)]:h-[40px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-6">
+          {/* Zone 1: Mobile Menu Trigger + Brand Wordmark in Firlest */}
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileNavOpen}
+              aria-controls="mobile-nav-drawer"
+              className="inline-flex h-9 w-9 [@media(max-height:520px)]:h-8 [@media(max-height:520px)]:w-8 items-center justify-center rounded-lg border border-transparent text-sky-100 transition-colors hover:border-[#1f4b66] hover:bg-[#072030] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400 shrink-0 lg:hidden"
             >
-              <span className="font-mono text-[10px] sm:text-[11px] font-medium tracking-normal text-sky-300/65 transition-colors group-hover/ver:text-sky-200 tabular-nums">
-                v{APP_VERSION}
-              </span>
-              <span
-                role="tooltip"
-                className="pointer-events-none invisible absolute left-0 top-full z-50 mt-2 w-max max-w-[260px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 font-sans text-[11px] font-medium leading-snug tracking-normal text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/ver:visible group-hover/ver:opacity-100 group-focus-visible/ver:visible group-focus-visible/ver:opacity-100 whitespace-normal"
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="inline-flex items-baseline gap-1.5 whitespace-nowrap shrink-0">
+              <a
+                href="#top"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('home');
+                }}
+                className="font-logo text-base sm:text-xl [@media(max-height:520px)]:text-base font-bold tracking-wider text-white whitespace-nowrap shrink-0"
               >
-                {APP_VERSION_NOTES}
-              </span>
-            </span>
-          </a>
+                Core Forge
+              </a>
+              <button
+                type="button"
+                onClick={() => setVersionModalOpen(true)}
+                aria-label={`${APP_VERSION_NOTES}. Click for version history.`}
+                className="group/ver relative hidden sm:inline-flex items-baseline rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <span className="font-mono text-[11px] font-medium tracking-normal text-sky-300/65 transition-colors group-hover/ver:text-sky-200 tabular-nums">
+                  v{APP_VERSION}
+                </span>
+                <span
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute left-0 top-full z-50 mt-2 w-max max-w-[260px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-left font-sans text-[11px] font-medium leading-snug tracking-normal text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/ver:visible group-hover/ver:opacity-100 group-focus-visible/ver:visible group-focus-visible/ver:opacity-100 whitespace-normal"
+                >
+                  {APP_VERSION_NOTES}
+                </span>
+              </button>
+            </div>
+          </div>
 
-          {/* Zone 2: Concise Single-Line Navigation Links */}
-          <nav className="flex min-w-0 items-center gap-3 sm:gap-5 text-xs sm:text-sm font-medium text-sky-100/80 overflow-x-auto cf-scroll">
+          {/* Zone 2: Concise Single-Line Navigation Links (Desktop) */}
+          <nav
+            aria-label="Primary"
+            className="hidden lg:flex min-w-0 items-center gap-5 text-sm font-medium text-sky-100/80"
+          >
             {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
+                aria-current={activePage === item.id ? 'page' : undefined}
                 className={`transition-colors whitespace-nowrap shrink-0 ${
                   activePage === item.id
                     ? 'text-sky-300 underline decoration-sky-400/60 underline-offset-4'
@@ -506,7 +546,9 @@ export default function App() {
 
           {/* Zone 3: Install App, Player Name, Decks Drawer & Save Deck */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <PWAInstallButton compact />
+            <span className="hidden sm:inline-flex">
+              <PWAInstallButton compact />
+            </span>
             <button
               type="button"
               onClick={() => setPlayerNameModalOpen(true)}
@@ -520,10 +562,10 @@ export default function App() {
                   ? `Player name: ${preferences.playerName.trim()} (click to change)`
                   : 'Set your player name'
               }
-              className="inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-2 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex h-8 sm:h-auto items-center justify-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-2 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
             >
               <User className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-              <span className="hidden md:inline max-w-[110px] truncate">
+              <span className="hidden xl:inline max-w-[110px] truncate">
                 {preferences.playerName.trim() || 'Set Name'}
               </span>
             </button>
@@ -552,9 +594,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSaveDeck}
-                className="rounded-lg bg-sky-500 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 whitespace-nowrap shrink-0"
+                className="inline-flex h-8 sm:h-auto items-center rounded-lg bg-sky-500 px-2.5 sm:px-3.5 sm:py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 whitespace-nowrap shrink-0"
               >
-                Save Deck
+                <span className="sm:hidden">Save</span>
+                <span className="hidden sm:inline">Save Deck</span>
               </button>
             )}
           </div>
@@ -576,6 +619,13 @@ export default function App() {
 
       {/* Main Content */}
       <main id="top" className="pb-[env(safe-area-inset-bottom)]">
+        <Suspense
+          fallback={
+            <div className="flex min-h-[60vh] items-center justify-center">
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-[#1f4b66] border-t-sky-400" />
+            </div>
+          }
+        >
         {activeReplay ? (
           <ReplayViewer
             replay={activeReplay}
@@ -673,7 +723,27 @@ export default function App() {
             gridDensity={preferences.gridDensity}
           />
         )}
+        </Suspense>
       </main>
+
+      <MobileNavDrawer
+        isOpen={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        activePage={activePage}
+        navItems={navItems}
+        onNavigate={(page) => navigateTo(page)}
+        playerName={preferences.playerName}
+        onOpenPlayerName={() => setPlayerNameModalOpen(true)}
+        savedDeckCount={savedDecks.length}
+        onOpenSavedDecks={() => setSavedDrawerOpen(true)}
+        onNewDeck={handleNewDeck}
+        onOpenVersionHistory={() => setVersionModalOpen(true)}
+      />
+
+      <VersionHistoryModal
+        isOpen={versionModalOpen}
+        onClose={() => setVersionModalOpen(false)}
+      />
 
       <SavedDecksDrawer
         isOpen={savedDrawerOpen}

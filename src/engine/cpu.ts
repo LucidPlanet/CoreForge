@@ -48,12 +48,12 @@ function scoreActionCardValue(cardId: CardId): number {
   if (cardId === '026' || cardId === '047' || cardId === '078' || cardId === '080' || cardId === '028') {
     return 90;
   }
-  if (cardId === '002' || cardId === '055' || cardId === '009') {
+  if (cardId === '002' || cardId === '009') {
     return 80;
   }
   if (cardId === '046' || cardId === '037' || cardId === '005' || cardId === '004') return 75;
   if (cardId === '071') return 62;
-  if (cardId === '038') return 48;
+  if (cardId === '038' || cardId === '055') return 48;
   if (card.type === 'Reaction Card') return 70;
   return 50 + (card.cost ?? 0) * 2;
 }
@@ -956,14 +956,66 @@ function tryPlayHelpfulAction(
       }
     }
 
-    // Hard: 055 Resurrect Attack on Titan character
+    // Hard: 055 The Courageous and Anguished (adds a fallen Attack on Titan character to hand — NOT resurrect)
     if (difficulty === 'hard' && cid === '055' && cpu.board.length < MAX_BOARD_SLOTS) {
-      const bestAot = [...cpu.discardPile]
+      if (options?.deferSearch) continue;
+
+      const underPressure =
+        cpu.board.length < opp.board.length || cpu.coreHealth <= 10;
+      const hasCharacterToSaveFor = cpu.hand.some((hid) => {
+        if (cpu.lockedHandCardIds.includes(hid)) return false;
+        const hc = getCardById(hid);
+        return (
+          hc &&
+          hc.type === 'Core Character' &&
+          hc.cost !== null &&
+          hc.cost > cpu.coreEnergy
+        );
+      });
+
+      const aotFallen = [...cpu.discardPile]
         .filter((d) => {
           const fc = getCardById(d);
           return fc && isCharacterCard(fc) && fc.series === 'Attack on Titan';
         })
-        .sort((a, b) => (getCardById(b)?.cost ?? 0) - (getCardById(a)?.cost ?? 0))[0];
+        .sort((a, b) => {
+          const scoreFallen = (fid: CardId) => {
+            const fc = getCardById(fid);
+            if (!fc) return -100;
+            const fcCost = fc.cost ?? 99;
+            if (fc.type === 'Core Character') {
+              const playableAfterRecovery = cost + fcCost <= cpu.coreEnergy;
+              return (
+                (playableAfterRecovery ? 100 : 40) +
+                (fc.power ?? 0) * 2 +
+                (fc.defense ?? 0) +
+                (underPressure && playableAfterRecovery ? 30 : 0)
+              );
+            }
+            // Character Form: only high value if a matching base is already on board
+            const hasBaseOnBoard = cpu.board.some(
+              (b) => getCardById(b.cardId)?.name === fc.formOf
+            );
+            return hasBaseOnBoard ? 55 + fcCost * 2 : -10;
+          };
+          return scoreFallen(b) - scoreFallen(a);
+        });
+
+      const bestAot = aotFallen[0];
+      const bestAotCard = bestAot ? getCardById(bestAot) : undefined;
+      const canDeployBestAotThisTurn = Boolean(
+        bestAotCard &&
+          bestAotCard.type === 'Core Character' &&
+          bestAotCard.cost !== null &&
+          cost + bestAotCard.cost <= cpu.coreEnergy
+      );
+
+      // When under pressure with a Core Character already in hand to save up for,
+      // skip 055 unless it retrieves a Core Character we can immediately deploy this turn.
+      if (underPressure && hasCharacterToSaveFor && !canDeployBestAotThisTurn) {
+        continue;
+      }
+
       if (bestAot && checkCardPlayCondition(state, cpuPlayerId, card, [bestAot])) {
         return {
           type: 'PLAY_ACTION_CARD',
@@ -976,6 +1028,7 @@ function tryPlayHelpfulAction(
 
     // Hard: 005 Power of the Ancestors (recover up to 3 Action/Reaction cards from discard)
     if (difficulty === 'hard' && cid === '005') {
+      if (options?.deferSearch) continue;
       const recoverable = [...cpu.discardPile]
         .filter((d) => {
           const dc = getCardById(d);
@@ -1098,7 +1151,7 @@ function tryPlayHelpfulAction(
       if (oppForms.length >= (difficulty === 'hard' ? 1 : 2)) {
         return { type: 'PLAY_ACTION_CARD', playerId: cpuPlayerId, cardId: cid, branchIndex: 1 };
       }
-      if (fallenChars.length >= 2) {
+      if (fallenChars.length >= 2 && !options?.deferSearch) {
         return { type: 'PLAY_ACTION_CARD', playerId: cpuPlayerId, cardId: cid, branchIndex: 0 };
       }
     }

@@ -161,6 +161,15 @@ export const CardsPage: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKey);
   });
 
+  useEffect(() => {
+    if (!selectedCard) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [Boolean(selectedCard)]);
+
   const selectedAltMeta = selectedCard ? getAltArtMeta(selectedCard.id) : null;
   const selectedHasAltArt = Boolean(selectedAltMeta);
   const selectedIsAltArt = selectedCard ? selectedHasAltArt && isAltArtEnabled(selectedCard.id) : false;
@@ -365,21 +374,60 @@ export const CardsPage: React.FC = () => {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.15 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/85 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#031018]/85 p-0 backdrop-blur-sm md:items-center md:p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Inspect and customize ${selectedCard.name}`}
           onClick={closeCardModal}
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 12 }}
+            initial={{ opacity: 0, scale: 0.96, y: 16 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="relative grid max-h-[92vh] w-full max-w-4xl grid-cols-1 gap-6 overflow-y-auto cf-scroll rounded-xl border border-[#1d4862] bg-[#082233] p-5 sm:p-6 shadow-2xl md:grid-cols-[290px_1fr]"
+            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+            className="relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-b-0 border-[#1d4862] bg-[#082233] shadow-2xl md:max-h-[92vh] md:rounded-xl md:border-b"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Top-right modal navigation & close */}
-            <div className="absolute top-4 right-4 z-10 flex items-center gap-1.5">
+            {/* Pinned Mobile Header Bar (Prev/Next + Close always reachable) */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#14394f] bg-[#061c2b] px-3 py-2.5 md:hidden">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {filteredCards.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => stepCardModal(-1)}
+                      aria-label="Previous card"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#1d4862] bg-[#041520] text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => stepCardModal(1)}
+                      aria-label="Next card"
+                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#1d4862] bg-[#041520] text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+                <span className="ml-1 truncate font-mono text-xs text-sky-300 tabular-nums">
+                  #{selectedCard.id}
+                  {selectedIsAltArt && selectedAltMeta ? selectedAltMeta.idSuffix : ''}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={closeCardModal}
+                aria-label="Close card inspector"
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#255573] bg-[#0b2a3e] px-3 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
+              >
+                <X className="h-4 w-4" />
+                <span>Close</span>
+              </button>
+            </div>
+
+            {/* Desktop top-right modal navigation & close */}
+            <div className="hidden md:flex absolute top-4 right-4 z-10 items-center gap-1.5">
               {filteredCards.length > 1 && (
                 <>
                   <button
@@ -412,160 +460,163 @@ export const CardsPage: React.FC = () => {
               </button>
             </div>
 
-            {/* Left Column: 3D Flippable Card Preview */}
-            <div className="flex flex-col items-center justify-start pt-2">
-              <button
-                type="button"
-                onClick={() => setIsCardFlipped((prev) => !prev)}
-                title="Click or press F to flip card"
-                aria-label={isCardFlipped ? 'Show card front' : 'Flip card to show back'}
-                className="group w-60 sm:w-64 py-1 cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-sky-400"
-              >
-                <div className="relative aspect-[5/7] w-full [perspective:1200px]">
-                  <AnimatePresence mode="wait" initial={false}>
-                    {!isCardFlipped ? (
-                      <motion.div
-                        key="front"
-                        initial={{ rotateY: 90 }}
-                        animate={{ rotateY: 0 }}
-                        exit={{ rotateY: -90 }}
-                        transition={{ duration: 0.14, ease: 'easeInOut' }}
-                        className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
-                      >
-                        <CardVisual card={selectedCard} size="zoom" />
-                      </motion.div>
-                    ) : (
-                      <motion.div
-                        key="back"
-                        initial={{ rotateY: -90 }}
-                        animate={{ rotateY: 0 }}
-                        exit={{ rotateY: 90 }}
-                        transition={{ duration: 0.14, ease: 'easeInOut' }}
-                        className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
-                      >
-                        <CardVisual card={selectedCard} faceDown size="zoom" />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIsCardFlipped((prev) => !prev)}
-                className={`mt-3 inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  isCardFlipped
-                    ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                    : 'border-[#255573] bg-[#041520] text-sky-100 hover:border-sky-400 hover:text-white'
-                }`}
-              >
-                <FlipHorizontal2 className="h-3.5 w-3.5" />
-                {isCardFlipped ? 'Show Front' : 'Flip Card'}
-              </button>
-
-              <span className="mt-2 text-[11px] text-sky-200/55">
-                Click card or press F to flip
-              </span>
-            </div>
-
-            {/* Right Column: Full Card Info, Artwork Selector & Foil Selector */}
-            <div className="flex flex-col justify-between gap-5 pr-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-2 pr-20 text-xs text-sky-200/75">
-                  <span className="font-mono text-sky-300 tabular-nums">
-                    #{selectedCard.id}
-                    {selectedIsAltArt && selectedAltMeta ? selectedAltMeta.idSuffix : ''}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{BASE_SET_NAME}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedCard.series}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedCard.type}</span>
-                  {selectedCard.class && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="inline-flex items-center gap-1.5 text-white">
-                        <ClassIcon characterClass={selectedCard.class} className="h-4 w-4" />
-                        {selectedCard.class}
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                <h2 className="mt-1.5 pr-16 text-2xl font-bold tracking-wide text-white">
-                  {selectedCard.name}
-                </h2>
-
-                {selectedCard.formOf && (
-                  <p className="mt-1 font-card text-xs font-medium text-sky-300">
-                    Character Form of {selectedCard.formOf}
-                  </p>
-                )}
-
-                {/* Stats Row */}
-                <dl className="mt-4 grid grid-cols-2 gap-3 border-y border-[#14394f] py-3 sm:grid-cols-4">
-                  <div>
-                    <dt className="text-xs text-sky-200/70">Cost</dt>
-                    <dd className="mt-0.5 font-mono text-base font-semibold text-white tabular-nums">
-                      {getCardCostDisplay(selectedCard)}
-                    </dd>
-                  </div>
-                  {selectedCard.generates !== undefined && (
-                    <div>
-                      <dt className="text-xs text-sky-200/70">Generates</dt>
-                      <dd className="mt-0.5 font-mono text-base font-semibold text-sky-300 tabular-nums">
-                        +{selectedCard.generates}
-                      </dd>
-                    </div>
-                  )}
-                  {selectedIsChar && (
-                    <>
-                      <div>
-                        <dt className="text-xs text-sky-200/70">Power</dt>
-                        <dd className="mt-0.5 font-mono text-base font-semibold text-rose-300 tabular-nums">
-                          {selectedCard.power ?? 0}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-xs text-sky-200/70">Defense</dt>
-                        <dd className="mt-0.5 font-mono text-base font-semibold text-orange-300 tabular-nums">
-                          {selectedCard.defense ?? 0}
-                        </dd>
-                      </div>
-                    </>
-                  )}
-                </dl>
-
-                {/* Abilities & Flavor Text */}
-                <div className="mt-4 space-y-2.5 font-card">
-                  {selectedCard.abilities.length > 0 ? (
-                    selectedCard.abilities.map((ab, idx) => (
-                      <div
-                        key={idx}
-                        className="text-sm leading-relaxed text-slate-100 whitespace-pre-line"
-                      >
-                        {ab.name && <span className="font-bold italic text-white">{ab.name}</span>}
-                        {ab.triggerLabel && (
-                          <span className="font-semibold text-sky-300">
-                            {ab.name ? ` - (${ab.triggerLabel}): ` : `(${ab.triggerLabel}) `}
-                          </span>
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto overscroll-contain cf-scroll px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:p-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-[290px_1fr] md:gap-6">
+                {/* Left Column: 3D Flippable Card Preview */}
+                <div className="flex flex-col items-center justify-start md:pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsCardFlipped((prev) => !prev)}
+                    title="Click or press F to flip card"
+                    aria-label={isCardFlipped ? 'Show card front' : 'Flip card to show back'}
+                    className="group w-44 sm:w-52 md:w-64 py-1 cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-sky-400"
+                  >
+                    <div className="relative aspect-[5/7] w-full [perspective:1200px]">
+                      <AnimatePresence mode="wait" initial={false}>
+                        {!isCardFlipped ? (
+                          <motion.div
+                            key="front"
+                            initial={{ rotateY: 90 }}
+                            animate={{ rotateY: 0 }}
+                            exit={{ rotateY: -90 }}
+                            transition={{ duration: 0.14, ease: 'easeInOut' }}
+                            className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-white/10 group-hover:ring-sky-400/50 transition-shadow"
+                          >
+                            <CardVisual card={selectedCard} size="zoom" />
+                          </motion.div>
+                        ) : (
+                          <motion.div
+                            key="back"
+                            initial={{ rotateY: -90 }}
+                            animate={{ rotateY: 0 }}
+                            exit={{ rotateY: 90 }}
+                            transition={{ duration: 0.14, ease: 'easeInOut' }}
+                            className="absolute inset-0 rounded-lg shadow-xl ring-1 ring-sky-400/40"
+                          >
+                            <CardVisual card={selectedCard} faceDown size="zoom" />
+                          </motion.div>
                         )}
-                        {!ab.triggerLabel && ab.name ? ' - ' : ''}
-                        {ab.text}
-                      </div>
-                    ))
-                  ) : (
-                    <p className="text-sm italic text-sky-200/60">No special abilities.</p>
-                  )}
+                      </AnimatePresence>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsCardFlipped((prev) => !prev)}
+                    className={`mt-2.5 inline-flex min-h-[38px] md:min-h-0 items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      isCardFlipped
+                        ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                        : 'border-[#255573] bg-[#041520] text-sky-100 hover:border-sky-400 hover:text-white'
+                    }`}
+                  >
+                    <FlipHorizontal2 className="h-3.5 w-3.5" />
+                    {isCardFlipped ? 'Show Front' : 'Flip Card'}
+                  </button>
+
+                  <span className="mt-2 hidden md:inline text-[11px] text-sky-200/55">
+                    Click card or press F to flip
+                  </span>
                 </div>
 
-                {selectedCard.flavorText && (
-                  <p className="mt-3 border-t border-[#14394f] pt-3 font-card text-xs italic text-sky-200/75">
-                    {selectedCard.flavorText}
-                  </p>
-                )}
-              </div>
+                {/* Right Column: Full Card Info, Artwork Selector & Foil Selector */}
+                <div className="flex flex-col justify-between gap-5 md:pr-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 md:pr-20 text-xs text-sky-200/75">
+                      <span className="hidden md:inline font-mono text-sky-300 tabular-nums">
+                        #{selectedCard.id}
+                        {selectedIsAltArt && selectedAltMeta ? selectedAltMeta.idSuffix : ''}
+                      </span>
+                      <span className="hidden md:inline" aria-hidden="true">·</span>
+                      <span>{BASE_SET_NAME}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{selectedCard.series}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{selectedCard.type}</span>
+                      {selectedCard.class && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1.5 text-white">
+                            <ClassIcon characterClass={selectedCard.class} className="h-4 w-4" />
+                            {selectedCard.class}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    <h2 className="mt-1.5 md:pr-16 text-xl md:text-2xl font-bold tracking-wide text-white">
+                      {selectedCard.name}
+                    </h2>
+
+                    {selectedCard.formOf && (
+                      <p className="mt-1 font-card text-xs font-medium text-sky-300">
+                        Character Form of {selectedCard.formOf}
+                      </p>
+                    )}
+
+                    {/* Stats Row */}
+                    <dl className="mt-3 md:mt-4 flex flex-wrap gap-x-6 gap-y-2.5 border-y border-[#14394f] py-3">
+                      <div>
+                        <dt className="text-xs text-sky-200/70">Cost</dt>
+                        <dd className="mt-0.5 font-mono text-base font-semibold text-white tabular-nums">
+                          {getCardCostDisplay(selectedCard)}
+                        </dd>
+                      </div>
+                      {selectedCard.generates !== undefined && (
+                        <div>
+                          <dt className="text-xs text-sky-200/70">Generates</dt>
+                          <dd className="mt-0.5 font-mono text-base font-semibold text-sky-300 tabular-nums">
+                            +{selectedCard.generates}
+                          </dd>
+                        </div>
+                      )}
+                      {selectedIsChar && (
+                        <>
+                          <div>
+                            <dt className="text-xs text-sky-200/70">Power</dt>
+                            <dd className="mt-0.5 font-mono text-base font-semibold text-rose-300 tabular-nums">
+                              {selectedCard.power ?? 0}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-xs text-sky-200/70">Defense</dt>
+                            <dd className="mt-0.5 font-mono text-base font-semibold text-orange-300 tabular-nums">
+                              {selectedCard.defense ?? 0}
+                            </dd>
+                          </div>
+                        </>
+                      )}
+                    </dl>
+
+                    {/* Abilities & Flavor Text */}
+                    <div className="mt-4 space-y-2.5 font-card">
+                      {selectedCard.abilities.length > 0 ? (
+                        selectedCard.abilities.map((ab, idx) => (
+                          <div
+                            key={idx}
+                            className="text-[15px] md:text-sm leading-relaxed text-slate-100 whitespace-pre-line"
+                          >
+                            {ab.name && <span className="font-bold italic text-white">{ab.name}</span>}
+                            {ab.triggerLabel && (
+                              <span className="font-semibold text-sky-300">
+                                {ab.name ? ` - (${ab.triggerLabel}): ` : `(${ab.triggerLabel}) `}
+                              </span>
+                            )}
+                            {!ab.triggerLabel && ab.name ? ' - ' : ''}
+                            {ab.text}
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-[15px] md:text-sm italic text-sky-200/60">No special abilities.</p>
+                      )}
+                    </div>
+
+                    {selectedCard.flavorText && (
+                      <p className="mt-3 border-t border-[#14394f] pt-3 font-card text-xs leading-relaxed italic text-sky-200/75">
+                        {selectedCard.flavorText}
+                      </p>
+                    )}
+                  </div>
 
               {/* Artwork Selection */}
               <div className="border-t border-[#14394f] pt-4">
@@ -749,6 +800,8 @@ export const CardsPage: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
+          </div>
           </motion.div>
         </motion.div>
       )}

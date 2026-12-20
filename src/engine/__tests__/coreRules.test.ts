@@ -3169,4 +3169,73 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       selectedIds: ['029'],
     });
   });
+
+  it('Hard CPU prioritizes Core Characters and saving energy over The Courageous and Anguished (055) under pressure', () => {
+    let base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 943 });
+    const oppThreat = createBoardCharacterFromCard(base, '067', 'player2', 'player2', { slotIndex: 0 });
+    base = {
+      ...oppThreat.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...oppThreat.state.players,
+        player1: {
+          ...oppThreat.state.players.player1,
+          coreEnergy: 3,
+          board: [],
+          hand: ['055', '052'], // 055 (cost 1) and Levi (cost 3)
+          setRow: [],
+          discardPile: ['050'], // Erwin (cost 3)
+        },
+        player2: {
+          ...oppThreat.state.players.player2,
+          board: [oppThreat.character],
+        },
+      },
+    };
+
+    // 1. Affordable Core Character (052 Levi) is played before 055
+    expect(chooseCpuAction(base, 'player1', 'hard')).toEqual({
+      type: 'PLAY_CORE_CHARACTER',
+      playerId: 'player1',
+      cardId: '052',
+    });
+
+    // 2. Under pressure with 2 Energy and Levi (cost 3) in hand, skip 055 if only expensive Erwin (cost 3) is in discard
+    const savingState: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player1: {
+          ...base.players.player1,
+          coreEnergy: 2,
+          hand: ['055', '052'],
+          discardPile: ['050', '053'], // Erwin (cost 3), Attack Titan Form (cost 4, no base)
+        },
+      },
+    };
+    expect(chooseCpuAction(savingState, 'player1', 'hard')).toEqual({
+      type: 'ADVANCE_PHASE',
+      playerId: 'player1',
+    });
+
+    // 3. Under pressure with 2 Energy, if Jean (cost 1) is in discard, recover Jean so CPU can deploy a blocker this turn
+    const deployableState: GameState = {
+      ...savingState,
+      players: {
+        ...savingState.players,
+        player1: {
+          ...savingState.players.player1,
+          discardPile: ['050', '053', '051'],
+        },
+      },
+    };
+    expect(chooseCpuAction(deployableState, 'player1', 'hard')).toEqual({
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player1',
+      cardId: '055',
+      targetIds: ['051'],
+    });
+  });
 });

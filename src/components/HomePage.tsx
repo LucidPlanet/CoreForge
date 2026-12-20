@@ -176,15 +176,15 @@ export const HomePage: React.FC<HomePageProps> = ({
         className="pointer-events-none absolute inset-x-0 top-0 h-[520px] bg-radial-[at_70%_20%] from-sky-500/14 via-[#072030]/40 to-transparent"
       />
 
-      <div className="relative mx-auto max-w-[1440px] px-4 pt-10 pb-14 sm:px-6 lg:pt-14">
+      <div className="relative mx-auto max-w-[1440px] px-4 pt-6 pb-24 sm:px-6 sm:pt-10 sm:pb-14 lg:pt-14">
         {/* Hero Split */}
-        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-12 lg:gap-8">
+        <div className="grid grid-cols-1 items-center gap-6 sm:gap-10 lg:grid-cols-12 lg:gap-8">
           {/* Left Hero Copy & Focal CTA */}
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.32 }}
-            className="lg:col-span-6"
+            className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left"
           >
             <h1 className="inline-block">
               <div className="relative inline-block">
@@ -206,23 +206,25 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <img
                   src="/assets/aistudio/CoreLogo_0dad5085.webp"
                   alt="Core"
+                  decoding="async"
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
-                  className="relative z-10 h-24 w-auto object-contain sm:h-28 lg:h-32 select-none drop-shadow-[0_10px_28px_rgba(2,10,18,0.65)]"
+                  className="relative z-10 h-20 w-auto object-contain sm:h-28 lg:h-32 select-none drop-shadow-[0_10px_28px_rgba(2,10,18,0.65)]"
                 />
               </div>
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-sky-100/85 sm:text-lg">
+            <p className="mt-3 max-w-md text-sm leading-relaxed text-sky-100/85 sm:mt-5 sm:max-w-xl sm:text-lg">
               Build decks and play against a friend or CPU!
             </p>
 
-            {/* Action Row */}
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            {/* Action Row: full-width primary + balanced secondary pair on mobile */}
+            <div className="mt-5 grid w-full max-w-sm grid-cols-2 gap-2.5 sm:mt-7 sm:flex sm:w-auto sm:max-w-none sm:flex-wrap sm:items-center sm:gap-3">
               <motion.button
                 type="button"
                 whileHover={{ y: -1 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={onPlayNow}
-                className="inline-flex h-12 items-center gap-2 rounded-xl bg-sky-500 px-6 text-sm font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition-colors hover:bg-sky-400 whitespace-nowrap"
+                className="col-span-2 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-6 text-sm font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition-colors hover:bg-sky-400 whitespace-nowrap sm:w-auto"
               >
                 <Play className="h-4 w-4 fill-current" />
                 Play Now
@@ -233,24 +235,25 @@ export const HomePage: React.FC<HomePageProps> = ({
                 whileHover={{ y: -1 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={onOpenDeckbuilder}
-                className="inline-flex h-12 items-center gap-2 rounded-xl border border-[#1f4b66] bg-[#072030] px-5 text-sm font-semibold text-white transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] whitespace-nowrap"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#1f4b66] bg-[#072030] px-4 text-xs font-semibold text-white transition-colors hover:border-sky-400 hover:bg-[#0b2a3f] whitespace-nowrap sm:h-12 sm:px-5 sm:text-sm"
               >
-                <Layers className="h-4 w-4 text-sky-400" />
-                Open Deckbuilder
+                <Layers className="h-4 w-4 shrink-0 text-sky-400" />
+                <span className="sm:hidden">Deckbuilder</span>
+                <span className="hidden sm:inline">Open Deckbuilder</span>
               </motion.button>
 
               <button
                 type="button"
                 onClick={onOpenRules}
-                className="inline-flex h-12 items-center gap-1.5 px-3 text-sm font-semibold text-sky-200/85 underline-offset-4 transition-colors hover:text-white hover:underline whitespace-nowrap"
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#163f57] bg-[#061c2a]/70 px-4 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400/70 hover:text-white whitespace-nowrap sm:h-12 sm:rounded-none sm:border-0 sm:bg-transparent sm:px-3 sm:text-sm sm:underline-offset-4 sm:hover:underline"
               >
-                <BookOpen className="h-4 w-4 text-sky-400" />
+                <BookOpen className="h-4 w-4 shrink-0 text-sky-400" />
                 Rulebook
               </button>
             </div>
 
-            {/* 7 Official Class Emblems */}
-            <div className="mt-9 border-t border-[#14394f] pt-5">
+            {/* 7 Official Class Emblems (desktop placement inside left column) */}
+            <div className="mt-9 hidden w-full border-t border-[#14394f] pt-5 lg:block">
               <div className="flex flex-wrap items-center gap-4">
                 {ALL_CLASSES.map((cls) => (
                   <div
@@ -270,9 +273,9 @@ export const HomePage: React.FC<HomePageProps> = ({
 
           {/* Right Hero: Playful Fanned Card Showcase */}
           <div className="relative lg:col-span-6">
-            <div className="relative mx-auto flex min-h-[320px] max-w-xl items-center justify-center rounded-2xl border border-[#163f57] bg-radial-[at_50%_55%] from-[#0b3148] via-[#061c2a] to-[#041520] px-4 py-10 shadow-2xl sm:min-h-[370px]">
+            <div className="relative mx-auto flex min-h-[215px] max-w-xl items-center justify-center overflow-hidden rounded-2xl border border-[#163f57] bg-radial-[at_50%_55%] from-[#0b3148] via-[#061c2a] to-[#041520] px-2 py-7 shadow-2xl sm:min-h-[370px] sm:overflow-visible sm:px-4 sm:py-10">
               {/* 5-Card Interactive Fan */}
-              <div className="flex items-center justify-center -space-x-7 sm:-space-x-5">
+              <div className="flex items-center justify-center -space-x-6 sm:-space-x-5">
                 {FEATURED_CARD_CONFIG.map(({ id, tilt, offset }, index) => {
                   const card = getCardById(id);
                   if (!card) return null;
@@ -290,11 +293,11 @@ export const HomePage: React.FC<HomePageProps> = ({
                         stiffness: 380,
                         damping: 26,
                       }}
-                      className={`group relative w-24 sm:w-28 md:w-32 shrink-0 rounded-xl transition-transform duration-200 hover:z-30 hover:-translate-y-4 hover:rotate-0 hover:scale-105 focus-visible:z-30 focus-visible:outline-2 focus-visible:outline-sky-400 ${tilt} ${offset}`}
+                      className={`group relative w-20 sm:w-28 md:w-32 shrink-0 rounded-xl transition-transform duration-200 hover:z-30 hover:-translate-y-4 hover:rotate-0 hover:scale-105 focus-visible:z-30 focus-visible:outline-2 focus-visible:outline-sky-400 ${tilt} ${offset}`}
                     >
                       <motion.div
                         animate={{
-                          y: [0, -16, 0],
+                          y: [0, -14, 0],
                           scale: [1, 1.035, 1],
                         }}
                         transition={{
@@ -318,16 +321,36 @@ export const HomePage: React.FC<HomePageProps> = ({
               </div>
             </div>
           </div>
+
+          {/* 7 Official Class Emblems (mobile placement below showcase so cards stay above the fold) */}
+          <div className="border-t border-[#14394f] pt-4 lg:hidden">
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5">
+              {ALL_CLASSES.map((cls) => (
+                <div
+                  key={cls}
+                  className="flex items-center gap-1.5 text-xs font-medium text-sky-100/85"
+                >
+                  <ClassIcon
+                    characterClass={cls}
+                    className="h-5 w-5 ring-1 ring-white/15"
+                  />
+                  <span>{cls}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
 
         {/* Playbook / Quick Launch Strip */}
-        <section className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-3">
+        <section className="mt-7 grid grid-cols-1 gap-3.5 sm:mt-12 sm:gap-5 md:grid-cols-3">
           {/* Play vs CPU — Apocalypse Full Art */}
-          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-6 transition-colors hover:border-sky-500/50">
+          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-4 sm:p-6 transition-colors hover:border-sky-500/50">
             <img
               src={ALT_ART_CARD_IMAGE_MAP['067']}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[53%_25%] origin-[53%_25%] scale-[1.65] opacity-28 transition-all duration-300 group-hover:scale-[1.72] group-hover:opacity-38"
             />
@@ -336,15 +359,15 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#041520]/90 via-[#041520]/62 to-[#041520]/30"
             />
             <div className="relative z-10">
-              <h2 className="text-lg font-bold text-white drop-shadow-sm">Play vs. CPU</h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-sky-100/85 drop-shadow-sm">
+              <h2 className="text-base font-bold text-white drop-shadow-sm sm:text-lg">Play vs. CPU</h2>
+              <p className="mt-1 text-xs leading-relaxed text-sky-100/85 drop-shadow-sm sm:mt-1.5 sm:text-sm">
                 Battle against a CPU opponent.
               </p>
             </div>
             <button
               type="button"
               onClick={onPlayCpu}
-              className="relative z-10 mt-5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200"
+              className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200 sm:mt-5"
             >
               CPU Battle
               <ArrowRight className="h-4 w-4" />
@@ -352,11 +375,13 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {/* Play Online P2P — Ryomen Sukuna Full Art */}
-          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-6 transition-colors hover:border-sky-500/50">
+          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-4 sm:p-6 transition-colors hover:border-sky-500/50">
             <img
               src={ALT_ART_CARD_IMAGE_MAP['044']}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[50%_33%] origin-[50%_33%] scale-[1.65] opacity-28 transition-all duration-300 group-hover:scale-[1.72] group-hover:opacity-38"
             />
@@ -365,15 +390,15 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#041520]/90 via-[#041520]/62 to-[#041520]/30"
             />
             <div className="relative z-10">
-              <h2 className="text-lg font-bold text-white drop-shadow-sm">Play Online (P2P)</h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-sky-100/85 drop-shadow-sm">
+              <h2 className="text-base font-bold text-white drop-shadow-sm sm:text-lg">Play Online (P2P)</h2>
+              <p className="mt-1 text-xs leading-relaxed text-sky-100/85 drop-shadow-sm sm:mt-1.5 sm:text-sm">
                 Create or join a room to battle against an opponent online!
               </p>
             </div>
             <button
               type="button"
               onClick={onPlayOnline}
-              className="relative z-10 mt-5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200"
+              className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200 sm:mt-5"
             >
               Host or Join Room
               <ArrowRight className="h-4 w-4" />
@@ -381,11 +406,13 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           {/* Deckbuilder — Power of the Ancestors Full Art */}
-          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-6 transition-colors hover:border-sky-500/50">
+          <div className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-[#14394f] bg-[#072030] p-4 sm:p-6 transition-colors hover:border-sky-500/50">
             <img
               src={ALT_ART_CARD_IMAGE_MAP['005']}
               alt=""
               aria-hidden="true"
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-[53%_33%] origin-[53%_33%] scale-[1.65] opacity-28 transition-all duration-300 group-hover:scale-[1.72] group-hover:opacity-38"
             />
@@ -394,15 +421,15 @@ export const HomePage: React.FC<HomePageProps> = ({
               className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#041520]/90 via-[#041520]/62 to-[#041520]/30"
             />
             <div className="relative z-10">
-              <h2 className="text-lg font-bold text-white drop-shadow-sm">Deckbuilder</h2>
-              <p className="mt-1.5 text-sm leading-relaxed text-sky-100/85 drop-shadow-sm">
+              <h2 className="text-base font-bold text-white drop-shadow-sm sm:text-lg">Deckbuilder</h2>
+              <p className="mt-1 text-xs leading-relaxed text-sky-100/85 drop-shadow-sm sm:mt-1.5 sm:text-sm">
                 Build, save, or share your decks!
               </p>
             </div>
             <button
               type="button"
               onClick={onOpenDeckbuilder}
-              className="relative z-10 mt-5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200"
+              className="relative z-10 mt-3.5 inline-flex items-center gap-1.5 self-start text-sm font-bold text-sky-300 transition-colors hover:text-sky-200 sm:mt-5"
             >
               Build Your Deck
               <ArrowRight className="h-4 w-4" />
@@ -424,7 +451,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       />
 
       {/* Bottom-Right Floating News & About Core Buttons */}
-      <div className="fixed right-5 bottom-5 z-20 flex flex-col items-center gap-2.5">
+      <div className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2.5 sm:right-5 sm:bottom-5">
         <button
           type="button"
           onClick={() => {
@@ -476,7 +503,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.16 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
+            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-4 shadow-2xl sm:p-6"
           >
             <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
               <div className="flex items-center gap-2.5">
@@ -616,7 +643,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.16 }}
             onClick={(e) => e.stopPropagation()}
-            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl"
+            className="relative flex max-h-[85vh] w-full max-w-xl flex-col rounded-xl border border-[#1d4862] bg-[#082233] p-4 shadow-2xl sm:p-6"
           >
             <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#14394f] pb-3.5">
               <h2 className="font-logo text-2xl font-bold tracking-wider text-white">

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { Deck } from '@/src/engine/types';
+import { VersionHistoryModal } from '@/src/components/VersionHistoryModal';
 import { APP_VERSION, APP_VERSION_NOTES } from '@/src/utils/appVersion';
 import {
   CoreForgeBackupPayload,
@@ -109,6 +110,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
   const [showRawExport, setShowRawExport] = useState(false);
   const [importText, setImportText] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   const updateBattleScale = (patch: Partial<BattleScalePreferences>) => {
@@ -882,10 +884,11 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
       </div>
 
       <div className="mt-6 border-t border-[#14394f] pt-4 text-center">
-        <span
-          className="group/ver relative inline-flex cursor-default items-center"
-          tabIndex={0}
-          aria-label={APP_VERSION_NOTES}
+        <button
+          type="button"
+          onClick={() => setVersionModalOpen(true)}
+          aria-label={`${APP_VERSION_NOTES}. Click for version history.`}
+          className="group/ver relative inline-flex cursor-pointer items-center rounded focus-visible:outline-2 focus-visible:outline-sky-400"
         >
           <span className="font-mono text-xs text-sky-200/55 transition-colors group-hover/ver:text-sky-200 tabular-nums">
             Core Forge v{APP_VERSION}
@@ -896,8 +899,13 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
           >
             {APP_VERSION_NOTES}
           </span>
-        </span>
+        </button>
       </div>
+
+      <VersionHistoryModal
+        isOpen={versionModalOpen}
+        onClose={() => setVersionModalOpen(false)}
+      />
     </div>
   );
 };

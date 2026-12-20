@@ -3,7 +3,9 @@ import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
-const updateSW = registerSW({
+// registerType: 'autoUpdate' activates updated service workers in the background
+// without forcibly reloading and interrupting active matches.
+registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
@@ -16,9 +18,6 @@ const updateSW = registerSW({
 
     window.setInterval(checkForUpdates, 60 * 60 * 1000);
     document.addEventListener('visibilitychange', checkForUpdates);
-  },
-  onNeedRefresh() {
-    void updateSW(true);
   },
 });
 
