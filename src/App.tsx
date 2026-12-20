@@ -5,7 +5,9 @@ import { DeckImportExportModal } from '@/src/components/DeckImportExportModal';
 import { DeckbuilderWorkspace } from '@/src/components/DeckbuilderWorkspace';
 import { HomePage } from '@/src/components/HomePage';
 import { LeaderSelectionScreen } from '@/src/components/LeaderSelectionScreen';
+import { OfflineIndicator } from '@/src/components/OfflineIndicator';
 import { PlayerNameModal } from '@/src/components/PlayerNameModal';
+import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { LeaveMatchConfirmModal } from '@/src/components/play/LeaveMatchConfirmModal';
 import {
   MatchResultPayload,
@@ -453,8 +455,8 @@ export default function App() {
     >
     <div className="min-h-screen bg-[#041520] text-slate-100">
       {/* Three-Zone Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[#14394f] bg-[#041520]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-[44px] sm:h-[52px] [@media(max-height:520px)]:h-[40px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-[#14394f] bg-[#041520]/95 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="mx-auto flex h-[44px] sm:h-[52px] [@media(max-height:520px)]:h-[40px] max-w-[1440px] items-center justify-between gap-2 sm:gap-4 pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:px-6">
           {/* Zone 1: Brand Wordmark in Firlest */}
           <a
             href="#top"
@@ -502,8 +504,9 @@ export default function App() {
             ))}
           </nav>
 
-          {/* Zone 3: Player Name, Decks Drawer & Save Deck */}
+          {/* Zone 3: Install App, Player Name, Decks Drawer & Save Deck */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <PWAInstallButton compact />
             <button
               type="button"
               onClick={() => setPlayerNameModalOpen(true)}
@@ -562,15 +565,17 @@ export default function App() {
       {saveNotice && (
         <div
           role="status"
-          className="fixed right-5 bottom-5 z-40 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-[#082233] px-4 py-2.5 text-xs font-medium text-emerald-300 shadow-lg"
+          className="fixed right-[max(1.25rem,env(safe-area-inset-right))] bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-40 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-[#082233] px-4 py-2.5 text-xs font-medium text-emerald-300 shadow-lg"
         >
           <Check className="h-4 w-4" />
           {saveNotice}
         </div>
       )}
 
+      <OfflineIndicator />
+
       {/* Main Content */}
-      <main id="top">
+      <main id="top" className="pb-[env(safe-area-inset-bottom)]">
         {activeReplay ? (
           <ReplayViewer
             replay={activeReplay}

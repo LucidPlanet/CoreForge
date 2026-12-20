@@ -15,6 +15,7 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
+import { PWAInstallButton } from '@/src/components/PWAInstallButton';
 import { Deck } from '@/src/engine/types';
 import { APP_VERSION, APP_VERSION_NOTES } from '@/src/utils/appVersion';
 import {
@@ -193,15 +194,18 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
           </h1>
         </div>
 
-        <button
-          type="button"
-          disabled={isDefaultPrefs}
-          onClick={onResetPreferences}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-3.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Reset to Defaults
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <PWAInstallButton />
+          <button
+            type="button"
+            disabled={isDefaultPrefs}
+            onClick={onResetPreferences}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#072030] px-3.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Reset to Defaults
+          </button>
+        </div>
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">

@@ -560,7 +560,7 @@ export const SavedDecksDrawer: React.FC<SavedDecksDrawerProps> = ({
       onClick={handleClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col border-l border-[#16425b] bg-[#082233] p-4 sm:p-6 shadow-2xl"
+        className="flex h-full w-full max-w-md flex-col border-l border-[#16425b] bg-[#082233] pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pr-[max(1rem,env(safe-area-inset-right))] pl-4 sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
