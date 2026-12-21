@@ -19,6 +19,22 @@ import {
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
 import {
+  MAX_HOST_ID_RETRIES,
+  MAX_SIGNALING_RECONNECT_ATTEMPTS,
+  PEER_CLOUD_HOST,
+  PEER_CLOUD_PATH,
+  PEER_CLOUD_PORT,
+  PEER_CONNECT_TIMEOUT_MS,
+  PEER_HELLO_RETRY_MS,
+  PEER_ICE_DISCONNECT_GRACE_MS,
+  PEER_SIGNALING_TIMEOUT_MS,
+  buildPeerIceConfig,
+  decodePeerEnvelope,
+  encodePeerEnvelope,
+  formatPeerErrorMessage,
+  isFatalPeerErrorWhileConnected,
+} from '@/src/p2p/peerProtocol';
+import {
   CoreForgeReplay,
   ReplayMatchSetup,
   ReplayRecordedAction,
@@ -93,12 +109,17 @@ export function normalizeRoomCode(input: string): string {
   return input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-const ICE_CONFIG = {
-  iceServers: [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-  ],
-};
+const ICE_CONFIG = buildPeerIceConfig();
+
+function sendRawPeerMessage(conn: DataConnection, msg: PeerMessage): boolean {
+  if (!conn.open) return false;
+  try {
+    conn.send(encodePeerEnvelope(msg));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function usePeerMatch(
   defaultTurnTimerEnabled = true,
@@ -158,11 +179,37 @@ export function usePeerMatch(
   const localCosmeticsRef = useRef<CardCosmeticsSnapshot>(localCosmetics);
   const hostCosmeticsRef = useRef<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
   const guestCosmeticsRef = useRef<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
+  const signalingTimeoutRef = useRef<number | null>(null);
+  const connectTimeoutRef = useRef<number | null>(null);
+  const helloRetryIntervalRef = useRef<number | null>(null);
+  const iceDisconnectTimerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const hostIdRetriesRef = useRef<number>(0);
+  const lobbyConfirmedRef = useRef<boolean>(false);
 
   roleRef.current = role;
   statusRef.current = status;
   matchStateRef.current = matchState;
   localCosmeticsRef.current = localCosmetics;
+
+  const clearTimer = (ref: React.MutableRefObject<number | null>) => {
+    if (ref.current !== null) {
+      window.clearTimeout(ref.current);
+      ref.current = null;
+    }
+  };
+
+  const clearAllTimers = useCallback(() => {
+    clearTimer(signalingTimeoutRef);
+    clearTimer(connectTimeoutRef);
+    clearTimer(iceDisconnectTimerRef);
+    clearTimer(reconnectTimerRef);
+    if (helloRetryIntervalRef.current !== null) {
+      window.clearInterval(helloRetryIntervalRef.current);
+      helloRetryIntervalRef.current = null;
+    }
+  }, []);
 
   // Keep idle pre-room default timer in sync when user edits Preferences
   useEffect(() => {
@@ -174,18 +221,23 @@ export function usePeerMatch(
   }, [defaultTurnTimerEnabled, safeDefaultSeconds, status, role]);
 
   const cleanupPeer = useCallback(() => {
-    try {
-      connRef.current?.close();
-    } catch {
-      // ignore
-    }
-    try {
-      peerRef.current?.destroy();
-    } catch {
-      // ignore
-    }
+    clearAllTimers();
+    reconnectAttemptsRef.current = 0;
+    lobbyConfirmedRef.current = false;
+    const prevConn = connRef.current;
+    const prevPeer = peerRef.current;
     connRef.current = null;
     peerRef.current = null;
+    try {
+      prevConn?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      prevPeer?.destroy();
+    } catch {
+      // ignore
+    }
     hostStateRef.current = null;
     guestDeckRef.current = null;
     hostRemainingSecondsRef.current = null;
@@ -196,7 +248,7 @@ export function usePeerMatch(
     hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
     guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
     setOpponentChoosing(null);
-  }, []);
+  }, [clearAllTimers]);
 
   useEffect(() => {
     return () => {
@@ -204,11 +256,48 @@ export function usePeerMatch(
     };
   }, [cleanupPeer]);
 
-  const sendToPeer = useCallback((msg: PeerMessage) => {
+  // Recover signaling socket quickly when returning from background (mobile / installed PWA)
+  // or when the device comes back online.
+  useEffect(() => {
+    const attemptSignalingRecovery = () => {
+      if (leavingIntentionallyRef.current) return;
+      const peer = peerRef.current;
+      if (!peer || peer.destroyed || !peer.disconnected) return;
+      const currentStatus = statusRef.current;
+      if (
+        currentStatus === 'idle' ||
+        currentStatus === 'error' ||
+        currentStatus === 'disconnected'
+      ) {
+        return;
+      }
+      if (reconnectAttemptsRef.current >= MAX_SIGNALING_RECONNECT_ATTEMPTS) return;
+      clearTimer(reconnectTimerRef);
+      try {
+        peer.reconnect();
+      } catch {
+        // ignore reconnect errors when peer is mid-transition
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        attemptSignalingRecovery();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', attemptSignalingRecovery);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', attemptSignalingRecovery);
+    };
+  }, []);
+
+  const sendToPeer = useCallback((msg: PeerMessage): boolean => {
     const conn = connRef.current;
-    if (conn && conn.open) {
-      conn.send(msg);
-    }
+    if (!conn || !conn.open) return false;
+    return sendRawPeerMessage(conn, msg);
   }, []);
 
   // Re-sync local cosmetics to peer if user edits alt-art/foils while in lobby or match
@@ -352,12 +441,12 @@ export function usePeerMatch(
             playerId: 'player1',
             reason: 'left the room',
           });
-          conn.send({
+          sendRawPeerMessage(conn, {
             type: 'MATCH_STATE',
             state: sanitizeGameStateForPlayer(forfeited, 'player2'),
-          } satisfies PeerMessage);
+          });
         }
-        conn.send({ type: 'PLAYER_LEFT' } satisfies PeerMessage);
+        sendRawPeerMessage(conn, { type: 'PLAYER_LEFT' });
       } catch {
         // ignore during unload
       }
@@ -527,40 +616,178 @@ export function usePeerMatch(
     syncTimerToBoth,
   ]);
 
+  const scheduleSignalingReconnect = useCallback((peer: Peer) => {
+    if (leavingIntentionallyRef.current || peerRef.current !== peer || peer.destroyed) {
+      return;
+    }
+    if (reconnectAttemptsRef.current >= MAX_SIGNALING_RECONNECT_ATTEMPTS) {
+      if (!connRef.current?.open && statusRef.current !== 'in_match') {
+        setError(
+          formatPeerErrorMessage({ type: 'network' }, roleRef.current === 'guest' ? 'guest' : 'host')
+        );
+        setStatus('error');
+      }
+      return;
+    }
+    const attempt = reconnectAttemptsRef.current;
+    reconnectAttemptsRef.current = attempt + 1;
+    const delayMs = Math.min(8_000, 1_000 * Math.pow(2, attempt));
+    clearTimer(reconnectTimerRef);
+    reconnectTimerRef.current = window.setTimeout(() => {
+      reconnectTimerRef.current = null;
+      if (leavingIntentionallyRef.current || peerRef.current !== peer || peer.destroyed) return;
+      if (!peer.disconnected) return;
+      try {
+        peer.reconnect();
+      } catch {
+        // ignore if peer changed state
+      }
+    }, delayMs);
+  }, []);
+
   const attachConnectionHandlers = useCallback(
     (conn: DataConnection, currentRole: 'host' | 'guest', localName: string, localDeck: Deck) => {
+      const previousConn = connRef.current;
       connRef.current = conn;
+      lobbyConfirmedRef.current = false;
+      clearTimer(iceDisconnectTimerRef);
+      if (helloRetryIntervalRef.current !== null) {
+        window.clearInterval(helloRetryIntervalRef.current);
+        helloRetryIntervalRef.current = null;
+      }
+      if (previousConn && previousConn !== conn) {
+        try {
+          previousConn.close();
+        } catch {
+          // ignore stale connection cleanup errors
+        }
+      }
+
+      const sendHello = () => {
+        if (connRef.current !== conn || !conn.open || lobbyConfirmedRef.current) return;
+        const guestCosmetics = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
+        guestCosmeticsRef.current = guestCosmetics;
+        sendRawPeerMessage(conn, {
+          type: 'HELLO',
+          playerName: localName,
+          deck: localDeck,
+          cosmetics: guestCosmetics,
+        });
+      };
+
+      const failConnection = (message: string) => {
+        if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+        clearTimer(connectTimeoutRef);
+        clearTimer(iceDisconnectTimerRef);
+        if (helloRetryIntervalRef.current !== null) {
+          window.clearInterval(helloRetryIntervalRef.current);
+          helloRetryIntervalRef.current = null;
+        }
+        if (statusRef.current === 'in_match') {
+          awardForfeitToLocal('disconnected from the room');
+          return;
+        }
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        connRef.current = null;
+        setError(message);
+        setStatus('error');
+      };
+
+      const attachIceListeners = () => {
+        const pc = conn.peerConnection;
+        if (!pc) return;
+        const handleState = () => {
+          if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+          const iceState = pc.iceConnectionState;
+          const connState = pc.connectionState;
+          if (iceState === 'connected' || iceState === 'completed' || connState === 'connected') {
+            clearTimer(iceDisconnectTimerRef);
+            return;
+          }
+          if (iceState === 'failed' || connState === 'failed') {
+            failConnection(
+              'Direct peer-to-peer connection failed. One of your networks (strict Wi-Fi, VPN, or cellular NAT) may be blocking WebRTC.'
+            );
+            return;
+          }
+          if (
+            (iceState === 'disconnected' || connState === 'disconnected') &&
+            iceDisconnectTimerRef.current === null
+          ) {
+            iceDisconnectTimerRef.current = window.setTimeout(() => {
+              iceDisconnectTimerRef.current = null;
+              if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+              const liveIce = pc.iceConnectionState;
+              const liveConn = pc.connectionState;
+              if (
+                liveIce === 'disconnected' ||
+                liveIce === 'failed' ||
+                liveConn === 'disconnected' ||
+                liveConn === 'failed'
+              ) {
+                if (statusRef.current === 'in_match') {
+                  awardForfeitToLocal('disconnected from the room');
+                } else {
+                  setStatus((prev) => (prev === 'idle' ? 'idle' : 'disconnected'));
+                  setError('Peer-to-peer connection was lost. Please try again.');
+                }
+              }
+            }, PEER_ICE_DISCONNECT_GRACE_MS);
+          }
+        };
+        pc.addEventListener('iceconnectionstatechange', handleState);
+        pc.addEventListener('connectionstatechange', handleState);
+      };
+
+      attachIceListeners();
 
       conn.on('open', () => {
+        if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+        clearTimer(iceDisconnectTimerRef);
         setError(null);
         if (currentRole === 'guest') {
-          const guestCosmetics = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
-          guestCosmeticsRef.current = guestCosmetics;
-          conn.send({
-            type: 'HELLO',
-            playerName: localName,
-            deck: localDeck,
-            cosmetics: guestCosmetics,
-          } satisfies PeerMessage);
+          sendHello();
+          if (helloRetryIntervalRef.current !== null) {
+            window.clearInterval(helloRetryIntervalRef.current);
+          }
+          helloRetryIntervalRef.current = window.setInterval(() => {
+            if (
+              connRef.current !== conn ||
+              leavingIntentionallyRef.current ||
+              lobbyConfirmedRef.current
+            ) {
+              if (helloRetryIntervalRef.current !== null) {
+                window.clearInterval(helloRetryIntervalRef.current);
+                helloRetryIntervalRef.current = null;
+              }
+              return;
+            }
+            sendHello();
+          }, PEER_HELLO_RETRY_MS);
         }
       });
 
       conn.on('data', (raw: unknown) => {
-        if (!raw || typeof raw !== 'object') return;
-        const msg = raw as PeerMessage;
+        if (connRef.current !== conn) return;
+        const msg = decodePeerEnvelope<PeerMessage>(raw);
+        if (!msg || typeof msg.type !== 'string') return;
 
         if (currentRole === 'host') {
           if (msg.type === 'HELLO') {
             const check = validateDeck(msg.deck);
             if (!check.isValid) {
-              conn.send({
+              sendRawPeerMessage(conn, {
                 type: 'ERROR',
                 message: 'Your selected deck is not a legal 30-card Core deck.',
-              } satisfies PeerMessage);
+              });
               return;
             }
             guestDeckRef.current = msg.deck;
-            guestNameRef.current = msg.playerName.trim() || 'Guest';
+            guestNameRef.current = (msg.playerName ?? '').trim() || 'Guest';
             const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
             guestCosmeticsRef.current = nextGuestCosmetics;
             hostCosmeticsRef.current = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
@@ -570,15 +797,17 @@ export function usePeerMatch(
               deckName: msg.deck.name,
               leaderId: msg.deck.leaderId,
             });
-            setStatus('connected_lobby');
-            conn.send({
+            if (statusRef.current !== 'in_match') {
+              setStatus('connected_lobby');
+            }
+            sendRawPeerMessage(conn, {
               type: 'LOBBY_INFO',
               hostName: hostNameRef.current,
               hostDeckName: hostDeckRef.current?.name ?? 'Host Deck',
               hostLeaderId: hostDeckRef.current?.leaderId ?? null,
               hostCosmetics: hostCosmeticsRef.current,
               turnTimerSeconds: roomTurnTimerRef.current,
-            } satisfies PeerMessage);
+            });
           } else if (msg.type === 'COSMETICS_SYNC') {
             const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
             guestCosmeticsRef.current = nextGuestCosmetics;
@@ -607,11 +836,22 @@ export function usePeerMatch(
           } else if (msg.type === 'PLAYER_LEFT') {
             if (statusRef.current === 'in_match') {
               awardForfeitToLocal('left the room');
+            } else {
+              guestDeckRef.current = null;
+              setOpponentInfo(null);
+              setStatus('waiting_for_guest');
             }
           }
         } else {
           // Guest handles messages from Host
           if (msg.type === 'LOBBY_INFO') {
+            lobbyConfirmedRef.current = true;
+            clearTimer(connectTimeoutRef);
+            clearTimer(iceDisconnectTimerRef);
+            if (helloRetryIntervalRef.current !== null) {
+              window.clearInterval(helloRetryIntervalRef.current);
+              helloRetryIntervalRef.current = null;
+            }
             const nextHostCosmetics = sanitizeCardCosmeticsSnapshot(msg.hostCosmetics);
             hostCosmeticsRef.current = nextHostCosmetics;
             setOpponentCosmetics(nextHostCosmetics);
@@ -622,7 +862,9 @@ export function usePeerMatch(
             });
             setRoomTurnTimerSeconds(msg.turnTimerSeconds);
             roomTurnTimerRef.current = msg.turnTimerSeconds;
-            setStatus('connected_lobby');
+            if (statusRef.current !== 'in_match') {
+              setStatus('connected_lobby');
+            }
           } else if (msg.type === 'COSMETICS_SYNC') {
             const nextHostCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
             hostCosmeticsRef.current = nextHostCosmetics;
@@ -635,6 +877,9 @@ export function usePeerMatch(
                 : msg.choosing
             );
           } else if (msg.type === 'MATCH_STATE') {
+            lobbyConfirmedRef.current = true;
+            clearTimer(connectTimeoutRef);
+            clearTimer(iceDisconnectTimerRef);
             setStatus('in_match');
             matchStateRef.current = msg.state;
             setMatchState(msg.state);
@@ -659,33 +904,129 @@ export function usePeerMatch(
               awardForfeitToLocal('left the room');
             }
           } else if (msg.type === 'ERROR') {
-            setError(msg.message);
-            setStatus('error');
+            failConnection(msg.message);
           }
         }
       });
 
       conn.on('close', () => {
+        if (connRef.current !== conn) return;
         connRef.current = null;
+        clearTimer(connectTimeoutRef);
+        clearTimer(iceDisconnectTimerRef);
+        if (helloRetryIntervalRef.current !== null) {
+          window.clearInterval(helloRetryIntervalRef.current);
+          helloRetryIntervalRef.current = null;
+        }
         if (leavingIntentionallyRef.current) return;
         if (statusRef.current === 'in_match') {
           awardForfeitToLocal('disconnected from the room');
+          return;
+        }
+        if (currentRole === 'host' && statusRef.current === 'connected_lobby') {
+          guestDeckRef.current = null;
+          setOpponentInfo(null);
+          setStatus('waiting_for_guest');
           return;
         }
         setStatus((prev) => (prev === 'idle' ? 'idle' : 'disconnected'));
       });
 
       conn.on('error', () => {
-        if (leavingIntentionallyRef.current) return;
-        if (statusRef.current === 'in_match') {
-          awardForfeitToLocal('disconnected from the room');
-          return;
-        }
-        setError('Peer-to-peer connection encountered a network error.');
-        setStatus('error');
+        if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+        failConnection(
+          formatPeerErrorMessage({ type: 'webrtc' }, currentRole)
+        );
       });
     },
     [applyAndRecordHostAction, syncHostStateToBoth, awardForfeitToLocal]
+  );
+
+  const openHostPeer = useCallback(
+    (cleanName: string, hostDeck: Deck) => {
+      const code = generateRoomCode();
+      setRoomCode(code);
+      setStatus('creating');
+
+      const peer = new Peer(`${PEER_PREFIX}${code}`, {
+        host: PEER_CLOUD_HOST,
+        port: PEER_CLOUD_PORT,
+        path: PEER_CLOUD_PATH,
+        secure: true,
+        config: ICE_CONFIG,
+      });
+      peerRef.current = peer;
+
+      clearTimer(signalingTimeoutRef);
+      signalingTimeoutRef.current = window.setTimeout(() => {
+        signalingTimeoutRef.current = null;
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        if (statusRef.current === 'creating') {
+          cleanupPeer();
+          setError(
+            formatPeerErrorMessage({ type: 'network' }, 'host')
+          );
+          setStatus('error');
+        }
+      }, PEER_SIGNALING_TIMEOUT_MS);
+
+      peer.on('open', () => {
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        clearTimer(signalingTimeoutRef);
+        reconnectAttemptsRef.current = 0;
+        if (statusRef.current === 'creating') {
+          setStatus('waiting_for_guest');
+        }
+      });
+
+      peer.on('connection', (conn) => {
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) {
+          conn.close();
+          return;
+        }
+        if (connRef.current && connRef.current.open) {
+          conn.close();
+          return;
+        }
+        attachConnectionHandlers(conn, 'host', cleanName, hostDeck);
+      });
+
+      peer.on('disconnected', () => {
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        scheduleSignalingReconnect(peer);
+      });
+
+      peer.on('error', (err) => {
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        const errType = (err as { type?: string } | undefined)?.type;
+
+        if (errType === 'unavailable-id' && statusRef.current === 'creating') {
+          if (hostIdRetriesRef.current < MAX_HOST_ID_RETRIES) {
+            hostIdRetriesRef.current += 1;
+            clearTimer(signalingTimeoutRef);
+            try {
+              peer.destroy();
+            } catch {
+              // ignore
+            }
+            peerRef.current = null;
+            openHostPeer(cleanName, hostDeck);
+            return;
+          }
+        }
+
+        if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+          scheduleSignalingReconnect(peer);
+          return;
+        }
+
+        clearTimer(signalingTimeoutRef);
+        cleanupPeer();
+        setError(formatPeerErrorMessage(err as { type?: string; message?: string }, 'host', code));
+        setStatus('error');
+      });
+    },
+    [attachConnectionHandlers, cleanupPeer, scheduleSignalingReconnect]
   );
 
   const createRoom = useCallback(
@@ -697,7 +1038,7 @@ export function usePeerMatch(
       }
 
       cleanupPeer();
-      const code = generateRoomCode();
+      hostIdRetriesRef.current = 0;
       const cleanName = hostName.trim() || 'Host';
       hostNameRef.current = cleanName;
       hostDeckRef.current = hostDeck;
@@ -717,8 +1058,6 @@ export function usePeerMatch(
       setOpponentCosmetics(EMPTY_CARD_COSMETICS);
       leavingIntentionallyRef.current = false;
       setRole('host');
-      setRoomCode(code);
-      setStatus('creating');
       setError(null);
       setOpponentInfo(null);
       setMatchState(null);
@@ -726,27 +1065,9 @@ export function usePeerMatch(
       setRematchRequestedByGuest(false);
       setOpponentLeft(false);
 
-      const peer = new Peer(`${PEER_PREFIX}${code}`, { config: ICE_CONFIG });
-      peerRef.current = peer;
-
-      peer.on('open', () => {
-        setStatus('waiting_for_guest');
-      });
-
-      peer.on('connection', (conn) => {
-        if (connRef.current && connRef.current.open) {
-          conn.close();
-          return;
-        }
-        attachConnectionHandlers(conn, 'host', cleanName, hostDeck);
-      });
-
-      peer.on('error', (err) => {
-        setError(err?.message || 'Unable to create online room.');
-        setStatus('error');
-      });
+      openHostPeer(cleanName, hostDeck);
     },
-    [attachConnectionHandlers, cleanupPeer]
+    [cleanupPeer, openHostPeer]
   );
 
   const joinRoom = useCallback(
@@ -783,24 +1104,85 @@ export function usePeerMatch(
       setRematchRequestedByGuest(false);
       setOpponentLeft(false);
 
-      const peer = new Peer({ config: ICE_CONFIG });
+      const peer = new Peer({
+        host: PEER_CLOUD_HOST,
+        port: PEER_CLOUD_PORT,
+        path: PEER_CLOUD_PATH,
+        secure: true,
+        config: ICE_CONFIG,
+      });
       peerRef.current = peer;
 
+      clearTimer(signalingTimeoutRef);
+      signalingTimeoutRef.current = window.setTimeout(() => {
+        signalingTimeoutRef.current = null;
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        if (statusRef.current === 'connecting' && !connRef.current) {
+          cleanupPeer();
+          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          setStatus('error');
+        }
+      }, PEER_SIGNALING_TIMEOUT_MS);
+
       peer.on('open', () => {
-        const conn = peer.connect(`${PEER_PREFIX}${code}`, { reliable: true });
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        clearTimer(signalingTimeoutRef);
+        reconnectAttemptsRef.current = 0;
+
+        if (peer.disconnected || peer.destroyed) {
+          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          setStatus('error');
+          return;
+        }
+
+        const conn = peer.connect(`${PEER_PREFIX}${code}`, {
+          reliable: true,
+          serialization: 'binary',
+        });
+        if (!conn) {
+          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          setStatus('error');
+          return;
+        }
+
         attachConnectionHandlers(conn, 'guest', cleanName, guestDeck);
+
+        clearTimer(connectTimeoutRef);
+        connectTimeoutRef.current = window.setTimeout(() => {
+          connectTimeoutRef.current = null;
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          if (!lobbyConfirmedRef.current && statusRef.current === 'connecting') {
+            cleanupPeer();
+            setError(
+              `Timed out connecting to room ${code}. Ask the host to keep the room open, confirm the code, or try disabling VPN / switching between Wi-Fi and mobile data.`
+            );
+            setStatus('error');
+          }
+        }, PEER_CONNECT_TIMEOUT_MS);
+      });
+
+      peer.on('disconnected', () => {
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        scheduleSignalingReconnect(peer);
       });
 
       peer.on('error', (err) => {
-        setError(
-          err?.message?.includes('Could not connect to peer')
-            ? `Room ${code} was not found or is no longer open.`
-            : err?.message || 'Unable to connect to room.'
-        );
+        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+        const errType = (err as { type?: string } | undefined)?.type;
+
+        if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+          scheduleSignalingReconnect(peer);
+          return;
+        }
+
+        clearTimer(signalingTimeoutRef);
+        clearTimer(connectTimeoutRef);
+        cleanupPeer();
+        setError(formatPeerErrorMessage(err as { type?: string; message?: string }, 'guest', code));
         setStatus('error');
       });
     },
-    [attachConnectionHandlers, cleanupPeer]
+    [attachConnectionHandlers, cleanupPeer, scheduleSignalingReconnect]
   );
 
   const startOnlineMatch = useCallback(
@@ -910,6 +1292,7 @@ export function usePeerMatch(
     leavingIntentionallyRef.current = true;
 
     if (inActiveUnfinishedMatch && conn && conn.open) {
+      clearAllTimers();
       try {
         if (roleRef.current === 'host' && hostStateRef.current && !hostStateRef.current.winnerId) {
           const forfeited = applyAction(hostStateRef.current, {
@@ -917,12 +1300,12 @@ export function usePeerMatch(
             playerId: 'player1',
             reason: 'left the room',
           });
-          conn.send({
+          sendRawPeerMessage(conn, {
             type: 'MATCH_STATE',
             state: sanitizeGameStateForPlayer(forfeited, 'player2'),
-          } satisfies PeerMessage);
+          });
         }
-        conn.send({ type: 'PLAYER_LEFT' } satisfies PeerMessage);
+        sendRawPeerMessage(conn, { type: 'PLAYER_LEFT' });
       } catch {
         // ignore send errors on disconnect
       }
@@ -966,7 +1349,7 @@ export function usePeerMatch(
     setOpponentLeft(false);
     setOpponentChoosing(null);
     setCompletedReplay(null);
-  }, [cleanupPeer]);
+  }, [clearAllTimers, cleanupPeer]);
 
   return {
     role,

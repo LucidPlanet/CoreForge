@@ -84,6 +84,14 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
     }
   }, [peer.roomTurnTimerSeconds]);
 
+  useEffect(() => {
+    const normalized = normalizeRoomCode(initialRoomCode);
+    if (normalized.length >= 4 && peer.status === 'idle') {
+      setTab('join');
+      setJoinCodeInput(normalized);
+    }
+  }, [initialRoomCode, peer.status]);
+
   const adjustHostTimer = (deltaSeconds: number) => {
     const base = peer.roomTurnTimerSeconds ?? lastEnabledTimerSeconds;
     const next = Math.max(

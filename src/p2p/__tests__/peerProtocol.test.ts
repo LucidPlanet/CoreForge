@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import { pack, unpack } from 'peerjs-js-binarypack';
+import { PRESET_DECKS } from '@/src/data/presetDecks';
+import { createGameState } from '@/src/engine/reducer';
+import {
+  buildPeerIceConfig,
+  decodePeerEnvelope,
+  encodePeerEnvelope,
+  formatPeerErrorMessage,
+  isFatalPeerErrorWhileConnected,
+} from '@/src/p2p/peerProtocol';
+
+async function roundTripBinaryPack(value: unknown): Promise<unknown> {
+  const packed = await pack(value as Parameters<typeof pack>[0]);
+  return unpack(packed as ArrayBuffer);
+}
+
+describe('peerProtocol', () => {
+  it('preserves undefined semantics across PeerJS BinaryPack (no undefined->null corruption)', async () => {
+    const state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 42 });
+    const msg = {
+      type: 'MATCH_STATE' as const,
+      state: {
+        ...state,
+        players: {
+          ...state.players,
+          player1: {
+            ...state.players.player1,
+            board: [
+              {
+                instanceId: 'test_1',
+                cardId: '001',
+                ownerId: 'player1' as const,
+                isTapped: false,
+                isSnapped: false,
+                powerModifier: 0,
+                baseCoreCardId: undefined,
+                abilitiesNegatedUntilTurnNumber: undefined,
+                effects: [],
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    // Confirm raw BinaryPack would mutate undefined -> null
+    const rawDecoded = (await roundTripBinaryPack(msg)) as typeof msg;
+    expect(rawDecoded.state.players.player1.board[0].baseCoreCardId).toBeNull();
+
+    // Confirm envelope preserves undefined semantics (omitted key, !== null)
+    const unpacked = await roundTripBinaryPack(encodePeerEnvelope(msg));
+    const decoded = decodePeerEnvelope<typeof msg>(unpacked);
+
+    expect(decoded).not.toBeNull();
+    expect(decoded!.type).toBe('MATCH_STATE');
+    expect(decoded!.state.players.player1.board[0].baseCoreCardId).toBeUndefined();
+    expect(decoded!.state.players.player1.board[0].abilitiesNegatedUntilTurnNumber).toBeUndefined();
+    expect(decoded!.state.turnNumber).toBe(state.turnNumber);
+  });
+
+  it('handles large payloads exceeding PeerJS JSON channel 16.3 KB limit cleanly', async () => {
+    const largeLog = Array.from({ length: 400 }, (_, i) => ({
+      id: `log_${i}`,
+      turn: i,
+      text: `Action event number ${i} with descriptive payload text for replay stress test`,
+    }));
+    const payload = { type: 'MATCH_REPLAY', replay: { events: largeLog } };
+    const encoded = encodePeerEnvelope(payload);
+    expect(encoded.__cfJson.length).toBeGreaterThan(20_000);
+
+    const decoded = decodePeerEnvelope<typeof payload>(await roundTripBinaryPack(encoded));
+    expect(decoded?.replay.events).toHaveLength(400);
+    expect(decoded?.replay.events[399].id).toBe('log_399');
+  });
+
+  it('keeps backward compatibility with raw plain objects from older cached clients', () => {
+    const legacy = { type: 'REMATCH_REQUEST' };
+    expect(decodePeerEnvelope<typeof legacy>(legacy)).toEqual(legacy);
+    expect(decodePeerEnvelope(null)).toBeNull();
+    expect(decodePeerEnvelope({ __cfJson: '{not json' })).toBeNull();
+  });
+
+  it('builds ICE config with multiple STUN servers and optional env TURN relay', () => {
+    const defaultCfg = buildPeerIceConfig({});
+    expect((defaultCfg.iceServers ?? []).length).toBeGreaterThanOrEqual(4);
+    expect(defaultCfg.iceCandidatePoolSize).toBe(4);
+
+    const withTurn = buildPeerIceConfig({
+      VITE_TURN_URLS: 'turn:relay.example.com:3478, turns:relay.example.com:5349',
+      VITE_TURN_USERNAME: 'user1',
+      VITE_TURN_CREDENTIAL: 'cred1',
+    });
+    const turnServer = (withTurn.iceServers ?? []).find((s) => s.username === 'user1');
+    expect(turnServer).toEqual({
+      urls: ['turn:relay.example.com:3478', 'turns:relay.example.com:5349'],
+      username: 'user1',
+      credential: 'cred1',
+    });
+  });
+
+  it('treats signaling-only errors as non-fatal while P2P DataChannel is open', () => {
+    expect(isFatalPeerErrorWhileConnected('network')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('socket-error')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('socket-closed')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('server-error')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('disconnected')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('unavailable-id')).toBe(false);
+    expect(isFatalPeerErrorWhileConnected('webrtc')).toBe(true);
+    expect(isFatalPeerErrorWhileConnected('peer-unavailable')).toBe(true);
+  });
+
+  it('formats PeerJS errors into clear actionable messages', () => {
+    expect(
+      formatPeerErrorMessage({ type: 'peer-unavailable', message: 'Could not connect to peer X' }, 'guest', 'ABC123')
+    ).toContain('ABC123');
+    expect(formatPeerErrorMessage({ type: 'network' }, 'host')).toContain('matchmaking server');
+    expect(formatPeerErrorMessage({ type: 'webrtc' }, 'guest')).toContain('Direct peer-to-peer connection failed');
+    expect(formatPeerErrorMessage({ type: 'unavailable-id' }, 'host')).toContain('room code');
+  });
+});
