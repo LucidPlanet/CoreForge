@@ -31,9 +31,12 @@ import {
   PeerErrorCode,
   decodePeerEnvelope,
   encodePeerEnvelope,
-  fetchPeerIceConfig,
+  extractIceCandidateLabel,
+  fetchPeerIceConfigWithMeta,
+  formatIceDiagnosticSummary,
   formatPeerError,
   isFatalPeerErrorWhileConnected,
+  isNonFatalWebRtcError,
 } from '@/src/p2p/peerProtocol';
 import {
   CoreForgeReplay,
@@ -132,6 +135,7 @@ export function usePeerMatch(
   const [roomCode, setRoomCode] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<PeerErrorCode | null>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [opponentInfo, setOpponentInfo] = useState<PeerLobbyInfo | null>(null);
   const [opponentCosmetics, setOpponentCosmetics] =
     useState<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
@@ -189,6 +193,11 @@ export function usePeerMatch(
   const lobbyConfirmedRef = useRef<boolean>(false);
   const dataChannelOpenedRef = useRef<boolean>(false);
   const sessionAttemptRef = useRef<number>(0);
+  const hasTurnRef = useRef<boolean>(false);
+  const localCandidateTypesRef = useRef<Set<string>>(new Set());
+  const remoteCandidateTypesRef = useRef<Set<string>>(new Set());
+  const lastWebRtcErrorRef = useRef<string | null>(null);
+  const iceFailRecordedRef = useRef<boolean>(false);
 
   roleRef.current = role;
   statusRef.current = status;
@@ -251,6 +260,10 @@ export function usePeerMatch(
     hostReplaySentRef.current = false;
     hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
     guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+    localCandidateTypesRef.current = new Set();
+    remoteCandidateTypesRef.current = new Set();
+    lastWebRtcErrorRef.current = null;
+    iceFailRecordedRef.current = false;
     setOpponentChoosing(null);
   }, [clearAllTimers]);
 
@@ -672,6 +685,10 @@ export function usePeerMatch(
       connRef.current = conn;
       lobbyConfirmedRef.current = false;
       dataChannelOpenedRef.current = false;
+      localCandidateTypesRef.current = new Set();
+      remoteCandidateTypesRef.current = new Set();
+      lastWebRtcErrorRef.current = null;
+      iceFailRecordedRef.current = false;
       clearTimer(iceDisconnectTimerRef);
       if (helloRetryIntervalRef.current !== null) {
         window.clearInterval(helloRetryIntervalRef.current);
@@ -685,6 +702,19 @@ export function usePeerMatch(
         }
       }
 
+      const buildIceDetail = (reasonOverride?: string): string => {
+        const pc = conn.peerConnection;
+        return formatIceDiagnosticSummary({
+          role: currentRole,
+          hasTurn: hasTurnRef.current,
+          iceState: pc?.iceConnectionState,
+          connState: pc?.connectionState,
+          localCandidates: localCandidateTypesRef.current,
+          remoteCandidates: remoteCandidateTypesRef.current,
+          reason: reasonOverride ?? lastWebRtcErrorRef.current ?? undefined,
+        });
+      };
+
       const sendHello = () => {
         if (connRef.current !== conn || !conn.open || lobbyConfirmedRef.current) return;
         const guestCosmetics = sanitizeCardCosmeticsSnapshot(localCosmeticsRef.current);
@@ -697,8 +727,14 @@ export function usePeerMatch(
         });
       };
 
-      const failConnection = (message: string, code: PeerErrorCode) => {
+      const failConnection = (message: string, code: PeerErrorCode, detail?: string | null) => {
         if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+        const resolvedDetail =
+          detail !== undefined
+            ? detail
+            : code === 'P2P-ICE-FAIL' || code === 'P2P-ICE-DROP' || code === 'P2P-DC-ERR'
+              ? buildIceDetail()
+              : null;
         clearTimer(connectTimeoutRef);
         clearTimer(iceDisconnectTimerRef);
         if (helloRetryIntervalRef.current !== null) {
@@ -709,6 +745,9 @@ export function usePeerMatch(
           awardForfeitToLocal('disconnected from the room');
           return;
         }
+        if (code === 'P2P-ICE-FAIL') {
+          iceFailRecordedRef.current = true;
+        }
         try {
           conn.close();
         } catch {
@@ -717,7 +756,96 @@ export function usePeerMatch(
         connRef.current = null;
         setErrorCode(code);
         setError(message);
+        setErrorDetail(resolvedDetail);
         setStatus('error');
+      };
+
+      const installIceCandidateGuard = () => {
+        const pc = conn.peerConnection as
+          | (RTCPeerConnection & { __cfCandidateGuardInstalled?: boolean })
+          | undefined;
+        if (!pc || pc.__cfCandidateGuardInstalled) return;
+        pc.__cfCandidateGuardInstalled = true;
+
+        const origAddIceCandidate = pc.addIceCandidate.bind(pc);
+        const origSetRemoteDescription = pc.setRemoteDescription.bind(pc);
+        const pendingCandidates: (RTCIceCandidateInit | null | undefined)[] = [];
+        let flushing = false;
+
+        const applyCandidateSafely = async (
+          candidate: RTCIceCandidateInit | null | undefined
+        ): Promise<void> => {
+          if (pc.signalingState === 'closed' || connRef.current !== conn) return;
+          if (!candidate || (typeof candidate.candidate === 'string' && candidate.candidate === '')) {
+            return;
+          }
+          const label = extractIceCandidateLabel(candidate.candidate);
+          if (label) {
+            remoteCandidateTypesRef.current.add(label);
+          }
+          try {
+            await origAddIceCandidate(candidate);
+          } catch (err) {
+            // Single unreachable/IPv6/mDNS/stale candidates must never abort the whole P2P room.
+            const msg = err instanceof Error ? err.message : String(err);
+            lastWebRtcErrorRef.current = msg.slice(0, 48);
+          }
+        };
+
+        const isPcClosed = () => pc.signalingState === 'closed';
+
+        const flushPendingCandidates = async (): Promise<void> => {
+          if (flushing || !pc.remoteDescription || isPcClosed()) return;
+          flushing = true;
+          try {
+            while (pendingCandidates.length > 0 && !isPcClosed()) {
+              const next = pendingCandidates.shift();
+              await applyCandidateSafely(next);
+            }
+          } finally {
+            flushing = false;
+          }
+        };
+
+        pc.setRemoteDescription = (async (description: RTCSessionDescriptionInit) => {
+          const result = await origSetRemoteDescription(description);
+          void flushPendingCandidates();
+          return result;
+        }) as RTCPeerConnection['setRemoteDescription'];
+
+        pc.addIceCandidate = (async (candidate?: RTCIceCandidateInit | null) => {
+          if (pc.signalingState === 'closed') return;
+          if (!candidate || (typeof candidate.candidate === 'string' && candidate.candidate === '')) {
+            return;
+          }
+          const label = extractIceCandidateLabel(candidate.candidate);
+          if (label) {
+            remoteCandidateTypesRef.current.add(label);
+          }
+          // On mobile browsers, ICE candidates frequently arrive before setRemoteDescription
+          // finishes resolving. Buffer them instead of letting PeerJS emit a fatal 'webrtc' error.
+          if (!pc.remoteDescription) {
+            if (pendingCandidates.length < 128) {
+              pendingCandidates.push(candidate);
+            }
+            return;
+          }
+          await applyCandidateSafely(candidate);
+        }) as RTCPeerConnection['addIceCandidate'];
+
+        pc.addEventListener('signalingstatechange', () => {
+          if (pc.remoteDescription) {
+            void flushPendingCandidates();
+          }
+        });
+
+        // Use addEventListener so PeerJS's own pc.onicecandidate handler stays intact.
+        pc.addEventListener('icecandidate', (evt: RTCPeerConnectionIceEvent) => {
+          const label = extractIceCandidateLabel(evt.candidate?.candidate);
+          if (label) {
+            localCandidateTypesRef.current.add(label);
+          }
+        });
       };
 
       const attachIceListeners = () => {
@@ -733,7 +861,7 @@ export function usePeerMatch(
           }
           if (iceState === 'failed' || connState === 'failed') {
             const formatted = formatPeerError({ type: 'webrtc' }, currentRole, undefined, 'P2P-ICE-FAIL');
-            failConnection(formatted.message, formatted.code);
+            failConnection(formatted.message, formatted.code, buildIceDetail());
             return;
           }
           if (
@@ -763,6 +891,7 @@ export function usePeerMatch(
                   setStatus((prev) => (prev === 'idle' ? 'idle' : 'disconnected'));
                   setErrorCode(formatted.code);
                   setError(formatted.message);
+                  setErrorDetail(buildIceDetail());
                 }
               }
             }, PEER_ICE_DISCONNECT_GRACE_MS);
@@ -772,6 +901,7 @@ export function usePeerMatch(
         pc.addEventListener('connectionstatechange', handleState);
       };
 
+      installIceCandidateGuard();
       attachIceListeners();
 
       conn.on('open', () => {
@@ -780,6 +910,7 @@ export function usePeerMatch(
         clearTimer(iceDisconnectTimerRef);
         setErrorCode(null);
         setError(null);
+        setErrorDetail(null);
         if (currentRole === 'guest') {
           sendHello();
           if (helloRetryIntervalRef.current !== null) {
@@ -986,17 +1117,18 @@ export function usePeerMatch(
       setStatus('creating');
 
       void (async () => {
-        const iceConfig = await fetchPeerIceConfig();
+        const iceResult = await fetchPeerIceConfigWithMeta();
         if (sessionAttemptRef.current !== attemptId || leavingIntentionallyRef.current) {
           return;
         }
+        hasTurnRef.current = iceResult.hasTurn;
 
         const peer = new Peer(`${PEER_PREFIX}${code}`, {
           host: PEER_CLOUD_HOST,
           port: PEER_CLOUD_PORT,
           path: PEER_CLOUD_PATH,
           secure: true,
-          config: iceConfig,
+          config: iceResult.config,
         });
         peerRef.current = peer;
 
@@ -1041,7 +1173,8 @@ export function usePeerMatch(
 
         peer.on('error', (err) => {
           if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-          const errType = (err as { type?: string } | undefined)?.type;
+          const peerErr = err as { type?: string; name?: string; message?: string } | undefined;
+          const errType = peerErr?.type;
 
           if (errType === 'unavailable-id' && statusRef.current === 'creating') {
             if (hostIdRetriesRef.current < MAX_HOST_ID_RETRIES) {
@@ -1058,16 +1191,43 @@ export function usePeerMatch(
             }
           }
 
-          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+          if (errType === 'webrtc' && isNonFatalWebRtcError(peerErr)) {
+            lastWebRtcErrorRef.current = (peerErr?.message ?? peerErr?.name ?? 'candidate-err').slice(0, 48);
+            return;
+          }
+
+          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType, peerErr)) {
             scheduleSignalingReconnect(peer);
             return;
           }
 
+          if (
+            iceFailRecordedRef.current &&
+            (errType === 'negotiation-failed' || errType === 'webrtc')
+          ) {
+            return;
+          }
+
+          const activePc = connRef.current?.peerConnection;
+          const detail =
+            errType === 'webrtc' || errType === 'negotiation-failed'
+              ? formatIceDiagnosticSummary({
+                  role: 'host',
+                  hasTurn: hasTurnRef.current,
+                  iceState: activePc?.iceConnectionState,
+                  connState: activePc?.connectionState,
+                  localCandidates: localCandidateTypesRef.current,
+                  remoteCandidates: remoteCandidateTypesRef.current,
+                  reason: peerErr?.message ?? lastWebRtcErrorRef.current ?? undefined,
+                })
+              : null;
+
           clearTimer(signalingTimeoutRef);
           cleanupPeer();
-          const formatted = formatPeerError(err as { type?: string; message?: string }, 'host', code);
+          const formatted = formatPeerError(peerErr, 'host', code);
           setErrorCode(formatted.code);
           setError(formatted.message);
+          setErrorDetail(detail);
           setStatus('error');
         });
       })();
@@ -1107,6 +1267,7 @@ export function usePeerMatch(
       setRole('host');
       setErrorCode(null);
       setError(null);
+      setErrorDetail(null);
       setOpponentInfo(null);
       setMatchState(null);
       setRemainingTurnSeconds(null);
@@ -1149,6 +1310,7 @@ export function usePeerMatch(
       setStatus('connecting');
       setErrorCode(null);
       setError(null);
+      setErrorDetail(null);
       setOpponentInfo(null);
       setMatchState(null);
       setRemainingTurnSeconds(null);
@@ -1158,17 +1320,18 @@ export function usePeerMatch(
       const attemptId = ++sessionAttemptRef.current;
 
       void (async () => {
-        const iceConfig = await fetchPeerIceConfig();
+        const iceResult = await fetchPeerIceConfigWithMeta();
         if (sessionAttemptRef.current !== attemptId || leavingIntentionallyRef.current) {
           return;
         }
+        hasTurnRef.current = iceResult.hasTurn;
 
         const peer = new Peer({
           host: PEER_CLOUD_HOST,
           port: PEER_CLOUD_PORT,
           path: PEER_CLOUD_PATH,
           secure: true,
-          config: iceConfig,
+          config: iceResult.config,
         });
         peerRef.current = peer;
 
@@ -1220,10 +1383,23 @@ export function usePeerMatch(
               const timeoutCode: PeerErrorCode = dataChannelOpenedRef.current
                 ? 'P2P-HS-TO'
                 : 'P2P-CONNECT-TO';
+              const activePc = connRef.current?.peerConnection;
+              const detail = !dataChannelOpenedRef.current
+                ? formatIceDiagnosticSummary({
+                    role: 'guest',
+                    hasTurn: hasTurnRef.current,
+                    iceState: activePc?.iceConnectionState,
+                    connState: activePc?.connectionState,
+                    localCandidates: localCandidateTypesRef.current,
+                    remoteCandidates: remoteCandidateTypesRef.current,
+                    reason: lastWebRtcErrorRef.current ?? undefined,
+                  })
+                : null;
               cleanupPeer();
               const formatted = formatPeerError(null, 'guest', code, timeoutCode);
               setErrorCode(formatted.code);
               setError(formatted.message);
+              setErrorDetail(detail);
               setStatus('error');
             }
           }, PEER_CONNECT_TIMEOUT_MS);
@@ -1236,19 +1412,47 @@ export function usePeerMatch(
 
         peer.on('error', (err) => {
           if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-          const errType = (err as { type?: string } | undefined)?.type;
+          const peerErr = err as { type?: string; name?: string; message?: string } | undefined;
+          const errType = peerErr?.type;
 
-          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+          if (errType === 'webrtc' && isNonFatalWebRtcError(peerErr)) {
+            lastWebRtcErrorRef.current = (peerErr?.message ?? peerErr?.name ?? 'candidate-err').slice(0, 48);
+            return;
+          }
+
+          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType, peerErr)) {
             scheduleSignalingReconnect(peer);
             return;
           }
 
+          if (
+            iceFailRecordedRef.current &&
+            (errType === 'negotiation-failed' || errType === 'webrtc')
+          ) {
+            return;
+          }
+
+          const activePc = connRef.current?.peerConnection;
+          const detail =
+            errType === 'webrtc' || errType === 'negotiation-failed'
+              ? formatIceDiagnosticSummary({
+                  role: 'guest',
+                  hasTurn: hasTurnRef.current,
+                  iceState: activePc?.iceConnectionState,
+                  connState: activePc?.connectionState,
+                  localCandidates: localCandidateTypesRef.current,
+                  remoteCandidates: remoteCandidateTypesRef.current,
+                  reason: peerErr?.message ?? lastWebRtcErrorRef.current ?? undefined,
+                })
+              : null;
+
           clearTimer(signalingTimeoutRef);
           clearTimer(connectTimeoutRef);
           cleanupPeer();
-          const formatted = formatPeerError(err as { type?: string; message?: string }, 'guest', code);
+          const formatted = formatPeerError(peerErr, 'guest', code);
           setErrorCode(formatted.code);
           setError(formatted.message);
+          setErrorDetail(detail);
           setStatus('error');
         });
       })();
@@ -1412,6 +1616,7 @@ export function usePeerMatch(
     setRoomCode('');
     setErrorCode(null);
     setError(null);
+    setErrorDetail(null);
     setOpponentInfo(null);
     setOpponentCosmetics(EMPTY_CARD_COSMETICS);
     setLocalDeckInfo(null);
@@ -1430,6 +1635,7 @@ export function usePeerMatch(
     roomCode,
     error,
     errorCode,
+    errorDetail,
     opponentInfo,
     opponentCosmetics,
     localDeckInfo,

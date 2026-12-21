@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
@@ -47,16 +48,24 @@ function getRuntimeTurnIceServers(): RTCIceServer[] {
     return [];
   }
 
-  const server: RTCIceServer = { urls: rawUrls };
   const username = (process.env.TURN_USERNAME || process.env.VITE_TURN_USERNAME || '').trim();
   const credential = (process.env.TURN_CREDENTIAL || process.env.VITE_TURN_CREDENTIAL || '').trim();
-  if (username) server.username = username;
-  if (credential) server.credential = credential;
-  return [server];
+
+  // Emit one RTCIceServer per URL so mobile Safari/WebKit and older Android WebViews
+  // do not drop mixed turn:/turns:/?transport=tcp entries inside a single urls array.
+  return rawUrls.map((url) => {
+    const server: RTCIceServer = { urls: url };
+    const lower = url.toLowerCase();
+    const needsAuth = lower.startsWith('turn:') || lower.startsWith('turns:');
+    if (needsAuth && username) server.username = username;
+    if (needsAuth && credential) server.credential = credential;
+    return server;
+  });
 }
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   app.disable('x-powered-by');
   app.set('trust proxy', true);
 
@@ -87,13 +96,16 @@ async function startServer() {
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });
 }

@@ -27,6 +27,47 @@ export interface TurnEnvInput {
   VITE_TURN_CREDENTIAL?: string;
 }
 
+export interface PeerIceConfigResult {
+  config: RTCConfiguration;
+  hasTurn: boolean;
+  turnServerCount: number;
+}
+
+/**
+ * Expands any RTCIceServer with multiple URLs into individual single-URL entries
+ * so mobile Safari/WebKit and older Android WebViews handle mixed turn:/turns:
+ * and ?transport=tcp relays reliably.
+ */
+export function expandIceServerEntries(servers: RTCIceServer[]): RTCIceServer[] {
+  const expanded: RTCIceServer[] = [];
+  for (const entry of servers) {
+    const urls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+    for (const rawUrl of urls) {
+      const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+      if (!url) continue;
+      const item: RTCIceServer = { urls: url };
+      if (entry.username) item.username = entry.username;
+      if (entry.credential) item.credential = entry.credential;
+      expanded.push(item);
+    }
+  }
+  return expanded;
+}
+
+export function countTurnServers(config: RTCConfiguration): number {
+  let count = 0;
+  for (const server of config.iceServers ?? []) {
+    const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+    for (const url of urls) {
+      const lower = String(url).trim().toLowerCase();
+      if (lower.startsWith('turn:') || lower.startsWith('turns:')) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 /**
  * Builds the WebRTC ICE configuration with multiple public STUN servers
  * and optional TURN relay servers supplied via environment variables.
@@ -46,25 +87,29 @@ export function buildPeerIceConfig(env?: TurnEnvInput): RTCConfiguration {
     .map((s) => s.trim())
     .filter(Boolean);
   if (rawUrls.length > 0) {
-    const turnEntry: RTCIceServer = { urls: rawUrls };
     const username = source.VITE_TURN_USERNAME?.trim();
     const credential = source.VITE_TURN_CREDENTIAL?.trim();
-    if (username) turnEntry.username = username;
-    if (credential) turnEntry.credential = credential;
-    iceServers.push(turnEntry);
+    for (const url of rawUrls) {
+      const lower = url.toLowerCase();
+      const needsAuth = lower.startsWith('turn:') || lower.startsWith('turns:');
+      const turnEntry: RTCIceServer = { urls: url };
+      if (needsAuth && username) turnEntry.username = username;
+      if (needsAuth && credential) turnEntry.credential = credential;
+      iceServers.push(turnEntry);
+    }
   }
 
   return {
     iceServers,
-    iceCandidatePoolSize: 4,
+    iceCandidatePoolSize: 0,
   };
 }
 
 const ALLOWED_ICE_URL_PREFIXES = ['turn:', 'turns:', 'stun:', 'stuns:'];
 const TURN_CONFIG_CACHE_TTL_MS = 5 * 60 * 1_000;
-const TURN_CONFIG_FETCH_TIMEOUT_MS = 2_500;
+const TURN_CONFIG_FETCH_TIMEOUT_MS = 5_000;
 
-let cachedRuntimeIceConfig: { config: RTCConfiguration; expiresAt: number } | null = null;
+let cachedRuntimeIceConfig: { result: PeerIceConfigResult; expiresAt: number } | null = null;
 
 export function clearPeerIceConfigCache(): void {
   cachedRuntimeIceConfig = null;
@@ -90,14 +135,17 @@ export function sanitizeRuntimeIceServers(raw: unknown): RTCIceServer[] {
       });
     if (urls.length === 0) continue;
 
-    const clean: RTCIceServer = { urls: urls.length === 1 ? urls[0] : urls };
-    if (typeof obj.username === 'string' && obj.username.trim()) {
-      clean.username = obj.username.trim();
+    const username = typeof obj.username === 'string' ? obj.username.trim() : '';
+    const credential = typeof obj.credential === 'string' ? obj.credential.trim() : '';
+
+    for (const url of urls) {
+      const lower = url.toLowerCase();
+      const needsAuth = lower.startsWith('turn:') || lower.startsWith('turns:');
+      const clean: RTCIceServer = { urls: url };
+      if (needsAuth && username) clean.username = username;
+      if (needsAuth && credential) clean.credential = credential;
+      result.push(clean);
     }
-    if (typeof obj.credential === 'string' && obj.credential.trim()) {
-      clean.credential = obj.credential.trim();
-    }
-    result.push(clean);
   }
   return result;
 }
@@ -106,13 +154,14 @@ export function mergePeerIceConfig(
   baseConfig: RTCConfiguration,
   runtimeServers: RTCIceServer[]
 ): RTCConfiguration {
-  const baseServers = baseConfig.iceServers ?? [];
+  const expandedBase = expandIceServerEntries(baseConfig.iceServers ?? []);
+  const expandedRuntime = expandIceServerEntries(runtimeServers);
   const seen = new Set(
-    baseServers.map((s) => `${JSON.stringify(s.urls)}|${s.username ?? ''}`)
+    expandedBase.map((s) => `${String(s.urls).toLowerCase()}|${s.username ?? ''}`)
   );
-  const merged: RTCIceServer[] = [...baseServers];
-  for (const s of runtimeServers) {
-    const key = `${JSON.stringify(s.urls)}|${s.username ?? ''}`;
+  const merged: RTCIceServer[] = [...expandedBase];
+  for (const s of expandedRuntime) {
+    const key = `${String(s.urls).toLowerCase()}|${s.username ?? ''}`;
     if (!seen.has(key)) {
       seen.add(key);
       merged.push(s);
@@ -121,6 +170,7 @@ export function mergePeerIceConfig(
   return {
     ...baseConfig,
     iceServers: merged,
+    iceCandidatePoolSize: 0,
   };
 }
 
@@ -130,15 +180,21 @@ export function mergePeerIceConfig(
  * the built-in STUN servers and any build-time `VITE_TURN_*` values.
  * Falls back cleanly to `buildPeerIceConfig()` on timeout or static hosting.
  */
-export async function fetchPeerIceConfig(
+export async function fetchPeerIceConfigWithMeta(
   timeoutMs = TURN_CONFIG_FETCH_TIMEOUT_MS
-): Promise<RTCConfiguration> {
+): Promise<PeerIceConfigResult> {
   const baseConfig = buildPeerIceConfig();
-  if (typeof fetch !== 'function') return baseConfig;
+  const baseCount = countTurnServers(baseConfig);
+  const fallback: PeerIceConfigResult = {
+    config: baseConfig,
+    hasTurn: baseCount > 0,
+    turnServerCount: baseCount,
+  };
+  if (typeof fetch !== 'function') return fallback;
 
   const now = Date.now();
   if (cachedRuntimeIceConfig && now < cachedRuntimeIceConfig.expiresAt) {
-    return cachedRuntimeIceConfig.config;
+    return cachedRuntimeIceConfig.result;
   }
 
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -152,26 +208,43 @@ export async function fetchPeerIceConfig(
       cache: 'no-store',
       signal: controller?.signal,
     });
-    if (!res.ok) return baseConfig;
+    if (!res.ok) return fallback;
+    const contentType = res.headers?.get?.('content-type') ?? '';
+    if (contentType && !contentType.toLowerCase().includes('application/json')) {
+      return fallback;
+    }
     const data: unknown = await res.json();
     const runtimeServers = sanitizeRuntimeIceServers(
       (data as { iceServers?: unknown } | null)?.iceServers
     );
     const merged = mergePeerIceConfig(baseConfig, runtimeServers);
+    const turnServerCount = countTurnServers(merged);
+    const result: PeerIceConfigResult = {
+      config: merged,
+      hasTurn: turnServerCount > 0,
+      turnServerCount,
+    };
     if (runtimeServers.length > 0) {
       cachedRuntimeIceConfig = {
-        config: merged,
+        result,
         expiresAt: now + TURN_CONFIG_CACHE_TTL_MS,
       };
     }
-    return merged;
+    return result;
   } catch {
-    return baseConfig;
+    return fallback;
   } finally {
     if (timeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(timeoutId);
     }
   }
+}
+
+export async function fetchPeerIceConfig(
+  timeoutMs = TURN_CONFIG_FETCH_TIMEOUT_MS
+): Promise<RTCConfiguration> {
+  const { config } = await fetchPeerIceConfigWithMeta(timeoutMs);
+  return config;
 }
 
 /**
@@ -238,6 +311,7 @@ export interface FormattedPeerError {
 
 export interface PeerErrorLike {
   type?: string;
+  name?: string;
   message?: string;
 }
 
@@ -251,13 +325,104 @@ const SIGNALING_ONLY_ERROR_TYPES = new Set([
 ]);
 
 /**
- * Returns false for signaling-server errors that should NOT tear down an
- * already-open WebRTC P2P data channel (common when mobile/PWA apps briefly
- * switch apps or drop WebSocket signaling).
+ * Extracts the ICE candidate type (host, srflx, prflx, relay) from an SDP
+ * candidate string, optionally with transport for relay candidates.
  */
-export function isFatalPeerErrorWhileConnected(errorType?: string): boolean {
+export function extractIceCandidateLabel(candidateStr?: string | null): string | null {
+  if (!candidateStr) return null;
+  const typeMatch = candidateStr.match(/\btyp\s+(host|srflx|prflx|relay)\b/i);
+  if (!typeMatch) return null;
+  const typ = typeMatch[1].toLowerCase();
+  if (typ === 'relay') {
+    const protoMatch = candidateStr.match(/^candidate:\S+\s+\d+\s+(udp|tcp)\s+/i);
+    if (protoMatch) {
+      return `relay/${protoMatch[1].toLowerCase()}`;
+    }
+  }
+  return typ;
+}
+
+/**
+ * Identifies non-fatal single-candidate WebRTC errors (such as early candidates
+ * arriving before setRemoteDescription resolves, or unreachable IPv6/mDNS/stale
+ * candidates) that PeerJS 1.5.x erroneously re-emits as fatal 'webrtc' errors.
+ */
+export function isNonFatalWebRtcError(err: PeerErrorLike | string | null | undefined): boolean {
+  if (!err) return false;
+  const rawName = typeof err === 'object' ? (err.name ?? '') : '';
+  const rawMsg = typeof err === 'string' ? err : (err.message ?? '');
+  const combined = `${rawName} ${rawMsg}`.toLowerCase();
+  if (!combined.trim()) return false;
+
+  // SDP offer/answer/description failures are genuinely fatal negotiation errors.
+  if (
+    combined.includes('createoffer') ||
+    combined.includes('createanswer') ||
+    combined.includes('setlocaldescription') ||
+    combined.includes('setremotedescription') ||
+    combined.includes('local offer sdp') ||
+    combined.includes('local answer sdp') ||
+    combined.includes('remote offer sdp') ||
+    combined.includes('remote answer sdp')
+  ) {
+    return false;
+  }
+
+  return (
+    combined.includes('addicecandidate') ||
+    combined.includes('ice candidate') ||
+    combined.includes('error processing ice candidate') ||
+    combined.includes('remote description was null') ||
+    combined.includes('remote description is null') ||
+    combined.includes('remote description is not set') ||
+    combined.includes('unknown ufrag') ||
+    combined.includes('ufrag') ||
+    combined.includes('sdp_mid') ||
+    combined.includes('sdpmid') ||
+    combined.includes('sdpmlineindex') ||
+    combined.includes('cannot set ice candidate')
+  );
+}
+
+export interface IceDiagnosticInput {
+  role: 'host' | 'guest';
+  hasTurn: boolean;
+  iceState?: string;
+  connState?: string;
+  localCandidates: Iterable<string>;
+  remoteCandidates: Iterable<string>;
+  reason?: string;
+}
+
+export function formatIceDiagnosticSummary(info: IceDiagnosticInput): string {
+  const local = Array.from(info.localCandidates);
+  const remote = Array.from(info.remoteCandidates);
+  const parts: string[] = [
+    `TURN:${info.hasTurn ? 'yes' : 'no'}`,
+    `ICE:${info.iceState || 'unknown'}`,
+    `L:${local.length > 0 ? local.join(',') : 'none'}`,
+    `R:${remote.length > 0 ? remote.join(',') : 'none'}`,
+    info.role,
+  ];
+  if (info.reason) {
+    parts.push(info.reason.replace(/\s+/g, ' ').trim().slice(0, 48));
+  }
+  return parts.join(' · ');
+}
+
+/**
+ * Returns false for signaling-server errors and non-fatal ICE candidate errors
+ * that should NOT tear down an already-open WebRTC P2P data channel (common on
+ * mobile/PWA devices when switching apps or handling dual-stack candidates).
+ */
+export function isFatalPeerErrorWhileConnected(
+  errorType?: string,
+  err?: PeerErrorLike | string | null
+): boolean {
   if (!errorType) return false;
-  return !SIGNALING_ONLY_ERROR_TYPES.has(errorType);
+  if (SIGNALING_ONLY_ERROR_TYPES.has(errorType)) return false;
+  if (errorType === 'webrtc' && isNonFatalWebRtcError(err)) return false;
+  return true;
 }
 
 /**

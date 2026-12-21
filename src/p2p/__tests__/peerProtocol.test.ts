@@ -7,9 +7,12 @@ import {
   clearPeerIceConfigCache,
   decodePeerEnvelope,
   encodePeerEnvelope,
+  extractIceCandidateLabel,
+  formatIceDiagnosticSummary,
   formatPeerError,
   formatPeerErrorMessage,
   isFatalPeerErrorWhileConnected,
+  isNonFatalWebRtcError,
   mergePeerIceConfig,
   sanitizeRuntimeIceServers,
 } from '@/src/p2p/peerProtocol';
@@ -85,33 +88,96 @@ describe('peerProtocol', () => {
     expect(decodePeerEnvelope({ __cfJson: '{not json' })).toBeNull();
   });
 
-  it('builds ICE config with multiple STUN servers and optional env TURN relay', () => {
+  it('builds ICE config with multiple STUN servers, individual TURN entries, and mobile-safe pool size', () => {
     const defaultCfg = buildPeerIceConfig({});
     expect((defaultCfg.iceServers ?? []).length).toBeGreaterThanOrEqual(4);
-    expect(defaultCfg.iceCandidatePoolSize).toBe(4);
+    expect(defaultCfg.iceCandidatePoolSize).toBe(0);
 
     const withTurn = buildPeerIceConfig({
       VITE_TURN_URLS: 'turn:relay.example.com:3478, turns:relay.example.com:5349',
       VITE_TURN_USERNAME: 'user1',
       VITE_TURN_CREDENTIAL: 'cred1',
     });
-    const turnServer = (withTurn.iceServers ?? []).find((s) => s.username === 'user1');
-    expect(turnServer).toEqual({
-      urls: ['turn:relay.example.com:3478', 'turns:relay.example.com:5349'],
-      username: 'user1',
-      credential: 'cred1',
-    });
+    const turnServers = (withTurn.iceServers ?? []).filter((s) => s.username === 'user1');
+    expect(turnServers).toEqual([
+      {
+        urls: 'turn:relay.example.com:3478',
+        username: 'user1',
+        credential: 'cred1',
+      },
+      {
+        urls: 'turns:relay.example.com:5349',
+        username: 'user1',
+        credential: 'cred1',
+      },
+    ]);
   });
 
-  it('treats signaling-only errors as non-fatal while P2P DataChannel is open', () => {
+  it('treats signaling-only and non-fatal ICE candidate errors as non-fatal while connected', () => {
     expect(isFatalPeerErrorWhileConnected('network')).toBe(false);
     expect(isFatalPeerErrorWhileConnected('socket-error')).toBe(false);
     expect(isFatalPeerErrorWhileConnected('socket-closed')).toBe(false);
     expect(isFatalPeerErrorWhileConnected('server-error')).toBe(false);
     expect(isFatalPeerErrorWhileConnected('disconnected')).toBe(false);
     expect(isFatalPeerErrorWhileConnected('unavailable-id')).toBe(false);
+    expect(
+      isFatalPeerErrorWhileConnected('webrtc', {
+        name: 'OperationError',
+        message: "Failed to execute 'addIceCandidate' on 'RTCPeerConnection': Error processing ICE candidate",
+      })
+    ).toBe(false);
     expect(isFatalPeerErrorWhileConnected('webrtc')).toBe(true);
+    expect(
+      isFatalPeerErrorWhileConnected('webrtc', {
+        name: 'OperationError',
+        message: 'Failed to setRemoteDescription: invalid SDP',
+      })
+    ).toBe(true);
     expect(isFatalPeerErrorWhileConnected('peer-unavailable')).toBe(true);
+  });
+
+  it('classifies non-fatal candidate errors separately from fatal SDP errors', () => {
+    expect(
+      isNonFatalWebRtcError({
+        name: 'InvalidStateError',
+        message: 'The remote description was null',
+      })
+    ).toBe(true);
+    expect(
+      isNonFatalWebRtcError({
+        name: 'OperationError',
+        message: 'Error processing ICE candidate (unknown ufrag)',
+      })
+    ).toBe(true);
+    expect(isNonFatalWebRtcError({ message: 'Failed to execute addIceCandidate' })).toBe(true);
+    expect(
+      isNonFatalWebRtcError({ message: 'Failed to setRemoteDescription: wrong state' })
+    ).toBe(false);
+    expect(isNonFatalWebRtcError({ message: 'createOffer failed' })).toBe(false);
+    expect(isNonFatalWebRtcError(null)).toBe(false);
+  });
+
+  it('extracts ICE candidate labels and formats compact diagnostics', () => {
+    expect(
+      extractIceCandidateLabel('candidate:1 1 udp 2122260223 192.168.1.2 50000 typ host')
+    ).toBe('host');
+    expect(
+      extractIceCandidateLabel('candidate:2 1 udp 1686052607 203.0.113.1 50001 typ srflx raddr 0.0.0.0')
+    ).toBe('srflx');
+    expect(
+      extractIceCandidateLabel('candidate:3 1 tcp 41820159 198.51.100.1 443 typ relay raddr 203.0.113.1')
+    ).toBe('relay/tcp');
+    expect(extractIceCandidateLabel('')).toBeNull();
+
+    const summary = formatIceDiagnosticSummary({
+      role: 'guest',
+      hasTurn: true,
+      iceState: 'failed',
+      localCandidates: ['host', 'relay/tcp'],
+      remoteCandidates: ['host'],
+      reason: 'unknown ufrag',
+    });
+    expect(summary).toBe('TURN:yes · ICE:failed · L:host,relay/tcp · R:host · guest · unknown ufrag');
   });
 
   it('formats PeerJS errors into clear actionable messages with diagnostic error codes', () => {
@@ -154,10 +220,12 @@ describe('peerProtocol', () => {
     ]);
     expect(cleaned).toEqual([
       {
-        urls: [
-          'turn:standard.relay.metered.ca:80',
-          'turns:standard.relay.metered.ca:443?transport=tcp',
-        ],
+        urls: 'turn:standard.relay.metered.ca:80',
+        username: 'relay-user',
+        credential: 'relay-pass',
+      },
+      {
+        urls: 'turns:standard.relay.metered.ca:443?transport=tcp',
         username: 'relay-user',
         credential: 'relay-pass',
       },
@@ -166,7 +234,8 @@ describe('peerProtocol', () => {
     const base = buildPeerIceConfig({});
     const mergedOnce = mergePeerIceConfig(base, cleaned);
     const mergedTwice = mergePeerIceConfig(mergedOnce, cleaned);
-    expect(mergedOnce.iceServers!.length).toBe(base.iceServers!.length + 1);
+    expect(mergedOnce.iceServers!.length).toBe(base.iceServers!.length + 2);
     expect(mergedTwice.iceServers!.length).toBe(mergedOnce.iceServers!.length);
+    expect(mergedOnce.iceCandidatePoolSize).toBe(0);
   });
 });

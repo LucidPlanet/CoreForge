@@ -383,8 +383,15 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                       {peer.error ?? 'The peer-to-peer connection ended.'}
                     </p>
                     {(peer.errorCode || peer.status === 'disconnected') && (
-                      <p className="mt-1.5 font-mono text-[10px] font-semibold tracking-wider text-rose-200/75 uppercase">
-                        Error Code: {peer.errorCode ?? 'P2P-CLOSE'}
+                      <p className="mt-1.5 font-mono text-[10px] font-semibold tracking-wider text-rose-200/75 break-words">
+                        <span className="uppercase">
+                          Error Code: {peer.errorCode ?? 'P2P-CLOSE'}
+                        </span>
+                        {peer.errorDetail ? (
+                          <span className="ml-2 font-normal tracking-normal text-rose-200/65">
+                            ({peer.errorDetail})
+                          </span>
+                        ) : null}
                       </p>
                     )}
                   </div>
