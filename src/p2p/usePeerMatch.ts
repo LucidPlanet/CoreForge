@@ -28,10 +28,11 @@ import {
   PEER_HELLO_RETRY_MS,
   PEER_ICE_DISCONNECT_GRACE_MS,
   PEER_SIGNALING_TIMEOUT_MS,
+  PeerErrorCode,
   buildPeerIceConfig,
   decodePeerEnvelope,
   encodePeerEnvelope,
-  formatPeerErrorMessage,
+  formatPeerError,
   isFatalPeerErrorWhileConnected,
 } from '@/src/p2p/peerProtocol';
 import {
@@ -132,6 +133,7 @@ export function usePeerMatch(
   const [status, setStatus] = useState<PeerLobbyStatus>('idle');
   const [roomCode, setRoomCode] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<PeerErrorCode | null>(null);
   const [opponentInfo, setOpponentInfo] = useState<PeerLobbyInfo | null>(null);
   const [opponentCosmetics, setOpponentCosmetics] =
     useState<CardCosmeticsSnapshot>(EMPTY_CARD_COSMETICS);
@@ -187,6 +189,7 @@ export function usePeerMatch(
   const reconnectAttemptsRef = useRef<number>(0);
   const hostIdRetriesRef = useRef<number>(0);
   const lobbyConfirmedRef = useRef<boolean>(false);
+  const dataChannelOpenedRef = useRef<boolean>(false);
 
   roleRef.current = role;
   statusRef.current = status;
@@ -224,6 +227,7 @@ export function usePeerMatch(
     clearAllTimers();
     reconnectAttemptsRef.current = 0;
     lobbyConfirmedRef.current = false;
+    dataChannelOpenedRef.current = false;
     const prevConn = connRef.current;
     const prevPeer = peerRef.current;
     connRef.current = null;
@@ -271,7 +275,7 @@ export function usePeerMatch(
       ) {
         return;
       }
-      if (reconnectAttemptsRef.current >= MAX_SIGNALING_RECONNECT_ATTEMPTS) return;
+      reconnectAttemptsRef.current = 0;
       clearTimer(reconnectTimerRef);
       try {
         peer.reconnect();
@@ -288,9 +292,11 @@ export function usePeerMatch(
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', attemptSignalingRecovery);
+    window.addEventListener('pageshow', attemptSignalingRecovery);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', attemptSignalingRecovery);
+      window.removeEventListener('pageshow', attemptSignalingRecovery);
     };
   }, []);
 
@@ -428,10 +434,11 @@ export function usePeerMatch(
     [applyAndRecordHostAction, finalizeHostReplayIfNeeded]
   );
 
-  // Notify peer if the browser tab is closed/refreshed mid-match
+  // Notify peer if the browser tab/app is closed or refreshed mid-match
+  // (includes pagehide for iOS Safari / standalone PWAs where beforeunload may not fire)
   useEffect(() => {
     if (status !== 'in_match' || !matchState || matchState.winnerId) return;
-    const handleBeforeUnload = () => {
+    const notifyLeave = () => {
       const conn = connRef.current;
       if (!conn || !conn.open) return;
       try {
@@ -451,8 +458,17 @@ export function usePeerMatch(
         // ignore during unload
       }
     };
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) {
+        notifyLeave();
+      }
+    };
+    window.addEventListener('beforeunload', notifyLeave);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('beforeunload', notifyLeave);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
   }, [status, matchState]);
 
   // Update room timer preference before/during lobby (Host only)
@@ -622,9 +638,14 @@ export function usePeerMatch(
     }
     if (reconnectAttemptsRef.current >= MAX_SIGNALING_RECONNECT_ATTEMPTS) {
       if (!connRef.current?.open && statusRef.current !== 'in_match') {
-        setError(
-          formatPeerErrorMessage({ type: 'network' }, roleRef.current === 'guest' ? 'guest' : 'host')
+        const formatted = formatPeerError(
+          { type: 'network' },
+          roleRef.current === 'guest' ? 'guest' : 'host',
+          undefined,
+          'P2P-SIG-REC'
         );
+        setErrorCode(formatted.code);
+        setError(formatted.message);
         setStatus('error');
       }
       return;
@@ -650,6 +671,7 @@ export function usePeerMatch(
       const previousConn = connRef.current;
       connRef.current = conn;
       lobbyConfirmedRef.current = false;
+      dataChannelOpenedRef.current = false;
       clearTimer(iceDisconnectTimerRef);
       if (helloRetryIntervalRef.current !== null) {
         window.clearInterval(helloRetryIntervalRef.current);
@@ -675,7 +697,7 @@ export function usePeerMatch(
         });
       };
 
-      const failConnection = (message: string) => {
+      const failConnection = (message: string, code: PeerErrorCode) => {
         if (connRef.current !== conn || leavingIntentionallyRef.current) return;
         clearTimer(connectTimeoutRef);
         clearTimer(iceDisconnectTimerRef);
@@ -693,6 +715,7 @@ export function usePeerMatch(
           // ignore
         }
         connRef.current = null;
+        setErrorCode(code);
         setError(message);
         setStatus('error');
       };
@@ -709,9 +732,8 @@ export function usePeerMatch(
             return;
           }
           if (iceState === 'failed' || connState === 'failed') {
-            failConnection(
-              'Direct peer-to-peer connection failed. One of your networks (strict Wi-Fi, VPN, or cellular NAT) may be blocking WebRTC.'
-            );
+            const formatted = formatPeerError({ type: 'webrtc' }, currentRole, undefined, 'P2P-ICE-FAIL');
+            failConnection(formatted.message, formatted.code);
             return;
           }
           if (
@@ -732,8 +754,15 @@ export function usePeerMatch(
                 if (statusRef.current === 'in_match') {
                   awardForfeitToLocal('disconnected from the room');
                 } else {
+                  const formatted = formatPeerError(
+                    null,
+                    currentRole,
+                    undefined,
+                    liveIce === 'failed' || liveConn === 'failed' ? 'P2P-ICE-FAIL' : 'P2P-ICE-DROP'
+                  );
                   setStatus((prev) => (prev === 'idle' ? 'idle' : 'disconnected'));
-                  setError('Peer-to-peer connection was lost. Please try again.');
+                  setErrorCode(formatted.code);
+                  setError(formatted.message);
                 }
               }
             }, PEER_ICE_DISCONNECT_GRACE_MS);
@@ -747,7 +776,9 @@ export function usePeerMatch(
 
       conn.on('open', () => {
         if (connRef.current !== conn || leavingIntentionallyRef.current) return;
+        dataChannelOpenedRef.current = true;
         clearTimer(iceDisconnectTimerRef);
+        setErrorCode(null);
         setError(null);
         if (currentRole === 'guest') {
           sendHello();
@@ -904,7 +935,7 @@ export function usePeerMatch(
               awardForfeitToLocal('left the room');
             }
           } else if (msg.type === 'ERROR') {
-            failConnection(msg.message);
+            failConnection(msg.message, 'P2P-HOST-ERR');
           }
         }
       });
@@ -929,14 +960,19 @@ export function usePeerMatch(
           setStatus('waiting_for_guest');
           return;
         }
+        setErrorCode('P2P-CLOSE');
         setStatus((prev) => (prev === 'idle' ? 'idle' : 'disconnected'));
       });
 
-      conn.on('error', () => {
+      conn.on('error', (err) => {
         if (connRef.current !== conn || leavingIntentionallyRef.current) return;
-        failConnection(
-          formatPeerErrorMessage({ type: 'webrtc' }, currentRole)
+        const formatted = formatPeerError(
+          err as { type?: string; message?: string },
+          currentRole,
+          undefined,
+          'P2P-DC-ERR'
         );
+        failConnection(formatted.message, formatted.code);
       });
     },
     [applyAndRecordHostAction, syncHostStateToBoth, awardForfeitToLocal]
@@ -963,9 +999,9 @@ export function usePeerMatch(
         if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
         if (statusRef.current === 'creating') {
           cleanupPeer();
-          setError(
-            formatPeerErrorMessage({ type: 'network' }, 'host')
-          );
+          const formatted = formatPeerError({ type: 'network' }, 'host', code, 'P2P-SIG-TO');
+          setErrorCode(formatted.code);
+          setError(formatted.message);
           setStatus('error');
         }
       }, PEER_SIGNALING_TIMEOUT_MS);
@@ -1022,7 +1058,9 @@ export function usePeerMatch(
 
         clearTimer(signalingTimeoutRef);
         cleanupPeer();
-        setError(formatPeerErrorMessage(err as { type?: string; message?: string }, 'host', code));
+        const formatted = formatPeerError(err as { type?: string; message?: string }, 'host', code);
+        setErrorCode(formatted.code);
+        setError(formatted.message);
         setStatus('error');
       });
     },
@@ -1033,6 +1071,7 @@ export function usePeerMatch(
     (hostName: string, hostDeck: Deck, initialTimerSeconds?: number | null) => {
       const check = validateDeck(hostDeck);
       if (!check.isValid) {
+        setErrorCode('P2P-DECK');
         setError('Please select a legal 30-card deck before hosting.');
         return;
       }
@@ -1058,6 +1097,7 @@ export function usePeerMatch(
       setOpponentCosmetics(EMPTY_CARD_COSMETICS);
       leavingIntentionallyRef.current = false;
       setRole('host');
+      setErrorCode(null);
       setError(null);
       setOpponentInfo(null);
       setMatchState(null);
@@ -1074,11 +1114,13 @@ export function usePeerMatch(
     (rawCode: string, guestName: string, guestDeck: Deck) => {
       const check = validateDeck(guestDeck);
       if (!check.isValid) {
+        setErrorCode('P2P-DECK');
         setError('Please select a legal 30-card deck before joining.');
         return;
       }
       const code = normalizeRoomCode(rawCode);
       if (code.length < 4) {
+        setErrorCode('P2P-CODE');
         setError('Enter the room code shared by the host.');
         return;
       }
@@ -1097,6 +1139,7 @@ export function usePeerMatch(
       setRole('guest');
       setRoomCode(code);
       setStatus('connecting');
+      setErrorCode(null);
       setError(null);
       setOpponentInfo(null);
       setMatchState(null);
@@ -1119,7 +1162,9 @@ export function usePeerMatch(
         if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
         if (statusRef.current === 'connecting' && !connRef.current) {
           cleanupPeer();
-          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          const formatted = formatPeerError({ type: 'network' }, 'guest', code, 'P2P-SIG-TO');
+          setErrorCode(formatted.code);
+          setError(formatted.message);
           setStatus('error');
         }
       }, PEER_SIGNALING_TIMEOUT_MS);
@@ -1130,7 +1175,9 @@ export function usePeerMatch(
         reconnectAttemptsRef.current = 0;
 
         if (peer.disconnected || peer.destroyed) {
-          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          const formatted = formatPeerError({ type: 'network' }, 'guest', code);
+          setErrorCode(formatted.code);
+          setError(formatted.message);
           setStatus('error');
           return;
         }
@@ -1140,7 +1187,9 @@ export function usePeerMatch(
           serialization: 'binary',
         });
         if (!conn) {
-          setError(formatPeerErrorMessage({ type: 'network' }, 'guest', code));
+          const formatted = formatPeerError({ type: 'network' }, 'guest', code);
+          setErrorCode(formatted.code);
+          setError(formatted.message);
           setStatus('error');
           return;
         }
@@ -1152,10 +1201,13 @@ export function usePeerMatch(
           connectTimeoutRef.current = null;
           if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
           if (!lobbyConfirmedRef.current && statusRef.current === 'connecting') {
+            const timeoutCode: PeerErrorCode = dataChannelOpenedRef.current
+              ? 'P2P-HS-TO'
+              : 'P2P-CONNECT-TO';
             cleanupPeer();
-            setError(
-              `Timed out connecting to room ${code}. Ask the host to keep the room open, confirm the code, or try disabling VPN / switching between Wi-Fi and mobile data.`
-            );
+            const formatted = formatPeerError(null, 'guest', code, timeoutCode);
+            setErrorCode(formatted.code);
+            setError(formatted.message);
             setStatus('error');
           }
         }, PEER_CONNECT_TIMEOUT_MS);
@@ -1178,7 +1230,9 @@ export function usePeerMatch(
         clearTimer(signalingTimeoutRef);
         clearTimer(connectTimeoutRef);
         cleanupPeer();
-        setError(formatPeerErrorMessage(err as { type?: string; message?: string }, 'guest', code));
+        const formatted = formatPeerError(err as { type?: string; message?: string }, 'guest', code);
+        setErrorCode(formatted.code);
+        setError(formatted.message);
         setStatus('error');
       });
     },
@@ -1339,6 +1393,7 @@ export function usePeerMatch(
     setRole(null);
     setStatus('idle');
     setRoomCode('');
+    setErrorCode(null);
     setError(null);
     setOpponentInfo(null);
     setOpponentCosmetics(EMPTY_CARD_COSMETICS);
@@ -1357,6 +1412,7 @@ export function usePeerMatch(
     status,
     roomCode,
     error,
+    errorCode,
     opponentInfo,
     opponentCosmetics,
     localDeckInfo,

@@ -6,6 +6,7 @@ import {
   buildPeerIceConfig,
   decodePeerEnvelope,
   encodePeerEnvelope,
+  formatPeerError,
   formatPeerErrorMessage,
   isFatalPeerErrorWhileConnected,
 } from '@/src/p2p/peerProtocol';
@@ -110,7 +111,21 @@ describe('peerProtocol', () => {
     expect(isFatalPeerErrorWhileConnected('peer-unavailable')).toBe(true);
   });
 
-  it('formats PeerJS errors into clear actionable messages', () => {
+  it('formats PeerJS errors into clear actionable messages with diagnostic error codes', () => {
+    expect(
+      formatPeerError({ type: 'peer-unavailable', message: 'Could not connect to peer X' }, 'guest', 'ABC123')
+    ).toMatchObject({ code: 'P2P-ROOM' });
+    expect(formatPeerError({ type: 'network' }, 'host')).toMatchObject({ code: 'P2P-SIG' });
+    expect(formatPeerError({ type: 'webrtc' }, 'guest')).toMatchObject({ code: 'P2P-ICE-FAIL' });
+    expect(formatPeerError({ type: 'unavailable-id' }, 'host')).toMatchObject({ code: 'P2P-ID' });
+    expect(formatPeerError({ type: 'browser-incompatible' }, 'guest')).toMatchObject({ code: 'P2P-BROWSER' });
+    expect(formatPeerError({ type: 'ssl-unavailable' }, 'host')).toMatchObject({ code: 'P2P-SSL' });
+    expect(formatPeerError(null, 'host', undefined, 'P2P-SIG-TO')).toMatchObject({ code: 'P2P-SIG-TO' });
+    expect(formatPeerError(null, 'guest', 'ABC123', 'P2P-CONNECT-TO')).toMatchObject({ code: 'P2P-CONNECT-TO' });
+    expect(formatPeerError(null, 'guest', 'ABC123', 'P2P-HS-TO')).toMatchObject({ code: 'P2P-HS-TO' });
+    expect(formatPeerError(null, 'guest', undefined, 'P2P-ICE-DROP')).toMatchObject({ code: 'P2P-ICE-DROP' });
+    expect(formatPeerError({ type: 'connection-closed' }, 'guest')).toMatchObject({ code: 'P2P-CLOSE' });
+    expect(formatPeerError({ type: 'mystery' }, 'guest', undefined, 'P2P-DC-ERR')).toMatchObject({ code: 'P2P-DC-ERR' });
     expect(
       formatPeerErrorMessage({ type: 'peer-unavailable', message: 'Could not connect to peer X' }, 'guest', 'ABC123')
     ).toContain('ABC123');

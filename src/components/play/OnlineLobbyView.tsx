@@ -133,14 +133,37 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
     peer.status === 'connected_lobby';
 
   const copyText = async (text: string, type: 'code' | 'link') => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {
+      // Fall back to execCommand for restricted mobile WebViews / standalone PWAs
+    }
+    if (!copied) {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.select();
+        textarea.setSelectionRange(0, text.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        // Clipboard unavailable
+      }
+    }
+    if (copied) {
       setCopiedType(type);
       window.setTimeout(() => {
         setCopiedType((prev) => (prev === type ? null : prev));
       }, 2000);
-    } catch {
-      // Clipboard blocked in restricted context
     }
   };
 
@@ -359,6 +382,11 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                     <p className="mt-0.5 text-rose-200/85">
                       {peer.error ?? 'The peer-to-peer connection ended.'}
                     </p>
+                    {(peer.errorCode || peer.status === 'disconnected') && (
+                      <p className="mt-1.5 font-mono text-[10px] font-semibold tracking-wider text-rose-200/75 uppercase">
+                        Error Code: {peer.errorCode ?? 'P2P-CLOSE'}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <button
@@ -660,9 +688,21 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                     <div className="mt-4 flex flex-col gap-3 sm:flex-row">
                       <input
                         type="text"
+                        inputMode="text"
+                        autoCapitalize="characters"
+                        autoCorrect="off"
+                        autoComplete="off"
+                        spellCheck={false}
+                        enterKeyHint="go"
                         value={joinCodeInput}
                         maxLength={10}
                         onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && selectedDeck && joinCodeInput.length >= 4) {
+                            e.preventDefault();
+                            handleJoinRoomClick();
+                          }
+                        }}
                         placeholder="E.G. 7K4P2M"
                         className="flex-1 rounded-lg border border-[#1d4862] bg-[#072030] px-4 py-2.5 font-mono text-base font-bold tracking-[0.2em] text-white uppercase placeholder:font-sans placeholder:text-xs placeholder:tracking-normal placeholder:text-sky-200/40 focus:border-sky-400 focus:outline-none"
                       />
