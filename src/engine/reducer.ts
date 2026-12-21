@@ -1564,7 +1564,7 @@ function resolveEffectByCardId(
             ...player,
             board: player.board.map((c) =>
               c.instanceId === blueMarvelId
-                ? { ...c, tempDefenseMod: c.tempDefenseMod + atkPower }
+                ? { ...c, permanentDefenseMod: (c.permanentDefenseMod ?? 0) + atkPower }
                 : c
             ),
           },

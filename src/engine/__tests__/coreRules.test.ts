@@ -3363,4 +3363,94 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(afterApoc.pendingInteraction?.kind).toBe('CHOOSE_SACRIFICE_FOR_APOCALYPSE');
     expect(afterApoc.pendingInteraction?.sourceInstanceId).toBe(apoc.character.instanceId);
   });
+
+  it('072 Blue Might permanently grants Defense equal to the attacker power across turns', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 123,
+      startingPlayerId: 'player1',
+    });
+    const bm = createBoardCharacterFromCard(base, '065', 'player2', 'player2'); // Blue Marvel (2/5)
+    const atk = createBoardCharacterFromCard(bm.state, '067', 'player1', 'player1'); // Apocalypse (5/4)
+    const state: GameState = {
+      ...atk.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      pendingAttack: [
+        {
+          attackerInstanceId: atk.character.instanceId,
+          blockerInstanceIds: [bm.character.instanceId],
+        },
+      ],
+      players: {
+        ...atk.state.players,
+        player1: {
+          ...atk.state.players.player1,
+          board: [atk.character],
+        },
+        player2: {
+          ...atk.state.players.player2,
+          coreEnergy: 4,
+          board: [bm.character],
+          setRow: [
+            {
+              instanceId: 'set_blue_might',
+              cardId: '072',
+              ownerId: 'player2',
+              turnSet: 2,
+            },
+          ],
+        },
+      },
+      responseWindow: {
+        id: 'rw_blue_might',
+        openedByAction: {
+          id: 'stk_attack',
+          kind: 'DECLARE_ATTACK',
+          sourcePlayerId: 'player1',
+          resolved: false,
+        },
+        priorityPlayerId: 'player2',
+        consecutivePasses: 0,
+        stack: [],
+      },
+    };
+
+    const played = applyAction(state, {
+      type: 'ACTIVATE_REACTION',
+      playerId: 'player2',
+      instanceId: 'set_blue_might',
+      targetIds: [bm.character.instanceId, atk.character.instanceId],
+    });
+    const resolved = applyAction(played, { type: 'PASS_PRIORITY', playerId: 'player1' });
+
+    const bmAfterResolve = resolved.players.player2.board.find(
+      (c) => c.instanceId === bm.character.instanceId
+    )!;
+    expect(bmAfterResolve.permanentDefenseMod).toBe(5);
+    expect(bmAfterResolve.tempDefenseMod).toBe(0);
+    expect(getEffectiveDefense(resolved, bmAfterResolve)).toBe(10);
+
+    // Advance through END into player2's next turn and confirm defense buff persists
+    const endState: GameState = {
+      ...resolved,
+      phase: 'END',
+      pendingAttack: [],
+      responseWindow: null,
+      players: {
+        ...resolved.players,
+        player1: {
+          ...resolved.players.player1,
+          hand: [],
+        },
+      },
+    };
+    const nextTurn = applyAction(endState, { type: 'ADVANCE_PHASE', playerId: 'player1' });
+    const bmNextTurn = nextTurn.players.player2.board.find(
+      (c) => c.instanceId === bm.character.instanceId
+    )!;
+    expect(bmNextTurn.permanentDefenseMod).toBe(5);
+    expect(getEffectiveDefense(nextTurn, bmNextTurn)).toBe(10);
+    expect(getCardById('072')?.effects[0].duration).toBe('PERMANENT');
+  });
 });

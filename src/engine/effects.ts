@@ -165,7 +165,7 @@ export function getEffectiveDefense(state: GameState, char: BoardCharacter): num
   if (!card) return 0;
 
   let defense = char.copiedDefense ?? card.defense ?? 0;
-  defense += char.tempDefenseMod + (char.nextTurnDefenseMod ?? 0);
+  defense += (char.permanentDefenseMod ?? 0) + char.tempDefenseMod + (char.nextTurnDefenseMod ?? 0);
 
   const controller = state.players[char.controllerId];
 
@@ -869,6 +869,7 @@ export function createBoardCharacterFromCard(
     tempPowerMod: 0,
     tempDefenseMod: 0,
     permanentPowerMod: 0,
+    permanentDefenseMod: 0,
     unblockableThisTurn: false,
     battleOnlyDamage: false,
     usedOnceWhileInPlayAbilities: [],

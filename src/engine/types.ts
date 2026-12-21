@@ -199,6 +199,7 @@ export interface BoardCharacter {
   tempPowerMod: number;
   tempDefenseMod: number;
   permanentPowerMod: number;
+  permanentDefenseMod?: number;
   nextTurnPowerMod?: number;
   nextTurnDefenseMod?: number;
   nextTurnBuffOwnerId?: PlayerId;

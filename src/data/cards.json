@@ -2037,7 +2037,7 @@
         "action": "MODIFY_STATS",
         "target": "SELF_BLUE_MARVEL",
         "value": "+0/+ATTACKER_POWER",
-        "duration": "THIS_TURN"
+        "duration": "PERMANENT"
       }
     ],
     "deckBuildable": true
