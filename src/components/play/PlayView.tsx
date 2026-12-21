@@ -100,7 +100,11 @@ import {
   SetCard,
   TurnPhase,
 } from '@/src/engine/types';
-import { DEFAULT_TURN_TIMER_SECONDS, usePeerMatch } from '@/src/p2p/usePeerMatch';
+import {
+  DEFAULT_TURN_TIMER_SECONDS,
+  PeerChoosingSignal,
+  usePeerMatch,
+} from '@/src/p2p/usePeerMatch';
 import {
   CardCosmeticsSnapshot,
   EMPTY_CARD_COSMETICS,
@@ -149,6 +153,13 @@ interface TargetingPrompt {
   title: string;
   validIds: string[];
   onPick: (instanceOrCardId: string) => void;
+  source?: {
+    kind: 'tap' | 'snap' | 'play';
+    cardId: CardId;
+    instanceId?: string;
+    setInstanceId?: string;
+    slotIndex?: number;
+  };
 }
 
 const PHASE_STEPS: { id: TurnPhase; label: string }[] = [
@@ -252,6 +263,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const touchDragCleanupRef = useRef<(() => void) | null>(null);
   const suppressHandClickRef = useRef<boolean>(false);
   const suppressClickTimerRef = useRef<number | null>(null);
+  const lastSentChoosingSigRef = useRef<string>('null');
   const peekActiveRef = useRef<boolean>(false);
   const touchDragContextRef = useRef<{
     viewerId: PlayerId;
@@ -1388,6 +1400,76 @@ export const PlayView: React.FC<PlayViewProps> = ({
     [applyAndRecordCpuAction, isOnlineMatch, peer]
   );
 
+  // Sync ephemeral local target/modal choosing state to online opponent ("Thinking..." + public tap/snap glow).
+  // Never leaks uncommitted hand Action cards or face-down Set cards, and never writes to match logs.
+  const sendPeerChoosingState = peer.sendChoosingState;
+  useEffect(() => {
+    if (!isOnlineMatch) {
+      lastSentChoosingSigRef.current = 'null';
+      return;
+    }
+
+    let signal: PeerChoosingSignal | null = null;
+    if (gameState && !gameState.winnerId) {
+      if (targeting?.source) {
+        if (
+          (targeting.source.kind === 'tap' || targeting.source.kind === 'snap') &&
+          targeting.source.instanceId
+        ) {
+          signal = {
+            playerId: viewerId,
+            kind: targeting.source.kind,
+            sourceInstanceId: targeting.source.instanceId,
+            cardId: targeting.source.cardId,
+          };
+        } else if (targeting.source.kind === 'tap' || targeting.source.kind === 'snap') {
+          signal = {
+            playerId: viewerId,
+            kind: targeting.source.kind,
+            cardId: targeting.source.cardId,
+          };
+        } else {
+          signal = {
+            playerId: viewerId,
+            kind: 'play',
+            hiddenIdentity: true,
+          };
+        }
+      } else if (cardModalRequest) {
+        if (
+          'instanceId' in cardModalRequest &&
+          cardModalRequest.instanceId &&
+          'abilityId' in cardModalRequest &&
+          cardModalRequest.abilityId
+        ) {
+          const ch = gameState.players[viewerId].board.find(
+            (c) => c.instanceId === cardModalRequest.instanceId
+          );
+          const eff = ch
+            ? getActiveEffects(gameState, ch).find((e) => e.id === cardModalRequest.abilityId)
+            : undefined;
+          signal = {
+            playerId: viewerId,
+            kind: eff?.trigger === 'SNAP' ? 'snap' : 'tap',
+            sourceInstanceId: cardModalRequest.instanceId,
+            cardId: cardModalRequest.card.id,
+          };
+        } else {
+          signal = {
+            playerId: viewerId,
+            kind: 'play',
+            hiddenIdentity: true,
+          };
+        }
+      }
+    }
+
+    const sig = signal ? JSON.stringify(signal) : 'null';
+    if (sig === lastSentChoosingSigRef.current) return;
+    lastSentChoosingSigRef.current = sig;
+    sendPeerChoosingState(signal);
+  }, [isOnlineMatch, gameState, viewerId, targeting, cardModalRequest, sendPeerChoosingState]);
+
   // CPU 1:30 Turn Timer reset on each new turn / toggle
   useEffect(() => {
     if (isOnlineMatch || !cpuGameState || cpuGameState.winnerId) {
@@ -1729,10 +1811,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: 'Black Flash (1/2): Select your Strong character',
         validIds: strongAllies,
+        source: { kind: 'play', cardId: '046', setInstanceId, slotIndex },
         onPick: (allyId) => {
           setTargeting({
             title: 'Black Flash (2/2): Select opponent character to damage',
             validIds: legalOpp,
+            source: { kind: 'play', cardId: '046', setInstanceId, slotIndex },
             onPick: (oppCharId) => {
               setTargeting(null);
               const chosenSlot = pendingActionSlotRef.current;
@@ -1837,6 +1921,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: single.title,
         validIds: single.ids,
+        source: { kind: 'play', cardId: card.id, setInstanceId, slotIndex },
         onPick: (targetId) => {
           setTargeting(null);
           const chosenSlot = pendingActionSlotRef.current;
@@ -1886,6 +1971,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: `${getCardById(setCard.cardId)?.name}: Select attacking opponent character`,
         validIds: attackerIds,
+        source: {
+          kind: 'play',
+          cardId: setCard.cardId,
+          setInstanceId: setCard.instanceId,
+          slotIndex: setCard.slotIndex,
+        },
         onPick: (id) => {
           setTargeting(null);
           dispatch({
@@ -1907,6 +1998,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: 'Body Guard: Select Tough character to allow blocking',
         validIds: toughIds,
+        source: {
+          kind: 'play',
+          cardId: setCard.cardId,
+          setInstanceId: setCard.instanceId,
+          slotIndex: setCard.slotIndex,
+        },
         onPick: (id) => {
           setTargeting(null);
           dispatch({
@@ -2006,6 +2103,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: 'Aura Share: Select another ally (+2 Defense)',
         validIds: others,
+        source: {
+          kind: eff.trigger === 'SNAP' ? 'snap' : 'tap',
+          cardId: char.cardId,
+          instanceId: char.instanceId,
+        },
         onPick: (tid) => {
           setTargeting(null);
           dispatch({
@@ -2025,6 +2127,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: `${eff.name ?? card.name}: Select an ally to protect`,
         validIds: allyTargets,
+        source: {
+          kind: eff.trigger === 'SNAP' ? 'snap' : 'tap',
+          cardId: char.cardId,
+          instanceId: char.instanceId,
+        },
         onPick: (tid) => {
           setTargeting(null);
           dispatch({
@@ -2067,6 +2174,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             ? `${eff.name ?? card.name}: Select an opponent character (3+ Power)`
             : `${eff.name ?? card.name}: Select an opponent character`,
         validIds: validOppTargets,
+        source: {
+          kind: eff.trigger === 'SNAP' ? 'snap' : 'tap',
+          cardId: char.cardId,
+          instanceId: char.instanceId,
+        },
         onPick: (tid) => {
           setTargeting(null);
           dispatch({
@@ -2090,6 +2202,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setTargeting({
         title: `${eff.name ?? card.name}: Select an attacking character`,
         validIds: atkIds,
+        source: {
+          kind: eff.trigger === 'SNAP' ? 'snap' : 'tap',
+          cardId: char.cardId,
+          instanceId: char.instanceId,
+        },
         onPick: (tid) => {
           setTargeting(null);
           dispatch({
@@ -2220,8 +2337,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       <>
         {/* Mode Bar */}
         <div className="border-b border-[#14394f] bg-[#061c2a]">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-            <div className="inline-flex rounded-xl border border-[#14394f] bg-[#041520] p-1">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:gap-4 sm:px-6">
+            <div className="inline-flex min-w-0 rounded-xl border border-[#14394f] bg-[#041520] p-1">
               <button
                 type="button"
                 onClick={() => {
@@ -2230,36 +2347,37 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   }
                   onChangePlayMode('cpu');
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 py-2 sm:px-4 text-xs font-bold transition-colors whitespace-nowrap ${
                   playMode === 'cpu'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-sky-200/80 hover:text-white'
                 }`}
               >
-                <Cpu className="h-3.5 w-3.5" />
+                <Cpu className="h-3.5 w-3.5 shrink-0" />
                 Play vs. CPU
               </button>
               <button
                 type="button"
                 onClick={() => onChangePlayMode('online')}
-                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 py-2 sm:px-4 text-xs font-bold transition-colors whitespace-nowrap ${
                   playMode === 'online'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-sky-200/80 hover:text-white'
                 }`}
               >
-                <Globe className="h-3.5 w-3.5" />
-                Play Online (P2P)
+                <Globe className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">Play Online</span>
+                <span className="hidden sm:inline">Play Online (P2P)</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setReplayImportOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
               >
-                <Upload className="h-3.5 w-3.5 text-sky-400" />
+                <Upload className="h-3.5 w-3.5 text-sky-400 shrink-0" />
                 Import Replay
               </button>
             </div>
@@ -2492,17 +2610,143 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const meBoardSlots = resolveSlotAssignments(me.board, MAX_BOARD_SLOTS);
   const meSetSlots = resolveSlotAssignments(me.setRow, MAX_SET_SLOTS);
 
-  const oppResolvingSlotIdx =
-    gameState.activeResolvingCard?.playerId === opponentId
-      ? gameState.activeResolvingCard.slotIndex ??
-        pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS)
-      : null;
+  const activeCharChoiceKindMap = new Map<string, 'tap' | 'snap'>();
+  const markCharChoice = (instanceId: string | undefined, kind: 'tap' | 'snap') => {
+    if (instanceId) activeCharChoiceKindMap.set(instanceId, kind);
+  };
 
-  const meResolvingSlotIdx =
-    gameState.activeResolvingCard?.playerId === viewerId
-      ? gameState.activeResolvingCard.slotIndex ??
-        pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS)
+  if (targeting?.source?.instanceId && (targeting.source.kind === 'tap' || targeting.source.kind === 'snap')) {
+    markCharChoice(targeting.source.instanceId, targeting.source.kind);
+  }
+  if (
+    cardModalRequest &&
+    'instanceId' in cardModalRequest &&
+    cardModalRequest.instanceId &&
+    'abilityId' in cardModalRequest &&
+    cardModalRequest.abilityId
+  ) {
+    const ch = me.board.find((c) => c.instanceId === cardModalRequest.instanceId);
+    const eff = ch
+      ? getActiveEffects(gameState, ch).find((e) => e.id === cardModalRequest.abilityId)
+      : undefined;
+    markCharChoice(cardModalRequest.instanceId, eff?.trigger === 'SNAP' ? 'snap' : 'tap');
+  }
+  if (
+    isOnlineMatch &&
+    peer.opponentChoosing &&
+    peer.opponentChoosing.playerId === opponentId &&
+    peer.opponentChoosing.sourceInstanceId &&
+    (peer.opponentChoosing.kind === 'tap' || peer.opponentChoosing.kind === 'snap')
+  ) {
+    markCharChoice(peer.opponentChoosing.sourceInstanceId, peer.opponentChoosing.kind);
+  }
+  if (gameState.responseWindow) {
+    const stackItems = [
+      gameState.responseWindow.openedByAction,
+      ...gameState.responseWindow.stack,
+    ];
+    for (const item of stackItems) {
+      if (item.kind !== 'ACTIVATE_ABILITY' || !item.sourceInstanceId) continue;
+      const ownerBoard = gameState.players[item.sourcePlayerId]?.board ?? [];
+      const ch = ownerBoard.find((c) => c.instanceId === item.sourceInstanceId);
+      const eff = ch && item.abilityId
+        ? getActiveEffects(gameState, ch).find((e) => e.id === item.abilityId)
+        : undefined;
+      markCharChoice(item.sourceInstanceId, eff?.trigger === 'SNAP' ? 'snap' : 'tap');
+    }
+  }
+  if (gameState.pendingInteraction && gameState.pendingInteraction.sourceCardId) {
+    const inter = gameState.pendingInteraction;
+    const ownerBoard = gameState.players[inter.playerId]?.board ?? [];
+    const targetChar = inter.sourceInstanceId
+      ? ownerBoard.find((c) => c.instanceId === inter.sourceInstanceId)
+      : ownerBoard.find((c) => c.cardId === inter.sourceCardId);
+    if (targetChar) {
+      const targetEffects = getActiveEffects(gameState, targetChar);
+      const isSnapOnly =
+        targetEffects.some((e) => e.trigger === 'SNAP') &&
+        !targetEffects.some((e) => e.trigger === 'TAP');
+      markCharChoice(targetChar.instanceId, isSnapOnly ? 'snap' : 'tap');
+    }
+  }
+
+  const modalBoardInstanceId =
+    cardModalRequest && 'instanceId' in cardModalRequest ? cardModalRequest.instanceId : undefined;
+
+  const localSetChoiceInstanceId =
+    targeting?.source?.kind === 'play' && targeting.source.setInstanceId
+      ? targeting.source.setInstanceId
+      : cardModalRequest && !modalBoardInstanceId && cardModalRequest.setInstanceId
+        ? cardModalRequest.setInstanceId
+        : null;
+
+  const localHandChoiceCardId =
+    targeting?.source?.kind === 'play' && !targeting.source.setInstanceId
+      ? targeting.source.cardId
+      : cardModalRequest && !modalBoardInstanceId && !cardModalRequest.setInstanceId
+        ? cardModalRequest.card.id
+        : null;
+
+  const pendingActionOrReactionCardId = (() => {
+    const inter = gameState.pendingInteraction;
+    if (!inter?.sourceCardId) return null;
+    if (inter.preventionKind === 'SLEIGHT_OF_HAND' && inter.playerId === opponentId) {
+      return null;
+    }
+    const def = getCardById(inter.sourceCardId);
+    return def && (def.type === 'Action Card' || def.type === 'Reaction Card')
+      ? inter.sourceCardId
       : null;
+  })();
+
+  const oppResolvingInfo: { slotIndex: number; cardId: CardId; label: string } | null =
+    gameState.activeResolvingCard?.playerId === opponentId
+      ? {
+          slotIndex:
+            gameState.activeResolvingCard.slotIndex ??
+            pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS),
+          cardId: gameState.activeResolvingCard.cardId,
+          label: 'Resolving',
+        }
+      : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === opponentId
+        ? {
+            slotIndex: pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS),
+            cardId: pendingActionOrReactionCardId,
+            label: 'Thinking…',
+          }
+        : null;
+
+  const meResolvingInfo: { slotIndex: number; cardId: CardId; label: string } | null =
+    gameState.activeResolvingCard?.playerId === viewerId
+      ? {
+          slotIndex:
+            gameState.activeResolvingCard.slotIndex ??
+            pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+          cardId: gameState.activeResolvingCard.cardId,
+          label: 'Resolving',
+        }
+      : localHandChoiceCardId
+        ? {
+            slotIndex:
+              pendingActionSlotRef.current ??
+              targeting?.source?.slotIndex ??
+              pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+            cardId: localHandChoiceCardId,
+            label: 'Choosing…',
+          }
+        : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === viewerId
+          ? {
+              slotIndex: pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+              cardId: pendingActionOrReactionCardId,
+              label: 'Choosing…',
+            }
+          : null;
+
+  const opponentIsThinking = Boolean(
+    !gameState.winnerId &&
+      ((gameState.pendingInteraction && gameState.pendingInteraction.playerId === opponentId) ||
+        (isOnlineMatch && peer.opponentChoosing?.playerId === opponentId))
+  );
 
   // Hand-to-zone selection & drag-and-drop helpers
   const activeHandCardId =
@@ -3359,10 +3603,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   viewerId={viewerId}
                   setCard={oppSetSlots[idx]}
                   resolvingCardId={
-                    oppResolvingSlotIdx === idx && gameState.activeResolvingCard?.playerId === opponentId
-                      ? gameState.activeResolvingCard.cardId
-                      : null
+                    oppResolvingInfo?.slotIndex === idx ? oppResolvingInfo.cardId : null
                   }
+                  resolvingLabel={oppResolvingInfo?.label}
                   tone="cpu"
                   cosmetics={cosmeticsByPlayer[opponentId]}
                   onInspectCard={(cid, oid) =>
@@ -3432,6 +3675,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     char={char}
                     cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="cpu"
+                    activeChoiceKind={char ? activeCharChoiceKindMap.get(char.instanceId) ?? null : null}
                     isLegalTarget={
                       isTarget ||
                       Boolean(canClickInBlock && selectedBlockerToAssign && !oppUnblockable)
@@ -3530,20 +3774,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 animate={{ scale: 1, opacity: 1 }}
                 transition={{ type: 'spring', stiffness: 400, damping: 24 }}
                 className={`inline-flex items-center rounded-md font-bold ${
-                  isCompactMobile ? 'h-[26px] px-1.5 text-[10px] leading-none' : 'px-2.5 py-1 text-xs'
+                  isCompactMobile
+                    ? 'h-[26px] max-w-[140px] px-1.5 text-[10px] leading-none whitespace-nowrap'
+                    : 'px-2.5 py-1 text-xs'
                 } ${
                   isPlayerTurn
                     ? 'bg-sky-500/20 text-sky-200 border border-sky-400/40'
                     : 'bg-rose-500/20 text-rose-200 border border-rose-400/40'
                 }`}
               >
-                {isCompactMobile
-                  ? isPlayerTurn
-                    ? 'You'
-                    : opp.name.slice(0, 8)
-                  : isPlayerTurn
-                    ? 'Your Turn'
-                    : `${opp.name}'s Turn`}
+                <span className={isCompactMobile ? 'truncate' : undefined}>
+                  {isCompactMobile
+                    ? isPlayerTurn
+                      ? 'You'
+                      : opp.name
+                    : isPlayerTurn
+                      ? 'Your Turn'
+                      : `${opp.name}'s Turn`}
+                </span>
               </motion.span>
 
               {isTurnTimerActive && activeRemainingSeconds !== null && !gameState.winnerId && (
@@ -3596,7 +3844,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             {/* Center Prompt / Primary CTA */}
             <div className="flex flex-wrap items-center gap-1 sm:gap-2 ml-auto">
               <AnimatePresence mode="wait">
-                {eventFlash && !targeting && !gameState.responseWindow && !playerDefendingBlockers && (
+                {eventFlash &&
+                  !targeting &&
+                  !opponentIsThinking &&
+                  !gameState.responseWindow &&
+                  !playerDefendingBlockers && (
                   <motion.span
                     key={eventFlash.id}
                     initial={{ opacity: 0, y: 4, scale: 0.95 }}
@@ -3609,6 +3861,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   </motion.span>
                 )}
               </AnimatePresence>
+              {opponentIsThinking && !targeting && !playerHasPriority && (
+                <span
+                  aria-live="polite"
+                  className={`inline-flex items-center gap-1.5 rounded-md border border-amber-400/45 bg-amber-500/15 font-semibold text-amber-100 whitespace-nowrap shrink-0 ${
+                    isCompactMobile
+                      ? 'h-[26px] px-2 text-[10px] leading-none'
+                      : 'px-2.5 py-1 text-xs'
+                  }`}
+                >
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-300 animate-pulse motion-reduce:animate-none" />
+                  <span className={isCompactMobile ? 'max-w-[120px] truncate' : 'max-w-[220px] truncate'}>
+                    {isCompactMobile ? 'Thinking…' : `${opp.name}: Thinking…`}
+                  </span>
+                </span>
+              )}
               {gameState.responseWindow && (
                 <span
                   className={`inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 font-semibold text-emerald-200 ${
@@ -3751,6 +4018,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     setTargeting({
                       title: 'Kyrie (While Fallen): Select an ally to protect this turn',
                       validIds: me.board.map((c) => c.instanceId),
+                      source: { kind: 'snap', cardId: '084' },
                       onPick: (tid) => {
                         setTargeting(null);
                         dispatch({
@@ -3980,6 +4248,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     char={char}
                     cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="player"
+                    activeChoiceKind={char ? activeCharChoiceKindMap.get(char.instanceId) ?? null : null}
                     isLegalTarget={isTarget}
                     isSelectedAttacker={isAlreadyAttacking}
                     isPendingBlocker={isAlreadyBlocking}
@@ -4126,10 +4395,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   viewerId={viewerId}
                   setCard={meSetSlots[idx]}
                   resolvingCardId={
-                    meResolvingSlotIdx === idx && gameState.activeResolvingCard?.playerId === viewerId
-                      ? gameState.activeResolvingCard.cardId
-                      : null
+                    meResolvingInfo?.slotIndex === idx ? meResolvingInfo.cardId : null
                   }
+                  resolvingLabel={
+                    meSetSlots[idx]?.instanceId === localSetChoiceInstanceId
+                      ? 'Choosing…'
+                      : meResolvingInfo?.label
+                  }
+                  isActiveChoice={Boolean(
+                    meSetSlots[idx] && meSetSlots[idx]?.instanceId === localSetChoiceInstanceId
+                  )}
                   tone="player"
                   cosmetics={cosmeticsByPlayer[viewerId]}
                   canPlaceHere={canPlaceInEmptySetSlot}
@@ -4742,6 +5017,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             setTargeting({
               title: 'Kyrie (While Fallen): Select an ally to protect this turn',
               validIds: me.board.map((c) => c.instanceId),
+              source: { kind: 'snap', cardId: '084' },
               onPick: (tid) => {
                 setTargeting(null);
                 dispatch({

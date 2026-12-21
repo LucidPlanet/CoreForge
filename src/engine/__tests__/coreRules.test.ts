@@ -3238,4 +3238,129 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       targetIds: ['051'],
     });
   });
+
+  it('tracks sourceInstanceId through multi-step Tap/Snap interactions without logging Thinking text', () => {
+    const initial = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 944 });
+    const base: GameState = {
+      ...initial,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+    };
+
+    // 031 Cinder Fall resolves immediately (no pendingInteraction)
+    const cinder = createBoardCharacterFromCard(base, '031', 'player1', 'player1');
+    const cinderState: GameState = {
+      ...cinder.state,
+      players: {
+        ...cinder.state.players,
+        player1: { ...cinder.state.players.player1, board: [cinder.character], coreEnergy: 4 },
+        player2: { ...cinder.state.players.player2, deck: ['014', '015'] },
+      },
+    };
+    const afterCinder = applyAction(cinderState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: cinder.character.instanceId,
+      abilityId: '031_scorch',
+    });
+    expect(afterCinder.pendingInteraction).toBeNull();
+    expect(afterCinder.players.player2.discardPile).toContain('014');
+
+    // 016 Frank Bowers keeps sourceInstanceId across both discard and deck-search steps
+    const frank1 = createBoardCharacterFromCard(base, '016', 'player1', 'player1');
+    const frank2 = createBoardCharacterFromCard(frank1.state, '016', 'player1', 'player1');
+    const frankState: GameState = {
+      ...frank2.state,
+      players: {
+        ...frank2.state.players,
+        player1: {
+          ...frank2.state.players.player1,
+          board: [frank1.character, frank2.character],
+          hand: ['038'],
+          deck: ['020'], // Life is Strange Reaction
+          coreEnergy: 4,
+        },
+      },
+    };
+    const afterFrankStep1 = applyAction(frankState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: frank2.character.instanceId,
+      abilityId: '016_good_man',
+    });
+    expect(afterFrankStep1.pendingInteraction?.kind).toBe('DISCARD_HAND_CARD_THEN_SEARCH');
+    expect(afterFrankStep1.pendingInteraction?.sourceInstanceId).toBe(frank2.character.instanceId);
+    expect(afterFrankStep1.log.some((entry) => entry.toLowerCase().includes('thinking'))).toBe(false);
+
+    const afterFrankStep2 = applyAction(afterFrankStep1, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      selectedIds: ['038'],
+    });
+    expect(afterFrankStep2.pendingInteraction?.kind).toBe('SEARCH_DECK');
+    expect(afterFrankStep2.pendingInteraction?.sourceInstanceId).toBe(frank2.character.instanceId);
+
+    // 025 Light Yagami & Ryuk tracks sourceInstanceId while picking opponent hand card to lock
+    const light = createBoardCharacterFromCard(base, '025', 'player1', 'player1');
+    const lightState: GameState = {
+      ...light.state,
+      players: {
+        ...light.state.players,
+        player1: { ...light.state.players.player1, board: [light.character] },
+        player2: { ...light.state.players.player2, hand: ['038', '052'] },
+      },
+    };
+    const afterLight = applyAction(lightState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: light.character.instanceId,
+      abilityId: '025_shinigami_eyes',
+    });
+    expect(afterLight.pendingInteraction?.sourceInstanceId).toBe(light.character.instanceId);
+
+    // 066 Doctor Strange tracks sourceInstanceId while searching deck
+    const strange = createBoardCharacterFromCard(base, '066', 'player1', 'player1');
+    const strangeState: GameState = {
+      ...strange.state,
+      players: {
+        ...strange.state.players,
+        player1: {
+          ...strange.state.players.player1,
+          board: [strange.character],
+          deck: ['072'], // Marvel Reaction
+        },
+      },
+    };
+    const afterStrange = applyAction(strangeState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: strange.character.instanceId,
+      abilityId: '066_master_of_mystics',
+    });
+    expect(afterStrange.pendingInteraction?.sourceInstanceId).toBe(strange.character.instanceId);
+
+    // 067 Apocalypse tracks sourceInstanceId when choosing between tied lowest-Power sacrifices
+    const apoc = createBoardCharacterFromCard(base, '067', 'player1', 'player1');
+    const low1 = createBoardCharacterFromCard(apoc.state, '051', 'player1', 'player1'); // 1/1
+    const low2 = createBoardCharacterFromCard(low1.state, '051', 'player1', 'player1'); // 1/1
+    const apocState: GameState = {
+      ...low2.state,
+      players: {
+        ...low2.state.players,
+        player1: {
+          ...low2.state.players.player1,
+          board: [apoc.character, low1.character, low2.character],
+        },
+      },
+    };
+    const afterApoc = applyAction(apocState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: apoc.character.instanceId,
+      abilityId: '067_survival_of_the_fittest',
+    });
+    expect(afterApoc.pendingInteraction?.kind).toBe('CHOOSE_SACRIFICE_FOR_APOCALYPSE');
+    expect(afterApoc.pendingInteraction?.sourceInstanceId).toBe(apoc.character.instanceId);
+  });
 });

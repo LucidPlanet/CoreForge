@@ -45,6 +45,14 @@ export interface PeerLobbyInfo {
   leaderId: CardId | null;
 }
 
+export interface PeerChoosingSignal {
+  playerId: PlayerId;
+  kind: 'tap' | 'snap' | 'play';
+  cardId?: CardId;
+  sourceInstanceId?: string;
+  hiddenIdentity?: boolean;
+}
+
 type PeerMessage =
   | {
       type: 'HELLO';
@@ -61,6 +69,7 @@ type PeerMessage =
       turnTimerSeconds: number | null;
     }
   | { type: 'COSMETICS_SYNC'; cosmetics: CardCosmeticsSnapshot }
+  | { type: 'CHOOSING_STATE'; choosing: PeerChoosingSignal | null }
   | { type: 'MATCH_STATE'; state: GameState }
   | { type: 'MATCH_REPLAY'; replay: CoreForgeReplay }
   | { type: 'TIMER_SYNC'; remainingSeconds: number | null; turnTimerSeconds: number | null }
@@ -112,6 +121,7 @@ export function usePeerMatch(
   } | null>(null);
   const [rematchRequestedByGuest, setRematchRequestedByGuest] = useState(false);
   const [opponentLeft, setOpponentLeft] = useState(false);
+  const [opponentChoosing, setOpponentChoosing] = useState<PeerChoosingSignal | null>(null);
 
   // Room-level turn timer setting (controlled by Host, synced to Guest)
   const [roomTurnTimerSeconds, setRoomTurnTimerSeconds] = useState<number | null>(() =>
@@ -185,6 +195,7 @@ export function usePeerMatch(
     hostReplaySentRef.current = false;
     hostCosmeticsRef.current = EMPTY_CARD_COSMETICS;
     guestCosmeticsRef.current = EMPTY_CARD_COSMETICS;
+    setOpponentChoosing(null);
   }, []);
 
   useEffect(() => {
@@ -288,6 +299,7 @@ export function usePeerMatch(
         state: sanitizeGameStateForPlayer(nextState, 'player2'),
       });
       if (nextState.winnerId) {
+        setOpponentChoosing(null);
         finalizeHostReplayIfNeeded(nextState);
       }
     },
@@ -571,6 +583,13 @@ export function usePeerMatch(
             const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
             guestCosmeticsRef.current = nextGuestCosmetics;
             setOpponentCosmetics(nextGuestCosmetics);
+          } else if (msg.type === 'CHOOSING_STATE') {
+            if (msg.choosing && msg.choosing.playerId !== 'player2') return;
+            setOpponentChoosing(
+              msg.choosing?.hiddenIdentity
+                ? { playerId: 'player2', kind: 'play', hiddenIdentity: true }
+                : msg.choosing
+            );
           } else if (msg.type === 'ACTION') {
             const curr = hostStateRef.current;
             if (!curr) return;
@@ -580,6 +599,7 @@ export function usePeerMatch(
             if (msg.action.type === 'SET_TURN_TIMER' || msg.action.type === 'TIMEOUT_TURN') return;
             const next = applyAndRecordHostAction(curr, msg.action);
             if (next !== curr) {
+              setOpponentChoosing(null);
               syncHostStateToBoth(next);
             }
           } else if (msg.type === 'REMATCH_REQUEST') {
@@ -607,6 +627,13 @@ export function usePeerMatch(
             const nextHostCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
             hostCosmeticsRef.current = nextHostCosmetics;
             setOpponentCosmetics(nextHostCosmetics);
+          } else if (msg.type === 'CHOOSING_STATE') {
+            if (msg.choosing && msg.choosing.playerId !== 'player1') return;
+            setOpponentChoosing(
+              msg.choosing?.hiddenIdentity
+                ? { playerId: 'player1', kind: 'play', hiddenIdentity: true }
+                : msg.choosing
+            );
           } else if (msg.type === 'MATCH_STATE') {
             setStatus('in_match');
             matchStateRef.current = msg.state;
@@ -616,8 +643,11 @@ export function usePeerMatch(
             if (!msg.state.winnerId) {
               setCompletedReplay(null);
               setOpponentLeft(false);
-            } else if (msg.state.lastEvent?.summary?.toLowerCase().includes('forfeit')) {
-              setOpponentLeft(true);
+            } else {
+              setOpponentChoosing(null);
+              if (msg.state.lastEvent?.summary?.toLowerCase().includes('forfeit')) {
+                setOpponentLeft(true);
+              }
             }
           } else if (msg.type === 'MATCH_REPLAY') {
             setCompletedReplay(msg.replay);
@@ -848,6 +878,18 @@ export function usePeerMatch(
     [applyAndRecordHostAction, role, sendToPeer, syncHostStateToBoth]
   );
 
+  const sendChoosingState = useCallback(
+    (choosing: PeerChoosingSignal | null) => {
+      if (statusRef.current !== 'in_match') return;
+      if (choosing) {
+        const expectedId: PlayerId = roleRef.current === 'guest' ? 'player2' : 'player1';
+        if (choosing.playerId !== expectedId) return;
+      }
+      sendToPeer({ type: 'CHOOSING_STATE', choosing });
+    },
+    [sendToPeer]
+  );
+
   const requestRematch = useCallback(() => {
     if (opponentLeft) return;
     if (role === 'host') {
@@ -922,6 +964,7 @@ export function usePeerMatch(
     setRemainingTurnSeconds(null);
     setRematchRequestedByGuest(false);
     setOpponentLeft(false);
+    setOpponentChoosing(null);
     setCompletedReplay(null);
   }, [cleanupPeer]);
 
@@ -938,6 +981,7 @@ export function usePeerMatch(
     completedReplay,
     rematchRequestedByGuest,
     opponentLeft,
+    opponentChoosing,
     roomTurnTimerSeconds,
     remainingTurnSeconds,
     setHostTurnTimer,
@@ -945,6 +989,7 @@ export function usePeerMatch(
     joinRoom,
     startOnlineMatch,
     dispatchAction,
+    sendChoosingState,
     requestRematch,
     leaveRoom,
   };

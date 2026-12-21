@@ -132,67 +132,81 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
   const selectedCpuDeck =
     allCpuDecks.find((d) => d.id === selectedCpuDeckId) ?? PRESET_DECKS[1];
 
+  const renderStartControls = (isMobile = false) => (
+    <div
+      className={
+        isMobile
+          ? 'mt-6 flex flex-col items-stretch gap-3 border-t border-[#14394f] pt-5 pb-[env(safe-area-inset-bottom)] sm:hidden'
+          : 'hidden sm:flex flex-col items-end gap-2 shrink-0'
+      }
+    >
+      <div className={`group/test relative inline-flex items-center ${isMobile ? 'self-start' : 'self-end'}`}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={testMode}
+          onClick={onToggleTestMode}
+          className="peer inline-flex items-center gap-2 rounded-md py-0.5 text-xs font-medium text-sky-200/85 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        >
+          <span
+            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
+              testMode
+                ? 'border-sky-400 bg-sky-500'
+                : 'border-[#255573] bg-[#041520]'
+            }`}
+          >
+            <span
+              className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
+                testMode ? 'translate-x-3.5' : 'translate-x-0.5'
+              }`}
+            />
+          </span>
+          <span>Test mode</span>
+        </button>
+        <span
+          role="tooltip"
+          className={`pointer-events-none invisible absolute bottom-full ${
+            isMobile ? 'left-0' : 'right-0'
+          } z-40 mb-2 w-max max-w-[240px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-[11px] font-medium leading-snug text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/test:visible group-hover/test:opacity-100 peer-focus-visible:visible peer-focus-visible:opacity-100`}
+        >
+          Match won't save to match history
+        </span>
+      </div>
+
+      <button
+        type="button"
+        disabled={!selectedPlayerDeck}
+        onClick={() =>
+          selectedPlayerDeck &&
+          onStartMatch(
+            selectedPlayerDeck,
+            selectedCpuDeck,
+            firstPlayer,
+            turnTimerEnabled ? turnTimerSeconds : null,
+            cpuDifficulty,
+            testMode
+          )
+        }
+        className={`inline-flex ${
+          isMobile ? 'h-12 w-full' : 'h-11'
+        } items-center justify-center gap-2 rounded-lg bg-sky-500 px-6 text-sm font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0`}
+      >
+        <Play className="h-4 w-4 fill-current" />
+        Start Match
+      </button>
+    </div>
+  );
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6">
-      <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-[#14394f] pb-6">
+    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mb-6 sm:mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-[#14394f] pb-4 sm:pb-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Play vs. CPU
           </h1>
         </div>
 
-        <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0">
-          <div className="group/test relative inline-flex items-center self-start sm:self-end">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={testMode}
-              onClick={onToggleTestMode}
-              className="peer inline-flex items-center gap-2 rounded-md py-0.5 text-xs font-medium text-sky-200/85 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-            >
-              <span
-                className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
-                  testMode
-                    ? 'border-sky-400 bg-sky-500'
-                    : 'border-[#255573] bg-[#041520]'
-                }`}
-              >
-                <span
-                  className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
-                    testMode ? 'translate-x-3.5' : 'translate-x-0.5'
-                  }`}
-                />
-              </span>
-              <span>Test mode</span>
-            </button>
-            <span
-              role="tooltip"
-              className="pointer-events-none invisible absolute bottom-full right-0 sm:right-0 left-0 sm:left-auto z-40 mb-2 w-max max-w-[240px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-[11px] font-medium leading-snug text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/test:visible group-hover/test:opacity-100 peer-focus-visible:visible peer-focus-visible:opacity-100"
-            >
-              Match won't save to match history
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={!selectedPlayerDeck}
-            onClick={() =>
-              selectedPlayerDeck &&
-              onStartMatch(
-                selectedPlayerDeck,
-                selectedCpuDeck,
-                firstPlayer,
-                turnTimerEnabled ? turnTimerSeconds : null,
-                cpuDifficulty,
-                testMode
-              )
-            }
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-sky-500 px-6 text-sm font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            Start Match
-          </button>
-        </div>
+        {renderStartControls(false)}
       </div>
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
@@ -529,6 +543,8 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
           </div>
         </section>
       </div>
+
+      {renderStartControls(true)}
     </div>
   );
 };

@@ -6,10 +6,12 @@ import {
   Dices,
   Eye,
   HelpCircle,
+  Layers,
   RotateCcw,
   Search,
   Sparkles,
   Trash2,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
@@ -91,6 +93,36 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
   const [hoveredCard, setHoveredCard] = useState<CardDefinition | null>(null);
   const [actionHint, setActionHint] = useState<string | null>(null);
   const [sampleDrawOpen, setSampleDrawOpen] = useState(false);
+  const [mobileDeckDrawerOpen, setMobileDeckDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileDeckDrawerOpen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !zoomCard && !sampleDrawOpen) {
+        setMobileDeckDrawerOpen(false);
+      }
+    };
+
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const handleResize = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        setMobileDeckDrawerOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleEscape);
+    desktopQuery.addEventListener?.('change', handleResize);
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleEscape);
+      desktopQuery.removeEventListener?.('change', handleResize);
+    };
+  }, [mobileDeckDrawerOpen, zoomCard, sampleDrawOpen]);
 
   // Press Q to open zoomed view for currently hovered card (or toggle closed)
   useEffect(() => {
@@ -311,7 +343,7 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
     : { allowed: false };
 
   return (
-    <div className="mx-auto grid w-full max-w-[1440px] grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[1fr_380px]">
+    <div className="mx-auto grid w-full max-w-[1440px] grid-cols-1 gap-6 px-4 pt-6 pb-24 sm:px-6 lg:grid-cols-[1fr_380px] lg:py-6">
       {/* Left Column: Filter Toolbar + Card Browser */}
       <section aria-label="Card Browser" className="min-w-0">
 
@@ -599,9 +631,54 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
         )}
       </section>
 
-      {/* Right Column: Active Deck & Leader Panel */}
-      <aside aria-label="Deck Summary" className="flex flex-col gap-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6.5rem)]">
-        <div className="flex flex-col overflow-hidden rounded-xl border border-[#16425b] bg-[#082233]">
+      {/* Mobile Slide-Out Drawer Backdrop */}
+      <div
+        onClick={() => setMobileDeckDrawerOpen(false)}
+        aria-hidden="true"
+        className={`fixed inset-0 z-40 bg-[#020c13]/75 backdrop-blur-[2px] transition-opacity duration-200 motion-reduce:transition-none lg:hidden ${
+          mobileDeckDrawerOpen
+            ? 'opacity-100 pointer-events-auto'
+            : 'opacity-0 pointer-events-none'
+        }`}
+      />
+
+      {/* Right Column (Desktop sticky) / Slide-Out Right Drawer (Mobile) */}
+      <aside
+        id="mobile-deck-drawer"
+        aria-label="Deck Summary"
+        className={`fixed inset-y-0 right-0 z-50 flex w-[min(390px,92vw)] flex-col border-l border-[#16425b] bg-[#061b29] shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] transition-transform duration-200 ease-out motion-reduce:transition-none lg:sticky lg:top-20 lg:right-auto lg:bottom-auto lg:left-auto lg:z-auto lg:w-auto lg:max-h-[calc(100vh-6.5rem)] lg:translate-x-0 lg:visible lg:pointer-events-auto lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none ${
+          mobileDeckDrawerOpen
+            ? 'translate-x-0 visible pointer-events-auto'
+            : 'translate-x-full invisible pointer-events-none'
+        }`}
+      >
+        {/* Pinned Mobile Drawer Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#14394f] bg-[#041520] px-4 py-2.5 lg:hidden">
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="truncate text-sm font-bold text-white">Deck Summary</span>
+            <span
+              className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                validation.totalCards === REQUIRED_DECK_SIZE
+                  ? 'text-emerald-400'
+                  : 'text-sky-300/85'
+              }`}
+            >
+              {validation.totalCards}/{REQUIRED_DECK_SIZE}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileDeckDrawerOpen(false)}
+            aria-label="Close deck summary"
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#255573] bg-[#082233] px-3 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
+          >
+            <X className="h-4 w-4" />
+            <span>Close</span>
+          </button>
+        </div>
+
+        <div className="cf-scroll flex flex-1 flex-col overflow-y-auto overscroll-contain bg-[#082233] lg:overflow-hidden lg:rounded-xl lg:border lg:border-[#16425b]">
           {/* Deck Name & Quick Actions */}
           <div className="border-b border-[#14394f] p-4">
             <div className="flex items-center gap-2">
@@ -791,7 +868,7 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
           </div>
 
           {/* Deck Card List (Left-click +1, Right-click -1) */}
-          <div className="cf-scroll flex-1 overflow-y-auto p-3 max-h-[380px] lg:max-h-none">
+          <div className="cf-scroll p-3 lg:flex-1 lg:overflow-y-auto">
             {deckEntriesDetailed.length === 0 ? (
               <div className="py-10 text-center">
                 <Sparkles className="mx-auto h-6 w-6 text-sky-400/50" aria-hidden="true" />
@@ -929,6 +1006,29 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
           </div>
         </div>
       </aside>
+
+      {/* Mobile Floating Trigger to Open Deck Summary Drawer */}
+      {!mobileDeckDrawerOpen && !zoomCard && !sampleDrawOpen && (
+        <button
+          type="button"
+          onClick={() => setMobileDeckDrawerOpen(true)}
+          aria-expanded={mobileDeckDrawerOpen}
+          aria-controls="mobile-deck-drawer"
+          className={`fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 inline-flex h-12 items-center gap-2 rounded-xl border px-4 text-sm font-bold shadow-2xl backdrop-blur-md transition-colors lg:hidden ${
+            validation.isValid
+              ? 'border-emerald-400/70 bg-[#07292e]/95 text-emerald-100 hover:bg-[#09363d]'
+              : 'border-sky-400/70 bg-[#072030]/95 text-white hover:bg-[#0a2c42]'
+          }`}
+        >
+          <Layers className="h-4 w-4 text-sky-300 shrink-0" />
+          <span className="tabular-nums whitespace-nowrap">
+            Deck · {validation.totalCards}/{REQUIRED_DECK_SIZE}
+          </span>
+          {validation.isValid && (
+            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+      )}
 
       {/* Auto-Zoom Preference Floating Preview (shown only when Auto-Zoom is enabled) */}
       {autoZoomOnHover && hoveredCard && !zoomCard && (

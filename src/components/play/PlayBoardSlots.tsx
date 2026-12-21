@@ -8,6 +8,7 @@ import { getCardById } from '@/src/data/cardCatalog';
 import { CARD_BACK_IMAGE_URL, STAT_TOKEN_IMAGE_MAP, decomposeStatTokens } from '@/src/data/cardImages';
 import {
   areAbilitiesNegated,
+  getActiveEffects,
   getEffectiveDefense,
   getEffectivePower,
   getRemainingDefense,
@@ -22,12 +23,88 @@ import {
 } from '@/src/engine/types';
 import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
+const CardGlimmerOverlay: React.FC<{
+  kind: 'tap' | 'snap' | 'play';
+  loop?: boolean;
+}> = ({ kind, loop = false }) => {
+  const isSnap = kind === 'snap';
+  const isPlay = kind === 'play';
+  const ringClass = loop ? 'cf-choosing-glimmer-ring' : 'cf-tap-glimmer-ring';
+  const sheenClass = loop ? 'cf-choosing-glimmer-sheen' : 'cf-tap-glimmer-sheen';
+  const sparkleClass = loop ? 'cf-choosing-sparkle' : 'cf-tap-sparkle';
+  const boxShadow = isSnap
+    ? 'inset 0 0 0 2px rgba(254, 240, 138, 0.95), inset 0 0 14px rgba(251, 191, 36, 0.6)'
+    : isPlay
+      ? 'inset 0 0 0 2px rgba(186, 230, 253, 0.95), inset 0 0 16px rgba(56, 189, 248, 0.65)'
+      : 'inset 0 0 0 2px rgba(224, 242, 254, 0.95), inset 0 0 14px rgba(56, 189, 248, 0.58)';
+  const sheenBg = isSnap
+    ? 'linear-gradient(90deg, transparent 36%, rgba(254, 249, 195, 0.52) 50%, transparent 64%)'
+    : 'linear-gradient(90deg, transparent 36%, rgba(224, 242, 254, 0.52) 50%, transparent 64%)';
+  const sparkles = [
+    {
+      top: '8%',
+      right: '10%',
+      size: 12,
+      delay: '0ms',
+      color: isSnap ? '#fef08a' : '#e0f2fe',
+    },
+    { bottom: '12%', left: '9%', size: 10, delay: loop ? '320ms' : '50ms', color: '#ffffff' },
+    {
+      top: '20%',
+      left: '8%',
+      size: 8,
+      delay: loop ? '640ms' : '95ms',
+      color: isSnap ? '#fde047' : '#7dd3fc',
+    },
+    {
+      bottom: '10%',
+      right: '11%',
+      size: 9,
+      delay: loop ? '960ms' : '125ms',
+      color: isSnap ? '#fef9c3' : '#bae6fd',
+    },
+  ];
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-lg motion-reduce:hidden"
+    >
+      <div className={`${ringClass} absolute inset-0 rounded-lg`} style={{ boxShadow }} />
+      <div className={`${sheenClass} absolute -inset-[35%]`} style={{ background: sheenBg }} />
+      {sparkles.map((s, idx) => (
+        <svg
+          key={idx}
+          viewBox="0 0 16 16"
+          fill="none"
+          className={`${sparkleClass} absolute drop-shadow-[0_0_4px_rgba(255,255,255,0.85)]`}
+          style={{
+            top: s.top,
+            right: s.right,
+            bottom: s.bottom,
+            left: s.left,
+            width: `${s.size}px`,
+            height: `${s.size}px`,
+            animationDelay: s.delay,
+          }}
+        >
+          <path
+            d="M8 0.5L9.7 6.3L15.5 8L9.7 9.7L8 15.5L6.3 9.7L0.5 8L6.3 6.3L8 0.5Z"
+            fill={s.color}
+          />
+        </svg>
+      ))}
+    </div>
+  );
+};
+
 interface CharacterSlotProps {
   state: GameState;
   ownerId: PlayerId;
   char?: BoardCharacter;
   cosmetics?: CardCosmeticsSnapshot | null;
   tone: 'player' | 'cpu';
+  activeChoiceKind?: 'tap' | 'snap' | null;
   isLegalTarget?: boolean;
   isSelectedAttacker?: boolean;
   isPendingBlocker?: boolean;
@@ -56,6 +133,7 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   char,
   cosmetics,
   tone,
+  activeChoiceKind = null,
   isLegalTarget = false,
   isSelectedAttacker = false,
   isPendingBlocker = false,
@@ -102,6 +180,26 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
   const prevDmgRef = useRef<number>(char?.currentDamage ?? 0);
   const damageTimerRef = useRef<number | null>(null);
   const [damageDelta, setDamageDelta] = useState<number | null>(null);
+  const prevFxInstanceIdRef = useRef<string | undefined>(char?.instanceId);
+  const prevTappedRef = useRef<boolean>(Boolean(char?.tapped));
+  const prevUsedAbilitiesRef = useRef<string>(
+    char
+      ? [...char.usedOncePerTurnAbilities, ...char.usedOnceWhileInPlayAbilities].join('|')
+      : ''
+  );
+  const prevStackAbilityIdRef = useRef<string | null>(
+    char
+      ? state.responseWindow?.stack.find(
+          (item) => item.kind === 'ACTIVATE_ABILITY' && item.sourceInstanceId === char.instanceId
+        )?.id ??
+        (state.responseWindow?.openedByAction.kind === 'ACTIVATE_ABILITY' &&
+        state.responseWindow.openedByAction.sourceInstanceId === char.instanceId
+          ? state.responseWindow.openedByAction.id
+          : null)
+      : null
+  );
+  const fxTimerRef = useRef<number | null>(null);
+  const [tapSnapFx, setTapSnapFx] = useState<{ id: number; kind: 'tap' | 'snap' } | null>(null);
 
   const openTokenTooltip = (mode: 'hover' | 'tap') => {
     const el = tokenWrapRef.current;
@@ -150,6 +248,10 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         window.clearTimeout(tokenTimerRef.current);
         tokenTimerRef.current = null;
       }
+      if (fxTimerRef.current !== null) {
+        window.clearTimeout(fxTimerRef.current);
+        fxTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -188,6 +290,79 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       setDamageDelta(null);
     }
   }, [char?.instanceId, char?.currentDamage]);
+
+  useEffect(() => {
+    const nextInstanceId = char?.instanceId;
+    const isTapped = Boolean(char?.tapped);
+    const usedIds = char
+      ? [...char.usedOncePerTurnAbilities, ...char.usedOnceWhileInPlayAbilities]
+      : [];
+    const usedKey = usedIds.join('|');
+    const stackAbilityItem = char
+      ? state.responseWindow?.stack.find(
+          (item) => item.kind === 'ACTIVATE_ABILITY' && item.sourceInstanceId === char.instanceId
+        ) ??
+        (state.responseWindow?.openedByAction.kind === 'ACTIVATE_ABILITY' &&
+        state.responseWindow.openedByAction.sourceInstanceId === char.instanceId
+          ? state.responseWindow.openedByAction
+          : null)
+      : null;
+    const stackAbilityKey = stackAbilityItem?.id ?? null;
+
+    if (nextInstanceId !== prevFxInstanceIdRef.current) {
+      prevFxInstanceIdRef.current = nextInstanceId;
+      prevTappedRef.current = isTapped;
+      prevUsedAbilitiesRef.current = usedKey;
+      prevStackAbilityIdRef.current = stackAbilityKey;
+      if (fxTimerRef.current !== null) {
+        window.clearTimeout(fxTimerRef.current);
+        fxTimerRef.current = null;
+      }
+      setTapSnapFx(null);
+      return;
+    }
+
+    const becameTapped = Boolean(char && !prevTappedRef.current && isTapped);
+    const newStackAbility = Boolean(
+      char && stackAbilityKey && stackAbilityKey !== prevStackAbilityIdRef.current
+    );
+    const prevUsedList = prevUsedAbilitiesRef.current
+      ? prevUsedAbilitiesRef.current.split('|')
+      : [];
+    const newlyUsedIds = char ? usedIds.filter((id) => !prevUsedList.includes(id)) : [];
+
+    prevTappedRef.current = isTapped;
+    prevUsedAbilitiesRef.current = usedKey;
+    prevStackAbilityIdRef.current = stackAbilityKey;
+
+    if (char && (becameTapped || newStackAbility || newlyUsedIds.length > 0)) {
+      const effects = getActiveEffects(state, char);
+      const isSnapActivation =
+        (newStackAbility &&
+          stackAbilityItem?.abilityId != null &&
+          effects.some((e) => e.id === stackAbilityItem.abilityId && e.trigger === 'SNAP')) ||
+        newlyUsedIds.some((id) => effects.some((e) => e.id === id && e.trigger === 'SNAP'));
+
+      setTapSnapFx((prev) => ({
+        id: (prev?.id ?? 0) + 1,
+        kind: isSnapActivation ? 'snap' : 'tap',
+      }));
+      if (fxTimerRef.current !== null) {
+        window.clearTimeout(fxTimerRef.current);
+      }
+      fxTimerRef.current = window.setTimeout(() => {
+        fxTimerRef.current = null;
+        setTapSnapFx(null);
+      }, 650);
+    }
+  }, [
+    char?.instanceId,
+    char?.tapped,
+    char?.usedOncePerTurnAbilities.length,
+    char?.usedOnceWhileInPlayAbilities.length,
+    state.responseWindow?.id,
+    state.responseWindow?.stack.length,
+  ]);
 
   useEffect(() => {
     if (!canPlaceHere) setIsDragOver(false);
@@ -363,6 +538,13 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         size="sm"
         cosmetics={cosmetics}
       />
+
+      {/* Looping Tap / Snap Glimmer while choosing target/option or resolving */}
+      {activeChoiceKind ? (
+        <CardGlimmerOverlay kind={activeChoiceKind} loop />
+      ) : (
+        tapSnapFx && <CardGlimmerOverlay key={tapSnapFx.id} kind={tapSnapFx.kind} />
+      )}
 
       {/* Floating Damage Hit Feedback */}
       <AnimatePresence>
@@ -575,6 +757,8 @@ interface SetSlotProps {
   viewerId: PlayerId;
   setCard?: SetCard;
   resolvingCardId?: CardId | null;
+  resolvingLabel?: string;
+  isActiveChoice?: boolean;
   cosmetics?: CardCosmeticsSnapshot | null;
   tone: 'player' | 'cpu';
   canPlaceHere?: boolean;
@@ -595,6 +779,8 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
   viewerId,
   setCard,
   resolvingCardId,
+  resolvingLabel = 'Resolving',
+  isActiveChoice = false,
   cosmetics,
   tone,
   canPlaceHere = false,
@@ -656,7 +842,7 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
           transition={{ type: 'spring', stiffness: 420, damping: 24 }}
           onMouseEnter={() => onHoverCard?.(resolvingCard.id, ownerId)}
           onMouseLeave={() => onHoverCard?.(null)}
-          className="relative aspect-[5/7] w-full rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer touch-manipulation select-none"
+          className="relative aspect-[5/7] w-full overflow-hidden rounded-lg ring-2 ring-sky-400 shadow-[0_0_18px_rgba(56,189,248,0.5)] cursor-pointer touch-manipulation select-none"
           title={`${resolvingCard.name} — Click to zoom`}
         >
           <CardVisual
@@ -665,8 +851,9 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
             size="sm"
             cosmetics={cosmetics}
           />
-          <span className="absolute bottom-1 inset-x-1 rounded bg-sky-500/95 px-1 py-0.5 text-center text-[9px] font-bold text-slate-950">
-            Resolving
+          <CardGlimmerOverlay kind="play" loop />
+          <span className="absolute bottom-1 inset-x-1 z-20 truncate rounded bg-sky-500/95 px-1 py-0.5 text-center text-[8px] sm:text-[9px] font-bold text-slate-950 leading-none">
+            {resolvingLabel}
           </span>
         </motion.button>
       );
@@ -761,10 +948,12 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
       animate={{ opacity: 1, scale: 1, y: 0 }}
       whileHover={{ y: -2, scale: 1.03 }}
       transition={{ type: 'spring', stiffness: 400, damping: 26 }}
-      className={`group relative aspect-[5/7] w-full rounded-lg ${
-        activatable
-          ? 'ring-2 ring-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.45)]'
-          : 'hover:ring-2 hover:ring-sky-400/80'
+      className={`group relative aspect-[5/7] w-full overflow-hidden rounded-lg ${
+        isActiveChoice
+          ? 'ring-2 ring-sky-300 shadow-[0_0_18px_rgba(56,189,248,0.55)]'
+          : activatable
+            ? 'ring-2 ring-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.45)]'
+            : 'hover:ring-2 hover:ring-sky-400/80'
       }`}
     >
       <button
@@ -796,9 +985,16 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
                 : ' — Waiting for trigger · Tap to zoom'
         }`}
       >
-        {/* Hidden cards always show card back on the table! */}
-        <CardVisual card={card} faceDown={true} size="sm" />
+        {/* Show own card face-up while actively choosing its target/options; otherwise card back */}
+        <CardVisual
+          card={card}
+          faceDown={!isActiveChoice}
+          size="sm"
+          cosmetics={isActiveChoice ? cosmetics : undefined}
+        />
       </button>
+
+      {isActiveChoice && <CardGlimmerOverlay kind="play" loop />}
 
       {/* Always-available Zoom Button for own Set cards */}
       {onInspectCard && (
@@ -816,20 +1012,28 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
         </button>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0.5 bottom-0.5 flex flex-col items-center gap-0.5">
-        <span className="truncate max-w-full rounded bg-slate-950/90 px-1 py-0.5 text-[7px] sm:text-[8px] font-semibold text-sky-100 border border-white/15 leading-none">
-          {card.name}
-        </span>
-        {activatable ? (
-          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1 py-0.5 text-[7px] sm:text-[8px] font-bold uppercase text-slate-950 leading-none">
-            <Sparkles className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
-            {isActionCard ? 'Play' : 'Act'}
+      <div className="pointer-events-none absolute inset-x-0.5 bottom-0.5 z-20 flex flex-col items-center gap-0.5">
+        {isActiveChoice ? (
+          <span className="truncate max-w-full rounded bg-sky-500/95 px-1 py-0.5 text-[7px] sm:text-[8px] font-bold text-slate-950 leading-none">
+            {resolvingLabel}
           </span>
-        ) : readyNextTurn ? (
-          <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[7px] sm:text-[8px] text-slate-300 leading-none">
-            Next Turn
-          </span>
-        ) : null}
+        ) : (
+          <>
+            <span className="truncate max-w-full rounded bg-slate-950/90 px-1 py-0.5 text-[7px] sm:text-[8px] font-semibold text-sky-100 border border-white/15 leading-none">
+              {card.name}
+            </span>
+            {activatable ? (
+              <span className="inline-flex items-center gap-0.5 rounded bg-emerald-400 px-1 py-0.5 text-[7px] sm:text-[8px] font-bold uppercase text-slate-950 leading-none">
+                <Sparkles className="h-2 w-2 sm:h-2.5 sm:w-2.5" />
+                {isActionCard ? 'Play' : 'Act'}
+              </span>
+            ) : readyNextTurn ? (
+              <span className="rounded bg-slate-900/90 px-1 py-0.5 text-[7px] sm:text-[8px] text-slate-300 leading-none">
+                Next Turn
+              </span>
+            ) : null}
+          </>
+        )}
       </div>
     </motion.div>
   );
