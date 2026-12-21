@@ -4,11 +4,14 @@ import { PRESET_DECKS } from '@/src/data/presetDecks';
 import { createGameState } from '@/src/engine/reducer';
 import {
   buildPeerIceConfig,
+  clearPeerIceConfigCache,
   decodePeerEnvelope,
   encodePeerEnvelope,
   formatPeerError,
   formatPeerErrorMessage,
   isFatalPeerErrorWhileConnected,
+  mergePeerIceConfig,
+  sanitizeRuntimeIceServers,
 } from '@/src/p2p/peerProtocol';
 
 async function roundTripBinaryPack(value: unknown): Promise<unknown> {
@@ -132,5 +135,38 @@ describe('peerProtocol', () => {
     expect(formatPeerErrorMessage({ type: 'network' }, 'host')).toContain('matchmaking server');
     expect(formatPeerErrorMessage({ type: 'webrtc' }, 'guest')).toContain('Direct peer-to-peer connection failed');
     expect(formatPeerErrorMessage({ type: 'unavailable-id' }, 'host')).toContain('room code');
+  });
+
+  it('sanitizes and merges runtime ICE servers from /api/turn-config without duplicates', () => {
+    clearPeerIceConfigCache();
+    const cleaned = sanitizeRuntimeIceServers([
+      {
+        urls: [
+          'turn:standard.relay.metered.ca:80',
+          'https://not-allowed.example.com',
+          'turns:standard.relay.metered.ca:443?transport=tcp',
+        ],
+        username: ' relay-user ',
+        credential: ' relay-pass ',
+      },
+      { urls: 'javascript:alert(1)' },
+      null,
+    ]);
+    expect(cleaned).toEqual([
+      {
+        urls: [
+          'turn:standard.relay.metered.ca:80',
+          'turns:standard.relay.metered.ca:443?transport=tcp',
+        ],
+        username: 'relay-user',
+        credential: 'relay-pass',
+      },
+    ]);
+
+    const base = buildPeerIceConfig({});
+    const mergedOnce = mergePeerIceConfig(base, cleaned);
+    const mergedTwice = mergePeerIceConfig(mergedOnce, cleaned);
+    expect(mergedOnce.iceServers!.length).toBe(base.iceServers!.length + 1);
+    expect(mergedTwice.iceServers!.length).toBe(mergedOnce.iceServers!.length);
   });
 });

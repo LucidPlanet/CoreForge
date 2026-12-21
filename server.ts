@@ -1,0 +1,104 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { createServer as createViteServer } from 'vite';
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const DIST_DIR = path.resolve(import.meta.dirname, 'dist');
+const INDEX_HTML_PATH = path.resolve(DIST_DIR, 'index.html');
+
+const ALLOWED_ICE_PREFIXES = ['turn:', 'turns:', 'stun:', 'stuns:'];
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 30;
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function isRateLimited(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = rateLimitBuckets.get(clientKey);
+  if (!entry || now >= entry.resetAt) {
+    if (rateLimitBuckets.size > 5_000) {
+      for (const [k, v] of rateLimitBuckets) {
+        if (now >= v.resetAt) rateLimitBuckets.delete(k);
+      }
+    }
+    rateLimitBuckets.set(clientKey, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return false;
+  }
+  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return true;
+  }
+  entry.count += 1;
+  return false;
+}
+
+function getRuntimeTurnIceServers(): RTCIceServer[] {
+  const rawUrls = (process.env.TURN_URLS || process.env.VITE_TURN_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter((u) => {
+      if (!u) return false;
+      const lower = u.toLowerCase();
+      return ALLOWED_ICE_PREFIXES.some((prefix) => lower.startsWith(prefix));
+    });
+
+  if (rawUrls.length === 0) {
+    return [];
+  }
+
+  const server: RTCIceServer = { urls: rawUrls };
+  const username = (process.env.TURN_USERNAME || process.env.VITE_TURN_USERNAME || '').trim();
+  const credential = (process.env.TURN_CREDENTIAL || process.env.VITE_TURN_CREDENTIAL || '').trim();
+  if (username) server.username = username;
+  if (credential) server.credential = credential;
+  return [server];
+}
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', true);
+
+  app.get('/api/turn-config', (req, res) => {
+    const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(clientKey)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+
+    const iceServers = getRuntimeTurnIceServers();
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.json({
+      hasTurn: iceServers.length > 0,
+      iceServers,
+    });
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Not found' });
+  });
+
+  if (IS_PROD && fs.existsSync(INDEX_HTML_PATH)) {
+    app.use(express.static(DIST_DIR));
+    app.get('*', (_req, res) => {
+      res.sendFile(INDEX_HTML_PATH);
+    });
+  } else {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

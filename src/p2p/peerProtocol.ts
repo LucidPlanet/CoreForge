@@ -60,6 +60,120 @@ export function buildPeerIceConfig(env?: TurnEnvInput): RTCConfiguration {
   };
 }
 
+const ALLOWED_ICE_URL_PREFIXES = ['turn:', 'turns:', 'stun:', 'stuns:'];
+const TURN_CONFIG_CACHE_TTL_MS = 5 * 60 * 1_000;
+const TURN_CONFIG_FETCH_TIMEOUT_MS = 2_500;
+
+let cachedRuntimeIceConfig: { config: RTCConfiguration; expiresAt: number } | null = null;
+
+export function clearPeerIceConfigCache(): void {
+  cachedRuntimeIceConfig = null;
+}
+
+export function sanitizeRuntimeIceServers(raw: unknown): RTCIceServer[] {
+  if (!Array.isArray(raw)) return [];
+  const result: RTCIceServer[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const obj = entry as { urls?: unknown; username?: unknown; credential?: unknown };
+    const urlsRaw = Array.isArray(obj.urls)
+      ? obj.urls
+      : typeof obj.urls === 'string'
+        ? [obj.urls]
+        : [];
+    const urls = urlsRaw
+      .filter((u): u is string => typeof u === 'string')
+      .map((u) => u.trim())
+      .filter((u) => {
+        const lower = u.toLowerCase();
+        return ALLOWED_ICE_URL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+      });
+    if (urls.length === 0) continue;
+
+    const clean: RTCIceServer = { urls: urls.length === 1 ? urls[0] : urls };
+    if (typeof obj.username === 'string' && obj.username.trim()) {
+      clean.username = obj.username.trim();
+    }
+    if (typeof obj.credential === 'string' && obj.credential.trim()) {
+      clean.credential = obj.credential.trim();
+    }
+    result.push(clean);
+  }
+  return result;
+}
+
+export function mergePeerIceConfig(
+  baseConfig: RTCConfiguration,
+  runtimeServers: RTCIceServer[]
+): RTCConfiguration {
+  const baseServers = baseConfig.iceServers ?? [];
+  const seen = new Set(
+    baseServers.map((s) => `${JSON.stringify(s.urls)}|${s.username ?? ''}`)
+  );
+  const merged: RTCIceServer[] = [...baseServers];
+  for (const s of runtimeServers) {
+    const key = `${JSON.stringify(s.urls)}|${s.username ?? ''}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(s);
+    }
+  }
+  return {
+    ...baseConfig,
+    iceServers: merged,
+  };
+}
+
+/**
+ * Loads ICE/TURN servers from the backend `/api/turn-config` route (so runtime
+ * server secrets work even when not baked into Vite's build), merging them with
+ * the built-in STUN servers and any build-time `VITE_TURN_*` values.
+ * Falls back cleanly to `buildPeerIceConfig()` on timeout or static hosting.
+ */
+export async function fetchPeerIceConfig(
+  timeoutMs = TURN_CONFIG_FETCH_TIMEOUT_MS
+): Promise<RTCConfiguration> {
+  const baseConfig = buildPeerIceConfig();
+  if (typeof fetch !== 'function') return baseConfig;
+
+  const now = Date.now();
+  if (cachedRuntimeIceConfig && now < cachedRuntimeIceConfig.expiresAt) {
+    return cachedRuntimeIceConfig.config;
+  }
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timeoutId =
+    controller && typeof window !== 'undefined'
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  try {
+    const res = await fetch('/api/turn-config', {
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    if (!res.ok) return baseConfig;
+    const data: unknown = await res.json();
+    const runtimeServers = sanitizeRuntimeIceServers(
+      (data as { iceServers?: unknown } | null)?.iceServers
+    );
+    const merged = mergePeerIceConfig(baseConfig, runtimeServers);
+    if (runtimeServers.length > 0) {
+      cachedRuntimeIceConfig = {
+        config: merged,
+        expiresAt: now + TURN_CONFIG_CACHE_TTL_MS,
+      };
+    }
+    return merged;
+  } catch {
+    return baseConfig;
+  } finally {
+    if (timeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutId);
+    }
+  }
+}
+
 /**
  * Wraps outgoing messages as a JSON string inside a single-key object.
  *

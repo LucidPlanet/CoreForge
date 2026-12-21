@@ -29,9 +29,9 @@ import {
   PEER_ICE_DISCONNECT_GRACE_MS,
   PEER_SIGNALING_TIMEOUT_MS,
   PeerErrorCode,
-  buildPeerIceConfig,
   decodePeerEnvelope,
   encodePeerEnvelope,
+  fetchPeerIceConfig,
   formatPeerError,
   isFatalPeerErrorWhileConnected,
 } from '@/src/p2p/peerProtocol';
@@ -109,8 +109,6 @@ function generateRoomCode(length = 6): string {
 export function normalizeRoomCode(input: string): string {
   return input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
-
-const ICE_CONFIG = buildPeerIceConfig();
 
 function sendRawPeerMessage(conn: DataConnection, msg: PeerMessage): boolean {
   if (!conn.open) return false;
@@ -190,6 +188,7 @@ export function usePeerMatch(
   const hostIdRetriesRef = useRef<number>(0);
   const lobbyConfirmedRef = useRef<boolean>(false);
   const dataChannelOpenedRef = useRef<boolean>(false);
+  const sessionAttemptRef = useRef<number>(0);
 
   roleRef.current = role;
   statusRef.current = status;
@@ -224,6 +223,7 @@ export function usePeerMatch(
   }, [defaultTurnTimerEnabled, safeDefaultSeconds, status, role]);
 
   const cleanupPeer = useCallback(() => {
+    sessionAttemptRef.current += 1;
     clearAllTimers();
     reconnectAttemptsRef.current = 0;
     lobbyConfirmedRef.current = false;
@@ -980,89 +980,97 @@ export function usePeerMatch(
 
   const openHostPeer = useCallback(
     (cleanName: string, hostDeck: Deck) => {
+      const attemptId = ++sessionAttemptRef.current;
       const code = generateRoomCode();
       setRoomCode(code);
       setStatus('creating');
 
-      const peer = new Peer(`${PEER_PREFIX}${code}`, {
-        host: PEER_CLOUD_HOST,
-        port: PEER_CLOUD_PORT,
-        path: PEER_CLOUD_PATH,
-        secure: true,
-        config: ICE_CONFIG,
-      });
-      peerRef.current = peer;
+      void (async () => {
+        const iceConfig = await fetchPeerIceConfig();
+        if (sessionAttemptRef.current !== attemptId || leavingIntentionallyRef.current) {
+          return;
+        }
 
-      clearTimer(signalingTimeoutRef);
-      signalingTimeoutRef.current = window.setTimeout(() => {
-        signalingTimeoutRef.current = null;
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        if (statusRef.current === 'creating') {
+        const peer = new Peer(`${PEER_PREFIX}${code}`, {
+          host: PEER_CLOUD_HOST,
+          port: PEER_CLOUD_PORT,
+          path: PEER_CLOUD_PATH,
+          secure: true,
+          config: iceConfig,
+        });
+        peerRef.current = peer;
+
+        clearTimer(signalingTimeoutRef);
+        signalingTimeoutRef.current = window.setTimeout(() => {
+          signalingTimeoutRef.current = null;
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          if (statusRef.current === 'creating') {
+            cleanupPeer();
+            const formatted = formatPeerError({ type: 'network' }, 'host', code, 'P2P-SIG-TO');
+            setErrorCode(formatted.code);
+            setError(formatted.message);
+            setStatus('error');
+          }
+        }, PEER_SIGNALING_TIMEOUT_MS);
+
+        peer.on('open', () => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          clearTimer(signalingTimeoutRef);
+          reconnectAttemptsRef.current = 0;
+          if (statusRef.current === 'creating') {
+            setStatus('waiting_for_guest');
+          }
+        });
+
+        peer.on('connection', (conn) => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) {
+            conn.close();
+            return;
+          }
+          if (connRef.current && connRef.current.open) {
+            conn.close();
+            return;
+          }
+          attachConnectionHandlers(conn, 'host', cleanName, hostDeck);
+        });
+
+        peer.on('disconnected', () => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          scheduleSignalingReconnect(peer);
+        });
+
+        peer.on('error', (err) => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          const errType = (err as { type?: string } | undefined)?.type;
+
+          if (errType === 'unavailable-id' && statusRef.current === 'creating') {
+            if (hostIdRetriesRef.current < MAX_HOST_ID_RETRIES) {
+              hostIdRetriesRef.current += 1;
+              clearTimer(signalingTimeoutRef);
+              try {
+                peer.destroy();
+              } catch {
+                // ignore
+              }
+              peerRef.current = null;
+              openHostPeer(cleanName, hostDeck);
+              return;
+            }
+          }
+
+          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+            scheduleSignalingReconnect(peer);
+            return;
+          }
+
+          clearTimer(signalingTimeoutRef);
           cleanupPeer();
-          const formatted = formatPeerError({ type: 'network' }, 'host', code, 'P2P-SIG-TO');
+          const formatted = formatPeerError(err as { type?: string; message?: string }, 'host', code);
           setErrorCode(formatted.code);
           setError(formatted.message);
           setStatus('error');
-        }
-      }, PEER_SIGNALING_TIMEOUT_MS);
-
-      peer.on('open', () => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        clearTimer(signalingTimeoutRef);
-        reconnectAttemptsRef.current = 0;
-        if (statusRef.current === 'creating') {
-          setStatus('waiting_for_guest');
-        }
-      });
-
-      peer.on('connection', (conn) => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) {
-          conn.close();
-          return;
-        }
-        if (connRef.current && connRef.current.open) {
-          conn.close();
-          return;
-        }
-        attachConnectionHandlers(conn, 'host', cleanName, hostDeck);
-      });
-
-      peer.on('disconnected', () => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        scheduleSignalingReconnect(peer);
-      });
-
-      peer.on('error', (err) => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        const errType = (err as { type?: string } | undefined)?.type;
-
-        if (errType === 'unavailable-id' && statusRef.current === 'creating') {
-          if (hostIdRetriesRef.current < MAX_HOST_ID_RETRIES) {
-            hostIdRetriesRef.current += 1;
-            clearTimer(signalingTimeoutRef);
-            try {
-              peer.destroy();
-            } catch {
-              // ignore
-            }
-            peerRef.current = null;
-            openHostPeer(cleanName, hostDeck);
-            return;
-          }
-        }
-
-        if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
-          scheduleSignalingReconnect(peer);
-          return;
-        }
-
-        clearTimer(signalingTimeoutRef);
-        cleanupPeer();
-        const formatted = formatPeerError(err as { type?: string; message?: string }, 'host', code);
-        setErrorCode(formatted.code);
-        setError(formatted.message);
-        setStatus('error');
-      });
+        });
+      })();
     },
     [attachConnectionHandlers, cleanupPeer, scheduleSignalingReconnect]
   );
@@ -1147,94 +1155,103 @@ export function usePeerMatch(
       setRematchRequestedByGuest(false);
       setOpponentLeft(false);
 
-      const peer = new Peer({
-        host: PEER_CLOUD_HOST,
-        port: PEER_CLOUD_PORT,
-        path: PEER_CLOUD_PATH,
-        secure: true,
-        config: ICE_CONFIG,
-      });
-      peerRef.current = peer;
+      const attemptId = ++sessionAttemptRef.current;
 
-      clearTimer(signalingTimeoutRef);
-      signalingTimeoutRef.current = window.setTimeout(() => {
-        signalingTimeoutRef.current = null;
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        if (statusRef.current === 'connecting' && !connRef.current) {
-          cleanupPeer();
-          const formatted = formatPeerError({ type: 'network' }, 'guest', code, 'P2P-SIG-TO');
-          setErrorCode(formatted.code);
-          setError(formatted.message);
-          setStatus('error');
-        }
-      }, PEER_SIGNALING_TIMEOUT_MS);
-
-      peer.on('open', () => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        clearTimer(signalingTimeoutRef);
-        reconnectAttemptsRef.current = 0;
-
-        if (peer.disconnected || peer.destroyed) {
-          const formatted = formatPeerError({ type: 'network' }, 'guest', code);
-          setErrorCode(formatted.code);
-          setError(formatted.message);
-          setStatus('error');
+      void (async () => {
+        const iceConfig = await fetchPeerIceConfig();
+        if (sessionAttemptRef.current !== attemptId || leavingIntentionallyRef.current) {
           return;
         }
 
-        const conn = peer.connect(`${PEER_PREFIX}${code}`, {
-          reliable: true,
-          serialization: 'binary',
+        const peer = new Peer({
+          host: PEER_CLOUD_HOST,
+          port: PEER_CLOUD_PORT,
+          path: PEER_CLOUD_PATH,
+          secure: true,
+          config: iceConfig,
         });
-        if (!conn) {
-          const formatted = formatPeerError({ type: 'network' }, 'guest', code);
-          setErrorCode(formatted.code);
-          setError(formatted.message);
-          setStatus('error');
-          return;
-        }
+        peerRef.current = peer;
 
-        attachConnectionHandlers(conn, 'guest', cleanName, guestDeck);
-
-        clearTimer(connectTimeoutRef);
-        connectTimeoutRef.current = window.setTimeout(() => {
-          connectTimeoutRef.current = null;
+        clearTimer(signalingTimeoutRef);
+        signalingTimeoutRef.current = window.setTimeout(() => {
+          signalingTimeoutRef.current = null;
           if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-          if (!lobbyConfirmedRef.current && statusRef.current === 'connecting') {
-            const timeoutCode: PeerErrorCode = dataChannelOpenedRef.current
-              ? 'P2P-HS-TO'
-              : 'P2P-CONNECT-TO';
+          if (statusRef.current === 'connecting' && !connRef.current) {
             cleanupPeer();
-            const formatted = formatPeerError(null, 'guest', code, timeoutCode);
+            const formatted = formatPeerError({ type: 'network' }, 'guest', code, 'P2P-SIG-TO');
             setErrorCode(formatted.code);
             setError(formatted.message);
             setStatus('error');
           }
-        }, PEER_CONNECT_TIMEOUT_MS);
-      });
+        }, PEER_SIGNALING_TIMEOUT_MS);
 
-      peer.on('disconnected', () => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        scheduleSignalingReconnect(peer);
-      });
+        peer.on('open', () => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          clearTimer(signalingTimeoutRef);
+          reconnectAttemptsRef.current = 0;
 
-      peer.on('error', (err) => {
-        if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
-        const errType = (err as { type?: string } | undefined)?.type;
+          if (peer.disconnected || peer.destroyed) {
+            const formatted = formatPeerError({ type: 'network' }, 'guest', code);
+            setErrorCode(formatted.code);
+            setError(formatted.message);
+            setStatus('error');
+            return;
+          }
 
-        if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+          const conn = peer.connect(`${PEER_PREFIX}${code}`, {
+            reliable: true,
+            serialization: 'binary',
+          });
+          if (!conn) {
+            const formatted = formatPeerError({ type: 'network' }, 'guest', code);
+            setErrorCode(formatted.code);
+            setError(formatted.message);
+            setStatus('error');
+            return;
+          }
+
+          attachConnectionHandlers(conn, 'guest', cleanName, guestDeck);
+
+          clearTimer(connectTimeoutRef);
+          connectTimeoutRef.current = window.setTimeout(() => {
+            connectTimeoutRef.current = null;
+            if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+            if (!lobbyConfirmedRef.current && statusRef.current === 'connecting') {
+              const timeoutCode: PeerErrorCode = dataChannelOpenedRef.current
+                ? 'P2P-HS-TO'
+                : 'P2P-CONNECT-TO';
+              cleanupPeer();
+              const formatted = formatPeerError(null, 'guest', code, timeoutCode);
+              setErrorCode(formatted.code);
+              setError(formatted.message);
+              setStatus('error');
+            }
+          }, PEER_CONNECT_TIMEOUT_MS);
+        });
+
+        peer.on('disconnected', () => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
           scheduleSignalingReconnect(peer);
-          return;
-        }
+        });
 
-        clearTimer(signalingTimeoutRef);
-        clearTimer(connectTimeoutRef);
-        cleanupPeer();
-        const formatted = formatPeerError(err as { type?: string; message?: string }, 'guest', code);
-        setErrorCode(formatted.code);
-        setError(formatted.message);
-        setStatus('error');
-      });
+        peer.on('error', (err) => {
+          if (peerRef.current !== peer || leavingIntentionallyRef.current) return;
+          const errType = (err as { type?: string } | undefined)?.type;
+
+          if (connRef.current?.open && !isFatalPeerErrorWhileConnected(errType)) {
+            scheduleSignalingReconnect(peer);
+            return;
+          }
+
+          clearTimer(signalingTimeoutRef);
+          clearTimer(connectTimeoutRef);
+          cleanupPeer();
+          const formatted = formatPeerError(err as { type?: string; message?: string }, 'guest', code);
+          setErrorCode(formatted.code);
+          setError(formatted.message);
+          setStatus('error');
+        });
+      })();
     },
     [attachConnectionHandlers, cleanupPeer, scheduleSignalingReconnect]
   );
