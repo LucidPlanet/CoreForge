@@ -194,6 +194,7 @@ export function usePeerMatch(
   const dataChannelOpenedRef = useRef<boolean>(false);
   const sessionAttemptRef = useRef<number>(0);
   const hasTurnRef = useRef<boolean>(false);
+  const turnStatusRef = useRef<string>('init');
   const localCandidateTypesRef = useRef<Set<string>>(new Set());
   const remoteCandidateTypesRef = useRef<Set<string>>(new Set());
   const lastWebRtcErrorRef = useRef<string | null>(null);
@@ -707,6 +708,7 @@ export function usePeerMatch(
         return formatIceDiagnosticSummary({
           role: currentRole,
           hasTurn: hasTurnRef.current,
+          turnStatus: turnStatusRef.current,
           iceState: pc?.iceConnectionState,
           connState: pc?.connectionState,
           localCandidates: localCandidateTypesRef.current,
@@ -1122,6 +1124,7 @@ export function usePeerMatch(
           return;
         }
         hasTurnRef.current = iceResult.hasTurn;
+        turnStatusRef.current = iceResult.turnStatus;
 
         const peer = new Peer(`${PEER_PREFIX}${code}`, {
           host: PEER_CLOUD_HOST,
@@ -1214,6 +1217,7 @@ export function usePeerMatch(
               ? formatIceDiagnosticSummary({
                   role: 'host',
                   hasTurn: hasTurnRef.current,
+                  turnStatus: turnStatusRef.current,
                   iceState: activePc?.iceConnectionState,
                   connState: activePc?.connectionState,
                   localCandidates: localCandidateTypesRef.current,
@@ -1325,6 +1329,7 @@ export function usePeerMatch(
           return;
         }
         hasTurnRef.current = iceResult.hasTurn;
+        turnStatusRef.current = iceResult.turnStatus;
 
         const peer = new Peer({
           host: PEER_CLOUD_HOST,
@@ -1388,6 +1393,7 @@ export function usePeerMatch(
                 ? formatIceDiagnosticSummary({
                     role: 'guest',
                     hasTurn: hasTurnRef.current,
+                    turnStatus: turnStatusRef.current,
                     iceState: activePc?.iceConnectionState,
                     connState: activePc?.connectionState,
                     localCandidates: localCandidateTypesRef.current,
@@ -1438,6 +1444,7 @@ export function usePeerMatch(
               ? formatIceDiagnosticSummary({
                   role: 'guest',
                   hasTurn: hasTurnRef.current,
+                  turnStatus: turnStatusRef.current,
                   iceState: activePc?.iceConnectionState,
                   connState: activePc?.connectionState,
                   localCandidates: localCandidateTypesRef.current,

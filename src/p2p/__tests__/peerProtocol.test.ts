@@ -94,9 +94,9 @@ describe('peerProtocol', () => {
     expect(defaultCfg.iceCandidatePoolSize).toBe(0);
 
     const withTurn = buildPeerIceConfig({
-      VITE_TURN_URLS: 'turn:relay.example.com:3478, turns:relay.example.com:5349',
-      VITE_TURN_USERNAME: 'user1',
-      VITE_TURN_CREDENTIAL: 'cred1',
+      VITE_TURN_URLS: '"turn:relay.example.com:3478; turns:relay.example.com:5349"',
+      VITE_TURN_USERNAME: '"user1"',
+      VITE_TURN_CREDENTIAL: "'cred1'",
     });
     const turnServers = (withTurn.iceServers ?? []).filter((s) => s.username === 'user1');
     expect(turnServers).toEqual([
@@ -172,12 +172,27 @@ describe('peerProtocol', () => {
     const summary = formatIceDiagnosticSummary({
       role: 'guest',
       hasTurn: true,
+      turnStatus: 'api:4',
       iceState: 'failed',
       localCandidates: ['host', 'relay/tcp'],
       remoteCandidates: ['host'],
       reason: 'unknown ufrag',
     });
-    expect(summary).toBe('TURN:yes · ICE:failed · L:host,relay/tcp · R:host · guest · unknown ufrag');
+    expect(summary).toBe(
+      'TURN:yes(api:4) · ICE:failed · L:host,relay/tcp · R:host · guest · unknown ufrag'
+    );
+
+    const noTurnSummary = formatIceDiagnosticSummary({
+      role: 'guest',
+      hasTurn: false,
+      turnStatus: '404',
+      iceState: 'disconnected',
+      localCandidates: ['host', 'srflx'],
+      remoteCandidates: ['host', 'srflx'],
+    });
+    expect(noTurnSummary).toBe(
+      'TURN:no(404) · ICE:disconnected · L:host,srflx · R:host,srflx · guest'
+    );
   });
 
   it('formats PeerJS errors into clear actionable messages with diagnostic error codes', () => {

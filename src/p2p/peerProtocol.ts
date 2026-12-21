@@ -31,6 +31,18 @@ export interface PeerIceConfigResult {
   config: RTCConfiguration;
   hasTurn: boolean;
   turnServerCount: number;
+  turnStatus: string;
+}
+
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
 }
 
 /**
@@ -82,13 +94,13 @@ export function buildPeerIceConfig(env?: TurnEnvInput): RTCConfiguration {
 
   const iceServers: RTCIceServer[] = [...DEFAULT_STUN_SERVERS];
 
-  const rawUrls = (source.VITE_TURN_URLS ?? '')
-    .split(',')
-    .map((s) => s.trim())
+  const rawUrls = stripOuterQuotes(source.VITE_TURN_URLS ?? '')
+    .split(/[,;\n]+/)
+    .map((s) => stripOuterQuotes(s))
     .filter(Boolean);
   if (rawUrls.length > 0) {
-    const username = source.VITE_TURN_USERNAME?.trim();
-    const credential = source.VITE_TURN_CREDENTIAL?.trim();
+    const username = stripOuterQuotes(source.VITE_TURN_USERNAME ?? '');
+    const credential = stripOuterQuotes(source.VITE_TURN_CREDENTIAL ?? '');
     for (const url of rawUrls) {
       const lower = url.toLowerCase();
       const needsAuth = lower.startsWith('turn:') || lower.startsWith('turns:');
@@ -180,23 +192,9 @@ export function mergePeerIceConfig(
  * the built-in STUN servers and any build-time `VITE_TURN_*` values.
  * Falls back cleanly to `buildPeerIceConfig()` on timeout or static hosting.
  */
-export async function fetchPeerIceConfigWithMeta(
-  timeoutMs = TURN_CONFIG_FETCH_TIMEOUT_MS
-): Promise<PeerIceConfigResult> {
-  const baseConfig = buildPeerIceConfig();
-  const baseCount = countTurnServers(baseConfig);
-  const fallback: PeerIceConfigResult = {
-    config: baseConfig,
-    hasTurn: baseCount > 0,
-    turnServerCount: baseCount,
-  };
-  if (typeof fetch !== 'function') return fallback;
-
-  const now = Date.now();
-  if (cachedRuntimeIceConfig && now < cachedRuntimeIceConfig.expiresAt) {
-    return cachedRuntimeIceConfig.result;
-  }
-
+async function requestTurnConfigOnce(
+  timeoutMs: number
+): Promise<{ servers: RTCIceServer[]; status: string }> {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timeoutId =
     controller && typeof window !== 'undefined'
@@ -206,38 +204,86 @@ export async function fetchPeerIceConfigWithMeta(
   try {
     const res = await fetch('/api/turn-config', {
       cache: 'no-store',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
       signal: controller?.signal,
     });
-    if (!res.ok) return fallback;
+    if (!res.ok) {
+      return { servers: [], status: String(res.status) };
+    }
     const contentType = res.headers?.get?.('content-type') ?? '';
     if (contentType && !contentType.toLowerCase().includes('application/json')) {
-      return fallback;
+      return { servers: [], status: 'html' };
     }
     const data: unknown = await res.json();
-    const runtimeServers = sanitizeRuntimeIceServers(
+    const servers = sanitizeRuntimeIceServers(
       (data as { iceServers?: unknown } | null)?.iceServers
     );
-    const merged = mergePeerIceConfig(baseConfig, runtimeServers);
-    const turnServerCount = countTurnServers(merged);
-    const result: PeerIceConfigResult = {
-      config: merged,
-      hasTurn: turnServerCount > 0,
-      turnServerCount,
+    return {
+      servers,
+      status: servers.length > 0 ? `api:${servers.length}` : 'empty',
     };
-    if (runtimeServers.length > 0) {
-      cachedRuntimeIceConfig = {
-        result,
-        expiresAt: now + TURN_CONFIG_CACHE_TTL_MS,
-      };
-    }
-    return result;
-  } catch {
-    return fallback;
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    return { servers: [], status: name === 'AbortError' ? 'timeout' : 'net' };
   } finally {
     if (timeoutId !== null && typeof window !== 'undefined') {
       window.clearTimeout(timeoutId);
     }
   }
+}
+
+export async function fetchPeerIceConfigWithMeta(
+  timeoutMs = TURN_CONFIG_FETCH_TIMEOUT_MS
+): Promise<PeerIceConfigResult> {
+  const baseConfig = buildPeerIceConfig();
+  const baseCount = countTurnServers(baseConfig);
+  const envFallback: PeerIceConfigResult = {
+    config: baseConfig,
+    hasTurn: baseCount > 0,
+    turnServerCount: baseCount,
+    turnStatus: baseCount > 0 ? `env:${baseCount}` : 'no-fetch',
+  };
+  if (typeof fetch !== 'function') return envFallback;
+
+  const now = Date.now();
+  if (cachedRuntimeIceConfig && now < cachedRuntimeIceConfig.expiresAt) {
+    return cachedRuntimeIceConfig.result;
+  }
+
+  let attempt = await requestTurnConfigOnce(timeoutMs);
+  // One quick retry helps on mobile cellular handoffs or waking serverless containers.
+  if (
+    attempt.servers.length === 0 &&
+    (attempt.status === 'net' || attempt.status === 'timeout' || /^5\d\d$/.test(attempt.status))
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    attempt = await requestTurnConfigOnce(timeoutMs);
+  }
+
+  const merged = mergePeerIceConfig(baseConfig, attempt.servers);
+  const turnServerCount = countTurnServers(merged);
+  const hasTurn = turnServerCount > 0;
+  const turnStatus =
+    attempt.servers.length > 0
+      ? `api:${turnServerCount}`
+      : hasTurn
+        ? `env:${baseCount}`
+        : attempt.status;
+
+  const result: PeerIceConfigResult = {
+    config: merged,
+    hasTurn,
+    turnServerCount,
+    turnStatus,
+  };
+  if (attempt.servers.length > 0) {
+    cachedRuntimeIceConfig = {
+      result,
+      expiresAt: now + TURN_CONFIG_CACHE_TTL_MS,
+    };
+  }
+  return result;
 }
 
 export async function fetchPeerIceConfig(
@@ -387,6 +433,7 @@ export function isNonFatalWebRtcError(err: PeerErrorLike | string | null | undef
 export interface IceDiagnosticInput {
   role: 'host' | 'guest';
   hasTurn: boolean;
+  turnStatus?: string;
   iceState?: string;
   connState?: string;
   localCandidates: Iterable<string>;
@@ -397,8 +444,15 @@ export interface IceDiagnosticInput {
 export function formatIceDiagnosticSummary(info: IceDiagnosticInput): string {
   const local = Array.from(info.localCandidates);
   const remote = Array.from(info.remoteCandidates);
+  const turnLabel = info.hasTurn
+    ? info.turnStatus
+      ? `TURN:yes(${info.turnStatus})`
+      : 'TURN:yes'
+    : info.turnStatus
+      ? `TURN:no(${info.turnStatus})`
+      : 'TURN:no';
   const parts: string[] = [
-    `TURN:${info.hasTurn ? 'yes' : 'no'}`,
+    turnLabel,
     `ICE:${info.iceState || 'unknown'}`,
     `L:${local.length > 0 ? local.join(',') : 'none'}`,
     `R:${remote.length > 0 ? remote.join(',') : 'none'}`,

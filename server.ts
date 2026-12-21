@@ -34,10 +34,21 @@ function isRateLimited(clientKey: string): boolean {
   return false;
 }
 
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function getRuntimeTurnIceServers(): RTCIceServer[] {
-  const rawUrls = (process.env.TURN_URLS || process.env.VITE_TURN_URLS || '')
-    .split(',')
-    .map((u) => u.trim())
+  const rawUrls = stripOuterQuotes(process.env.TURN_URLS || process.env.VITE_TURN_URLS || '')
+    .split(/[,;\n]+/)
+    .map((u) => stripOuterQuotes(u))
     .filter((u) => {
       if (!u) return false;
       const lower = u.toLowerCase();
@@ -48,8 +59,10 @@ function getRuntimeTurnIceServers(): RTCIceServer[] {
     return [];
   }
 
-  const username = (process.env.TURN_USERNAME || process.env.VITE_TURN_USERNAME || '').trim();
-  const credential = (process.env.TURN_CREDENTIAL || process.env.VITE_TURN_CREDENTIAL || '').trim();
+  const username = stripOuterQuotes(process.env.TURN_USERNAME || process.env.VITE_TURN_USERNAME || '');
+  const credential = stripOuterQuotes(
+    process.env.TURN_CREDENTIAL || process.env.VITE_TURN_CREDENTIAL || ''
+  );
 
   // Emit one RTCIceServer per URL so mobile Safari/WebKit and older Android WebViews
   // do not drop mixed turn:/turns:/?transport=tcp entries inside a single urls array.
