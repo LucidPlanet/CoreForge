@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Shield,
+  Shuffle,
   Sparkles,
   Swords,
   Timer,
@@ -48,6 +49,15 @@ import {
 /* Match Setup View                                                           */
 /* -------------------------------------------------------------------------- */
 
+const RANDOM_PLAYER_DECK_ID = '__random_player__';
+const RANDOM_CPU_PRESET_ID = '__random_cpu_preset__';
+const RANDOM_CPU_SAVED_ID = '__random_cpu_saved__';
+
+export interface RandomDeckPools {
+  playerDeckPool?: Deck[];
+  cpuDeckPool?: Deck[];
+}
+
 interface MatchSetupViewProps {
   savedDecks: Deck[];
   hideStarterDecks: boolean;
@@ -63,7 +73,8 @@ interface MatchSetupViewProps {
     firstPlayer: 'player1' | 'player2' | 'random',
     turnTimerSeconds: number | null,
     difficulty: CpuDifficulty,
-    testMode: boolean
+    testMode: boolean,
+    randomPools?: RandomDeckPools
   ) => void;
   onHoverCard?: (cardId: CardId | null) => void;
 }
@@ -125,12 +136,27 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
     [validSaved]
   );
 
+  const isRandomPlayerSelected =
+    selectedPlayerDeckId === RANDOM_PLAYER_DECK_ID && playerChoices.length > 0;
+  const isRandomCpuPresetSelected = selectedCpuDeckId === RANDOM_CPU_PRESET_ID;
+  const isRandomCpuSavedSelected =
+    selectedCpuDeckId === RANDOM_CPU_SAVED_ID && validSaved.length > 0;
+
   const selectedPlayerDeck =
     playerChoices.find((p) => p.deck.id === selectedPlayerDeckId)?.deck ??
     playerChoices[0]?.deck ??
     null;
   const selectedCpuDeck =
     allCpuDecks.find((d) => d.id === selectedCpuDeckId) ?? PRESET_DECKS[1];
+
+  const activeRandomPools: RandomDeckPools = {
+    playerDeckPool: isRandomPlayerSelected ? playerChoices.map((p) => p.deck) : undefined,
+    cpuDeckPool: isRandomCpuPresetSelected
+      ? PRESET_DECKS
+      : isRandomCpuSavedSelected
+        ? validSaved
+        : undefined,
+  };
 
   const renderStartControls = (isMobile = false) => (
     <div
@@ -184,7 +210,8 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
             firstPlayer,
             turnTimerEnabled ? turnTimerSeconds : null,
             cpuDifficulty,
-            testMode
+            testMode,
+            activeRandomPools
           )
         }
         className={`inline-flex ${
@@ -255,9 +282,31 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
           ) : (
             <div className="relative flex-1 lg:min-h-[380px]">
               <div className="grid grid-cols-1 gap-2.5 max-h-[380px] overflow-y-auto cf-scroll pr-1 lg:absolute lg:inset-0 lg:max-h-none lg:content-start">
+              <button
+                type="button"
+                onClick={() => setSelectedPlayerDeckId(RANDOM_PLAYER_DECK_ID)}
+                onMouseEnter={() => onHoverCard?.(null)}
+                className={`flex items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
+                  isRandomPlayerSelected
+                    ? 'border-sky-400 bg-sky-500/15'
+                    : 'border-[#14394f] bg-[#041520]/80 hover:border-sky-500/50'
+                }`}
+              >
+                <div className="flex aspect-[5/7] w-11 shrink-0 items-center justify-center rounded-md border border-sky-400/35 bg-sky-500/15 text-sky-300">
+                  <Shuffle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-sm text-white">
+                    Random
+                  </span>
+                </div>
+                {isRandomPlayerSelected && (
+                  <Check className="h-4 w-4 text-sky-400 shrink-0" />
+                )}
+              </button>
               {playerChoices.map(({ deck, badge }) => {
                 const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
-                const selected = selectedPlayerDeck?.id === deck.id;
+                const selected = !isRandomPlayerSelected && selectedPlayerDeck?.id === deck.id;
                 return (
                   <button
                     key={deck.id}
@@ -358,9 +407,41 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-2.5 max-h-[300px] overflow-y-auto cf-scroll pr-1">
+                {(() => {
+                  const tabRandomId =
+                    cpuDeckTab === 'preset' ? RANDOM_CPU_PRESET_ID : RANDOM_CPU_SAVED_ID;
+                  const tabRandomSelected = selectedCpuDeckId === tabRandomId;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCpuDeckId(tabRandomId)}
+                      onMouseEnter={() => onHoverCard?.(null)}
+                      className={`flex items-center gap-3 rounded-lg border p-2.5 text-left transition-colors ${
+                        tabRandomSelected
+                          ? 'border-rose-400 bg-rose-500/15'
+                          : 'border-[#14394f] bg-[#041520]/80 hover:border-rose-500/45'
+                      }`}
+                    >
+                      <div className="flex aspect-[5/7] w-11 shrink-0 items-center justify-center rounded-md border border-rose-400/35 bg-rose-500/15 text-rose-300">
+                        <Shuffle className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-sm text-white">
+                          Random
+                        </span>
+                      </div>
+                      {tabRandomSelected && (
+                        <Check className="h-4 w-4 text-rose-400 shrink-0" />
+                      )}
+                    </button>
+                  );
+                })()}
                 {cpuDeckList.map((deck) => {
                   const leader = deck.leaderId ? getCardById(deck.leaderId) : undefined;
-                  const selected = deck.id === selectedCpuDeck.id;
+                  const selected =
+                    !isRandomCpuPresetSelected &&
+                    !isRandomCpuSavedSelected &&
+                    deck.id === selectedCpuDeck.id;
                   return (
                     <button
                       key={deck.id}

@@ -55,6 +55,7 @@ import {
   CardPlayOptionModal,
   HandLimitDiscardModal,
   MatchSetupView,
+  RandomDeckPools,
   PendingInteractionModal,
   PileInspectorModal,
   VictoryDefeatModal,
@@ -208,6 +209,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [cpuMatchConfig, setCpuMatchConfig] = useState<{
     playerDeck: Deck;
     cpuDeck: Deck;
+    playerDeckPool?: Deck[];
+    cpuDeckPool?: Deck[];
     startingPlayerId: PlayerId;
     turnTimerSeconds: number | null;
     difficulty: CpuDifficulty;
@@ -1316,14 +1319,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
     setCpuGameState(next);
   }, []);
 
+  const pickRandomDeck = (pool: Deck[]): Deck =>
+    pool[Math.floor(Math.random() * pool.length)];
+
   const startCpuMatch = (
     playerDeck: Deck,
     cpuDeck: Deck,
     firstChoice: 'player1' | 'player2' | 'random',
     turnTimerSeconds: number | null,
     difficulty: CpuDifficulty = preferences.defaultCpuDifficulty,
-    testMode: boolean = false
+    testMode: boolean = false,
+    randomPools?: RandomDeckPools
   ) => {
+    const resolvedPlayerDeck =
+      randomPools?.playerDeckPool && randomPools.playerDeckPool.length > 0
+        ? pickRandomDeck(randomPools.playerDeckPool)
+        : playerDeck;
+    const resolvedCpuDeck =
+      randomPools?.cpuDeckPool && randomPools.cpuDeckPool.length > 0
+        ? pickRandomDeck(randomPools.cpuDeckPool)
+        : cpuDeck;
     const startingPlayerId: PlayerId =
       firstChoice === 'random' ? (Math.random() < 0.5 ? 'player1' : 'player2') : firstChoice;
     const seed = Date.now() & 0x7fffffff;
@@ -1339,8 +1354,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       recorded: false,
     };
     const cleanSetup: ReplayMatchSetup = {
-      player1Deck: playerDeck,
-      player2Deck: cpuDeck,
+      player1Deck: resolvedPlayerDeck,
+      player2Deck: resolvedCpuDeck,
       player1Name: preferences.playerName.trim() || 'You',
       player2Name: `CPU (${CPU_DIFFICULTY_LABELS[difficulty]})`,
       startingPlayerId,
@@ -1359,8 +1374,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
     };
     setCpuCompletedReplay(null);
     setCpuMatchConfig({
-      playerDeck,
-      cpuDeck,
+      playerDeck: resolvedPlayerDeck,
+      cpuDeck: resolvedCpuDeck,
+      playerDeckPool: randomPools?.playerDeckPool,
+      cpuDeckPool: randomPools?.cpuDeckPool,
       startingPlayerId,
       turnTimerSeconds,
       difficulty,
@@ -5082,7 +5099,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     cpuMatchConfig.startingPlayerId,
                     cpuMatchConfig.turnTimerSeconds,
                     cpuMatchConfig.difficulty,
-                    cpuMatchConfig.testMode
+                    cpuMatchConfig.testMode,
+                    {
+                      playerDeckPool: cpuMatchConfig.playerDeckPool,
+                      cpuDeckPool: cpuMatchConfig.cpuDeckPool,
+                    }
                   )
               : undefined
         }
