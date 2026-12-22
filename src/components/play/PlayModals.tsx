@@ -591,6 +591,7 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
   const opp = state.players[oppId];
   const player = state.players[interaction.playerId];
   const playerCosmetics = cosmeticsByPlayer ? cosmeticsByPlayer[interaction.playerId] : undefined;
+  const oppCosmetics = cosmeticsByPlayer ? cosmeticsByPlayer[oppId] : undefined;
   const sourceCard = interaction.sourceCardId
     ? getCardById(interaction.sourceCardId)
     : undefined;
@@ -673,6 +674,44 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
               </div>
             </div>
           )}
+
+          {interaction.kind === 'REVEAL_CARD_CONFIRM' && (() => {
+            const revealedId = candidateIds[0];
+            const revealedCard = revealedId ? getCardById(revealedId) : undefined;
+            const wasDiscarded = revealedCard?.type === 'Action Card';
+            return (
+              <div className="flex flex-col items-center gap-4">
+                {revealedCard && (
+                  <div
+                    className={`w-44 max-w-[60vw] overflow-hidden rounded-lg shadow-xl ring-2 ${
+                      wasDiscarded ? 'ring-rose-400/75' : 'ring-sky-400/55'
+                    }`}
+                    onMouseEnter={() => onHoverCard?.(revealedId, oppId)}
+                    onMouseLeave={() => onHoverCard?.(null)}
+                  >
+                    <CardVisual
+                      card={revealedCard}
+                      size="md"
+                      cosmetics={oppCosmetics}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDispatch({
+                      type: 'RESOLVE_INTERACTION',
+                      playerId: interaction.playerId,
+                      accept: true,
+                    })
+                  }
+                  className="cursor-pointer rounded-lg bg-sky-500 px-6 py-2.5 text-xs font-bold text-slate-950 transition-colors hover:bg-sky-400 focus-visible:outline-2 focus-visible:outline-sky-300"
+                >
+                  Confirm
+                </button>
+              </div>
+            );
+          })()}
 
           {interaction.kind === 'PREVENT_DEFEAT_CHOICE' && (() => {
             const sourceCard = interaction.sourceCardId

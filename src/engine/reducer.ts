@@ -1791,7 +1791,9 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
       const idx = Math.floor(rnd.value * opp.hand.length);
       const pickedId = opp.hand[idx];
       const pickedCard = getCardById(pickedId);
-      if (pickedCard?.type === 'Action Card') {
+      const revealedName = pickedCard?.name ?? pickedId;
+      const isActionCard = pickedCard?.type === 'Action Card';
+      if (isActionCard) {
         const nextHand = [...opp.hand];
         nextHand.splice(idx, 1);
         next = {
@@ -1805,15 +1807,31 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
             },
           },
         };
-        return appendLog(
+        next = appendLog(
           next,
-          `Chloe Price reveals ${pickedCard.name} (Action Card) and discards it!`
+          `Chloe Price reveals ${revealedName} (Action Card) and discards it!`
+        );
+      } else {
+        next = appendLog(
+          next,
+          `Chloe Price reveals ${revealedName} (not an Action Card).`
         );
       }
-      return appendLog(
-        next,
-        `Chloe Price reveals ${pickedCard?.name ?? pickedId} (not an Action Card).`
-      );
+      return {
+        ...next,
+        pendingInteraction: {
+          id: `int_${next.nextInstanceCounter + 1}`,
+          kind: 'REVEAL_CARD_CONFIRM',
+          playerId,
+          sourceCardId: '015',
+          sourceInstanceId: instanceId,
+          title: 'Chloe Price — Everybody Lies',
+          description: isActionCard
+            ? `Revealed ${revealedName} (Action Card) from ${opp.name}'s hand and discarded it.`
+            : `Revealed ${revealedName} from ${opp.name}'s hand (not an Action Card).`,
+          candidateIds: [pickedId],
+        },
+      };
     }
     case '016_good_man': {
       if (player.hand.length === 0) return next;
@@ -4198,6 +4216,10 @@ function handleResolveInteractionBody(
         next,
         `Max Caulfield's Focus ${keep ? 'adds the top card to hand' : `discards ${getCardById(top)?.name ?? top}`}.`
       );
+    }
+
+    case 'REVEAL_CARD_CONFIRM': {
+      return next;
     }
 
     case 'DISCARD_HAND_CARD_THEN_SEARCH': {

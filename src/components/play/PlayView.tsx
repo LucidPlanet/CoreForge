@@ -2906,9 +2906,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
     Math.min(maxSafeHandW, Math.round(baseHandW * (battleScale.handCardScale / 100)))
   );
 
-  const sideRel = battleScale.sideZonesScale / 100;
-  const charRel = battleScale.characterScale / 100;
-  const arRel = battleScale.actionZoneScale / 100;
+  const sideRel = isCompactMobile ? 1 : battleScale.sideZonesScale / 100;
+  const charRel = isCompactMobile ? 1 : battleScale.characterScale / 100;
+  const arRel = isCompactMobile ? 1 : battleScale.actionZoneScale / 100;
   const midRel = Math.max(charRel, arRel);
 
   const rowGapPx = isCompactLandscape ? 2 : isMobilePortrait ? 4 : arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 8;

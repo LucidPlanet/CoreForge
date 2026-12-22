@@ -501,9 +501,10 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     Math.min(maxSafeHandW, Math.round(baseHandW * (battleScale.handCardScale / 100)))
   );
 
-  const sideRel = battleScale.sideZonesScale / 100;
-  const charRel = battleScale.characterScale / 100;
-  const arRel = battleScale.actionZoneScale / 100;
+  const isCompactReplay = arenaWidth < 680 || arenaHeight < 460;
+  const sideRel = isCompactReplay ? 1 : battleScale.sideZonesScale / 100;
+  const charRel = isCompactReplay ? 1 : battleScale.characterScale / 100;
+  const arRel = isCompactReplay ? 1 : battleScale.actionZoneScale / 100;
   const midRel = Math.max(charRel, arRel);
 
   const rowGapPx = arenaHeight < 360 ? 4 : arenaHeight < 500 ? 6 : 8;

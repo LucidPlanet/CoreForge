@@ -148,6 +148,10 @@ function chooseInteractionAction(
       return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: keep };
     }
 
+    case 'REVEAL_CARD_CONFIRM': {
+      return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: true };
+    }
+
     case 'DISCARD_HAND_CARD_THEN_SEARCH': {
       const candidates = inter.candidateIds ?? [];
       if (difficulty === 'easy') {

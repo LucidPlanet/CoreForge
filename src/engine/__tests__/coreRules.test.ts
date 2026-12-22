@@ -3453,4 +3453,144 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(getEffectiveDefense(nextTurn, bmNextTurn)).toBe(10);
     expect(getCardById('072')?.effects[0].duration).toBe('PERMANENT');
   });
+
+  it('015 Chloe Price opens a REVEAL_CARD_CONFIRM popup while preserving Action discard semantics', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 42,
+      startingPlayerId: 'player1',
+    });
+    const chloe = createBoardCharacterFromCard(base, '015', 'player1', 'player1');
+
+    // Case 1: Opponent hand has an Action Card ('001' Formify)
+    const actionHandState: GameState = {
+      ...chloe.state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...chloe.state.players,
+        player1: {
+          ...chloe.state.players.player1,
+          board: [chloe.character],
+        },
+        player2: {
+          ...chloe.state.players.player2,
+          hand: ['001'],
+          discardPile: [],
+        },
+      },
+    };
+    const activatedAction = applyAction(actionHandState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: chloe.character.instanceId,
+      abilityId: '015_everybody_lies',
+    });
+    const revealedAction = applyAction(activatedAction, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player2',
+    });
+    expect(revealedAction.pendingInteraction?.kind).toBe('REVEAL_CARD_CONFIRM');
+    expect(revealedAction.pendingInteraction?.playerId).toBe('player1');
+    expect(revealedAction.pendingInteraction?.sourceCardId).toBe('015');
+    expect(revealedAction.pendingInteraction?.candidateIds).toEqual(['001']);
+    expect(revealedAction.players.player2.hand).toEqual([]);
+    expect(revealedAction.players.player2.discardPile).toEqual(['001']);
+    expect(revealedAction.log.some((entry) => entry.includes('Formify'))).toBe(true);
+
+    const confirmedAction = applyAction(revealedAction, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      accept: true,
+    });
+    expect(confirmedAction.pendingInteraction).toBeNull();
+    expect(confirmedAction.players.player2.discardPile).toEqual(['001']);
+
+    // Case 2: Opponent hand has a non-Action Card ('051')
+    const charHandState: GameState = {
+      ...chloe.state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...chloe.state.players,
+        player1: {
+          ...chloe.state.players.player1,
+          board: [chloe.character],
+        },
+        player2: {
+          ...chloe.state.players.player2,
+          hand: ['051'],
+          discardPile: [],
+        },
+      },
+    };
+    const activatedChar = applyAction(charHandState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: chloe.character.instanceId,
+      abilityId: '015_everybody_lies',
+    });
+    const revealedChar = applyAction(activatedChar, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player2',
+    });
+    expect(revealedChar.pendingInteraction?.kind).toBe('REVEAL_CARD_CONFIRM');
+    expect(revealedChar.pendingInteraction?.candidateIds).toEqual(['051']);
+    expect(revealedChar.players.player2.hand).toEqual(['051']);
+    expect(revealedChar.players.player2.discardPile).toEqual([]);
+
+    const confirmedChar = applyAction(revealedChar, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player1',
+      accept: true,
+    });
+    expect(confirmedChar.pendingInteraction).toBeNull();
+    expect(confirmedChar.players.player2.hand).toEqual(['051']);
+
+    // Case 3: CPU auto-confirms its own REVEAL_CARD_CONFIRM interaction
+    const cpuRevealState: GameState = {
+      ...revealedChar,
+      pendingInteraction: {
+        ...revealedChar.pendingInteraction!,
+        playerId: 'player2',
+      },
+    };
+    const cpuChoice = chooseCpuAction(cpuRevealState, 'player2', 'medium');
+    expect(cpuChoice).toEqual({
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: true,
+    });
+
+    // Case 4: Empty opponent hand produces no reveal popup
+    const emptyHandState: GameState = {
+      ...chloe.state,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...chloe.state.players,
+        player1: {
+          ...chloe.state.players.player1,
+          board: [chloe.character],
+        },
+        player2: {
+          ...chloe.state.players.player2,
+          hand: [],
+        },
+      },
+    };
+    const activatedEmpty = applyAction(emptyHandState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: chloe.character.instanceId,
+      abilityId: '015_everybody_lies',
+    });
+    const afterEmpty = applyAction(activatedEmpty, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player2',
+    });
+    expect(afterEmpty.pendingInteraction).toBeNull();
+  });
 });

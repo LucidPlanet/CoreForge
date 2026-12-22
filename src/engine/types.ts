@@ -291,6 +291,7 @@ export interface ResponseWindow {
 
 export type PendingInteractionKind =
   | 'LOOK_TOP_DECK_KEEP_OR_DISCARD'
+  | 'REVEAL_CARD_CONFIRM'
   | 'DISCARD_HAND_CARD_THEN_SEARCH'
   | 'SEARCH_DECK'
   | 'CHOOSE_OPPONENT_HAND_LOCK'
