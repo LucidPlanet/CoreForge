@@ -921,7 +921,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     if (tutorRevealTimerRef.current !== null) {
       window.clearTimeout(tutorRevealTimerRef.current);
     }
-    const durationMs = reveal.cardIds.length > 1 ? 3400 : 2800;
+    const baseMs = preferences.tutorRevealDurationMs;
+    const durationMs = reveal.cardIds.length > 1 ? baseMs + 500 : baseMs;
     tutorRevealTimerRef.current = window.setTimeout(() => {
       tutorRevealTimerRef.current = null;
       setTutorRevealBanner((curr) => (curr?.id === reveal.id ? null : curr));
@@ -931,6 +932,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     gameState?.lastTutorReveal,
     viewerId,
     preferences.soundEffectsEnabled,
+    preferences.tutorRevealDurationMs,
   ]);
 
   // Cleanup tutor reveal timer on unmount

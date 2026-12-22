@@ -3,6 +3,7 @@ import type { CpuDifficulty } from '@/src/engine/cpu';
 export type { CpuDifficulty };
 export type ReduceAnimationsMode = 'system' | 'always' | 'never';
 export type CardMoveAnimationSpeed = 'off' | 'normal' | 'fast';
+export type TutorRevealDurationMs = 1200 | 1800 | 2800 | 4000;
 export type CpuSpeedPreset = 'fast' | 'normal' | 'relaxed';
 export type DeckbuilderGridDensity = 'comfortable' | 'compact';
 export type FoilType = 'silver' | 'holographic' | 'prismatic' | 'radiant';
@@ -137,6 +138,7 @@ export interface UserPreferences {
   showPlayableGlow: boolean;
   showHandCostBubble: boolean;
   showEventBanners: boolean;
+  tutorRevealDurationMs: TutorRevealDurationMs;
   autoZoomDelayMs: 150 | 260 | 450;
 
   // Battle Screen Sizing
@@ -173,6 +175,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   showPlayableGlow: true,
   showHandCostBubble: true,
   showEventBanners: true,
+  tutorRevealDurationMs: 1800,
   autoZoomDelayMs: 260,
   battleScale: { ...DEFAULT_BATTLE_SCALE },
   altArtCards: {},
@@ -285,6 +288,14 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       ? obj.cardMoveSpeed
       : DEFAULT_USER_PREFERENCES.cardMoveSpeed;
 
+  const tutorRevealDurationMs: TutorRevealDurationMs =
+    obj.tutorRevealDurationMs === 1200 ||
+    obj.tutorRevealDurationMs === 1800 ||
+    obj.tutorRevealDurationMs === 2800 ||
+    obj.tutorRevealDurationMs === 4000
+      ? obj.tutorRevealDurationMs
+      : DEFAULT_USER_PREFERENCES.tutorRevealDurationMs;
+
   const autoZoomDelayMs: 150 | 260 | 450 =
     obj.autoZoomDelayMs === 150 || obj.autoZoomDelayMs === 260 || obj.autoZoomDelayMs === 450
       ? obj.autoZoomDelayMs
@@ -322,6 +333,7 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       typeof obj.showEventBanners === 'boolean'
         ? obj.showEventBanners
         : DEFAULT_USER_PREFERENCES.showEventBanners,
+    tutorRevealDurationMs,
     autoZoomDelayMs,
     battleScale: sanitizeBattleScale(obj.battleScale),
     altArtCards: sanitizeAltArtCards(obj.altArtCards),

@@ -1975,6 +1975,10 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(sanitizePreferences({ cardMoveSpeed: 'off' }).cardMoveSpeed).toBe('off');
     expect(sanitizePreferences({ cardMoveSpeed: 'fast' }).cardMoveSpeed).toBe('fast');
     expect(sanitizePreferences({ cardMoveSpeed: 'invalid' }).cardMoveSpeed).toBe('normal');
+    expect(sanitizePreferences({}).tutorRevealDurationMs).toBe(1800);
+    expect(sanitizePreferences({ tutorRevealDurationMs: 1200 }).tutorRevealDurationMs).toBe(1200);
+    expect(sanitizePreferences({ tutorRevealDurationMs: 4000 }).tutorRevealDurationMs).toBe(4000);
+    expect(sanitizePreferences({ tutorRevealDurationMs: 999 }).tutorRevealDurationMs).toBe(1800);
 
     // 1. Deck -> Hand draw (player face-up flip reveal; opponent stays face-down)
     let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 910 });

@@ -33,6 +33,7 @@ import {
   DEFAULT_USER_PREFERENCES,
   DeckbuilderGridDensity,
   MAX_PLAYER_NAME_LENGTH,
+  TutorRevealDurationMs,
   MAX_TURN_TIMER_SECONDS,
   MIN_TURN_TIMER_SECONDS,
   ReduceAnimationsMode,
@@ -303,6 +304,38 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               checked={preferences.showEventBanners}
               onChange={(next) => onUpdatePreferences({ showEventBanners: next })}
             />
+
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <div className="text-sm font-semibold text-white">Card Search Banner Duration</div>
+                <p className="mt-0.5 text-xs text-sky-200/70">
+                  How long the opponent&apos;s deck search reveal banner stays visible.
+                </p>
+              </div>
+              <div className="inline-flex rounded-lg border border-[#1f4b66] bg-[#041520] p-0.5 text-xs tabular-nums">
+                {(
+                  [
+                    { ms: 1200, label: '1.2s' },
+                    { ms: 1800, label: '1.8s' },
+                    { ms: 2800, label: '2.8s' },
+                    { ms: 4000, label: '4s' },
+                  ] as { ms: TutorRevealDurationMs; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.ms}
+                    type="button"
+                    onClick={() => onUpdatePreferences({ tutorRevealDurationMs: opt.ms })}
+                    className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
+                      preferences.tutorRevealDurationMs === opt.ms
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'text-sky-200/75 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div>
