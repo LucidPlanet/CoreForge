@@ -267,7 +267,7 @@ export async function renderDecklistGridImage(options: {
     totalItems === 0 ? 220 : rows * TILE_H + Math.max(0, rows - 1) * ROW_GAP;
 
   const FOOTER_TOP = GRID_TOP + gridHeight + 24;
-  const FOOTER_H = 92;
+  const FOOTER_H = 74;
   const H = FOOTER_TOP + FOOTER_H + 36;
 
   const canvas = document.createElement('canvas');
@@ -326,16 +326,8 @@ export async function renderDecklistGridImage(options: {
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = '700 13px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = 'top';
-  ctx.fillText('CORE FORGE · DECK PROFILE', afterLogoX + 16, HEADER_Y + 32);
-
-  ctx.fillStyle = 'rgba(186, 230, 253, 0.72)';
-  ctx.font = '500 13px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(
-    metrics.validation.isValid ? 'Tournament Legal 30-Card Build' : 'Work-in-Progress Decklist',
-    afterLogoX + 16,
-    HEADER_Y + 54
-  );
+  ctx.textBaseline = 'middle';
+  ctx.fillText('CORE FORGE · DECK PROFILE', afterLogoX + 16, HEADER_Y + 50);
 
   // Deck Name
   const leftMaxW = 680;
@@ -625,7 +617,7 @@ export async function renderDecklistGridImage(options: {
     });
   }
 
-  // Footer Summary Bar: Energy Cost Curve + Series Breakdown
+  // Footer Summary Bar: Series Breakdown & Export Stamp
   drawRoundedRectPath(ctx, PAD, FOOTER_TOP, CONTENT_W, FOOTER_H, 16);
   ctx.fillStyle = '#072030';
   ctx.fill();
@@ -633,50 +625,13 @@ export async function renderDecklistGridImage(options: {
   ctx.strokeStyle = '#14394f';
   ctx.stroke();
 
-  // Left: Energy Cost Curve
-  ctx.fillStyle = 'rgba(125, 211, 252, 0.78)';
-  ctx.font = '700 11px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('ENERGY CURVE', PAD + 24, FOOTER_TOP + 22);
-
-  const maxBucket = Math.max(1, ...metrics.costBuckets.map((b) => b.count));
-  const barAreaX = PAD + 24;
-  const barBaseY = FOOTER_TOP + 68;
-  const maxBarH = 26;
-  const barW = 46;
-  const barGap = 10;
-
-  metrics.costBuckets.forEach((bucket, idx) => {
-    const bx = barAreaX + idx * (barW + barGap);
-    const barH = bucket.count > 0 ? Math.max(5, Math.round((bucket.count / maxBucket) * maxBarH)) : 3;
-
-    // Bar track
-    drawRoundedRectPath(ctx, bx, barBaseY - maxBarH, barW, maxBarH, 4);
-    ctx.fillStyle = '#041520';
-    ctx.fill();
-
-    // Active bar
-    drawRoundedRectPath(ctx, bx, barBaseY - barH, barW, barH, 4);
-    ctx.fillStyle = bucket.count > 0 ? '#38bdf8' : 'rgba(56, 189, 248, 0.16)';
-    ctx.fill();
-
-    // Label below + count inside/above
-    ctx.fillStyle = bucket.count > 0 ? '#f8fafc' : 'rgba(148, 163, 184, 0.55)';
-    ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${bucket.label}:${bucket.count}`, bx + barW / 2, FOOTER_TOP + 80);
-    ctx.textAlign = 'left';
-  });
-
-  // Right: Series Distribution & Export Stamp
-  const rightSectionX = PAD + 410;
-  const rightAvailW = PAD + CONTENT_W - 24 - rightSectionX;
+  const seriesX = PAD + 24;
+  const seriesAvailW = CONTENT_W - 48;
 
   ctx.fillStyle = 'rgba(125, 211, 252, 0.78)';
   ctx.font = '700 11px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SERIES MIX', rightSectionX, FOOTER_TOP + 28);
+  ctx.fillText('SERIES MIX', seriesX, FOOTER_TOP + 24);
 
   const seriesSummary =
     metrics.seriesBreakdown.length > 0
@@ -685,9 +640,9 @@ export async function renderDecklistGridImage(options: {
   ctx.fillStyle = '#e2e8f0';
   ctx.font = '600 14px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillText(
-    fitTextEllipsis(ctx, seriesSummary, rightAvailW - 240),
-    rightSectionX,
-    FOOTER_TOP + 54
+    fitTextEllipsis(ctx, seriesSummary, seriesAvailW - 240),
+    seriesX,
+    FOOTER_TOP + 48
   );
 
   const dateStr = new Date().toLocaleDateString(undefined, {
@@ -698,7 +653,7 @@ export async function renderDecklistGridImage(options: {
   ctx.fillStyle = 'rgba(186, 230, 253, 0.6)';
   ctx.font = '600 12px "JetBrains Mono", monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(`Core Forge · ${dateStr}`, PAD + CONTENT_W - 24, FOOTER_TOP + 46);
+  ctx.fillText(`Core Forge · ${dateStr}`, PAD + CONTENT_W - 24, FOOTER_TOP + FOOTER_H / 2);
   ctx.textAlign = 'left';
 
   const dataUrl = canvas.toDataURL('image/png');

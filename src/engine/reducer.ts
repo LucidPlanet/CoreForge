@@ -149,6 +149,7 @@ export function createGameState(
     responseWindow: null,
     pendingInteraction: null,
     lastEvent: null,
+    lastTutorReveal: null,
     log: ['Match started — 20 Core Health, 2 starting Core Energy, 4 cards drawn.'],
   };
 
@@ -173,6 +174,24 @@ export function createGameState(
   state = drawCards(state, 'player2', STARTING_HAND_SIZE);
 
   return state;
+}
+
+function recordTutorReveal(
+  state: GameState,
+  playerId: PlayerId,
+  cardIds: CardId[],
+  sourceCardId?: CardId
+): GameState {
+  if (cardIds.length === 0) return state;
+  return {
+    ...state,
+    lastTutorReveal: {
+      id: (state.lastTutorReveal?.id ?? 0) + 1,
+      playerId,
+      cardIds,
+      sourceCardId,
+    },
+  };
 }
 
 export function getNextPhase(current: TurnPhase, turnNumber: number): TurnPhase {
@@ -710,6 +729,7 @@ function executeSetupStep(state: GameState): GameState {
             },
           },
         };
+        next = recordTutorReveal(next, activeId, [rachelCard], '018');
         next = appendLog(
           next,
           `Chloe Price (Ariel)'s Costar triggers on Untap — added Rachel Amber to hand!`
@@ -785,6 +805,7 @@ function executeEndStepCleanup(state: GameState): GameState {
     const count = next.players[pid].pendingUndyneSearchCount;
     if (count > 0) {
       let p = next.players[pid];
+      const tutoredIds: CardId[] = [];
       for (let i = 0; i < count; i++) {
         const idx = p.deck.indexOf('077');
         if (idx !== -1) {
@@ -792,6 +813,7 @@ function executeEndStepCleanup(state: GameState): GameState {
           const [card] = nextDeck.splice(idx, 1);
           const shuf = shuffleWithRng(nextDeck, next);
           next = shuf.state;
+          tutoredIds.push(card);
           p = {
             ...next.players[pid],
             deck: shuf.shuffled,
@@ -813,6 +835,7 @@ function executeEndStepCleanup(state: GameState): GameState {
           },
         },
       };
+      next = recordTutorReveal(next, pid, tutoredIds, '076');
     }
   }
 
@@ -1053,7 +1076,7 @@ function resolveEffectByCardId(
         deckCopy.splice(idx, 1);
         const shuf = shuffleWithRng(deckCopy, next);
         next = shuf.state;
-        return {
+        next = {
           ...next,
           players: {
             ...next.players,
@@ -1064,6 +1087,11 @@ function resolveEffectByCardId(
             },
           },
         };
+        next = recordTutorReveal(next, playerId, [targetIds[0]], '011');
+        return appendLog(
+          next,
+          `${player.name} searched ${getCardById(targetIds[0])?.name ?? targetIds[0]} from deck.`
+        );
       }
       return {
         ...next,
@@ -1347,7 +1375,7 @@ function resolveEffectByCardId(
         deckCopy.splice(deckCopy.indexOf(targetIds[0]), 1);
         const shuf = shuffleWithRng(deckCopy, next);
         next = shuf.state;
-        return {
+        next = {
           ...next,
           players: {
             ...next.players,
@@ -1358,6 +1386,11 @@ function resolveEffectByCardId(
             },
           },
         };
+        next = recordTutorReveal(next, playerId, [targetIds[0]], '038');
+        return appendLog(
+          next,
+          `${player.name} searched ${getCardById(targetIds[0])?.name ?? targetIds[0]} from deck.`
+        );
       }
       return {
         ...next,
@@ -1523,7 +1556,7 @@ function resolveEffectByCardId(
         deckCopy.splice(deckCopy.indexOf(targetIds[0]), 1);
         const shuf = shuffleWithRng(deckCopy, next);
         next = shuf.state;
-        return {
+        next = {
           ...next,
           players: {
             ...next.players,
@@ -1534,6 +1567,11 @@ function resolveEffectByCardId(
             },
           },
         };
+        next = recordTutorReveal(next, playerId, [targetIds[0]], '071');
+        return appendLog(
+          next,
+          `${player.name} searched ${getCardById(targetIds[0])?.name ?? targetIds[0]} from deck.`
+        );
       }
       return {
         ...next,
@@ -2237,7 +2275,7 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
       deckCopy.splice(idx, 1);
       const shuf = shuffleWithRng(deckCopy, next);
       next = shuf.state;
-      return {
+      next = {
         ...next,
         players: {
           ...next.players,
@@ -2248,6 +2286,11 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
           },
         },
       };
+      next = recordTutorReveal(next, playerId, ['070'], '062');
+      return appendLog(
+        next,
+        `${player.name} searched ${getCardById('070')?.name ?? 'A.P.P.S'} from deck.`
+      );
     }
     case '066_master_of_mystics': {
       const candidates = Array.from(
@@ -2264,7 +2307,7 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
         deckCopy.splice(deckCopy.indexOf(targetIds[0]), 1);
         const shuf = shuffleWithRng(deckCopy, next);
         next = shuf.state;
-        return {
+        next = {
           ...next,
           players: {
             ...next.players,
@@ -2275,6 +2318,11 @@ function resolveAbilityItem(state: GameState, item: PendingStackItem): GameState
             },
           },
         };
+        next = recordTutorReveal(next, playerId, [targetIds[0]], '066');
+        return appendLog(
+          next,
+          `${player.name} searched ${getCardById(targetIds[0])?.name ?? targetIds[0]} from deck.`
+        );
       }
       return {
         ...next,
@@ -4286,6 +4334,7 @@ function handleResolveInteractionBody(
           },
         },
       };
+      next = recordTutorReveal(next, playerId, [chosenId], inter.sourceCardId);
       return appendLog(
         next,
         `${player.name} searched ${getCardById(chosenId)?.name ?? chosenId} from deck.`

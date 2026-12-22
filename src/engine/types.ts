@@ -371,6 +371,13 @@ export interface LastActionEvent {
   summary: string;
 }
 
+export interface TutorRevealEvent {
+  id: number;
+  playerId: PlayerId;
+  cardIds: CardId[];
+  sourceCardId?: CardId;
+}
+
 export interface GameState {
   turnNumber: number;
   activePlayerId: PlayerId;
@@ -393,6 +400,7 @@ export interface GameState {
   pendingInteraction: PendingInteraction | null;
   pendingDefeatQueue?: PendingDefeatEntry[];
   lastEvent: LastActionEvent | null;
+  lastTutorReveal?: TutorRevealEvent | null;
   log: string[];
 }
 

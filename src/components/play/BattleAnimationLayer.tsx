@@ -23,6 +23,7 @@ export interface RelativeRect {
 
 export type CardMoveKind =
   | 'draw'
+  | 'tutor'
   | 'play'
   | 'set'
   | 'defeat'
@@ -187,6 +188,15 @@ export function detectBattleTransitions(
     player1: Math.max(0, next.players.player1.deck.length - prev.players.player1.deck.length),
     player2: Math.max(0, next.players.player2.deck.length - prev.players.player2.deck.length),
   };
+
+  // Publicly revealed cards tutored from deck to hand (so opponents can see them fairly)
+  const tutorRevealQueue: Record<PlayerId, CardId[]> = {
+    player1: [],
+    player2: [],
+  };
+  if (next.lastTutorReveal && next.lastTutorReveal.id !== prev.lastTutorReveal?.id) {
+    tutorRevealQueue[next.lastTutorReveal.playerId].push(...next.lastTutorReveal.cardIds);
+  }
 
   // Track instances swapped across controllers (e.g. Boogie Woogie)
   const swappedInstanceIds = new Set<string>();
@@ -493,17 +503,46 @@ export function detectBattleTransitions(
         });
       } else if (deckNetLost[pid] > 0) {
         deckNetLost[pid] -= 1;
-        movements.push({
-          cardId: isOpp ? null : cid,
-          ownerId: pid,
-          faceDown: isOpp,
-          flipReveal: !isOpp && cid !== HIDDEN_CARD_ID,
-          rotated180: isOpp,
-          fromAnchor: `${pid}:deck`,
-          toAnchor: `${pid}:hand`,
-          kind: 'draw',
-        });
+        const tutoredCardId = tutorRevealQueue[pid].shift();
+        if (tutoredCardId) {
+          movements.push({
+            cardId: tutoredCardId,
+            ownerId: pid,
+            faceDown: false,
+            flipReveal: true,
+            rotated180: false,
+            fromAnchor: `${pid}:deck`,
+            toAnchor: `${pid}:hand`,
+            kind: 'tutor',
+          });
+        } else {
+          movements.push({
+            cardId: isOpp ? null : cid,
+            ownerId: pid,
+            faceDown: isOpp,
+            flipReveal: !isOpp && cid !== HIDDEN_CARD_ID,
+            rotated180: isOpp,
+            fromAnchor: `${pid}:deck`,
+            toAnchor: `${pid}:hand`,
+            kind: 'draw',
+          });
+        }
       }
+    }
+
+    // Handle single-step direct-target tutors (e.g. CPU plays Dust Shopping replacing 1-for-1 in hand)
+    while (tutorRevealQueue[pid].length > 0) {
+      const tutoredCardId = tutorRevealQueue[pid].shift()!;
+      movements.push({
+        cardId: tutoredCardId,
+        ownerId: pid,
+        faceDown: false,
+        flipReveal: true,
+        rotated180: false,
+        fromAnchor: `${pid}:deck`,
+        toAnchor: `${pid}:hand`,
+        kind: 'tutor',
+      });
     }
 
     // 5c. Active resolving card entering Action/Reaction slot while waiting on Response Window
@@ -541,6 +580,8 @@ function getFlightGlowClass(kind: CardMoveKind): string {
   switch (kind) {
     case 'formify_in':
       return 'ring-2 ring-amber-300 shadow-[0_0_28px_rgba(251,191,36,0.75)]';
+    case 'tutor':
+      return 'ring-2 ring-amber-300/90 shadow-[0_0_24px_rgba(251,191,36,0.65)]';
     case 'defeat':
       return 'ring-2 ring-rose-400/90 shadow-[0_0_22px_rgba(244,63,94,0.65)]';
     case 'resurrect':
@@ -1030,6 +1071,64 @@ export const VictoryDefeatBannerOverlay: React.FC<{
           </motion.p>
         </motion.div>
       </div>
+    </motion.div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* Opponent Tutor Reveal Banner (non-blocking face-up reveal for fairness)    */
+/* -------------------------------------------------------------------------- */
+
+export const TutorRevealBannerOverlay: React.FC<{
+  playerName: string;
+  cardIds: CardId[];
+  sourceCardName?: string;
+  cosmetics?: CardCosmeticsSnapshot;
+  onDismiss: () => void;
+}> = ({ playerName, cardIds, sourceCardName, cosmetics, onDismiss }) => {
+  const cards = cardIds
+    .map((id) => getCardById(id))
+    .filter((c): c is NonNullable<ReturnType<typeof getCardById>> => Boolean(c));
+  if (cards.length === 0) return null;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, scale: 0.88, y: -12 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.94, y: -8 }}
+      transition={{ type: 'spring', stiffness: 400, damping: 28 }}
+      className="pointer-events-none fixed inset-x-0 top-16 sm:top-20 z-40 flex justify-center px-3"
+      aria-live="polite"
+    >
+      <button
+        type="button"
+        onClick={onDismiss}
+        title="Click to dismiss"
+        className="pointer-events-auto flex max-w-full cursor-pointer flex-col items-center gap-2 rounded-2xl border border-amber-300/55 bg-[#051a28]/95 px-4 py-3 shadow-[0_14px_40px_rgba(0,0,0,0.75),0_0_28px_rgba(251,191,36,0.22)] backdrop-blur-md"
+      >
+        <div className="flex flex-wrap items-center justify-center gap-1.5 text-center">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+            {playerName} searched from deck
+          </span>
+          {sourceCardName && (
+            <span className="text-[11px] font-medium text-sky-200/75">
+              via {sourceCardName}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-start justify-center gap-3">
+          {cards.map((card, idx) => (
+            <div key={`${card.id}_${idx}`} className="flex flex-col items-center gap-1">
+              <div className="w-24 sm:w-32 overflow-hidden rounded-lg shadow-lg ring-2 ring-amber-300/70">
+                <CardVisual card={card} size="sm" cosmetics={cosmetics} />
+              </div>
+              <span className="max-w-[7rem] sm:max-w-[8rem] truncate text-[11px] font-semibold text-white">
+                {card.name}
+              </span>
+            </div>
+          ))}
+        </div>
+      </button>
     </motion.div>
   );
 };

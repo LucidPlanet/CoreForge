@@ -3593,4 +3593,512 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     });
     expect(afterEmpty.pendingInteraction).toBeNull();
   });
+
+  it('reveals deck-to-hand tutored cards to opponent while excluding Formify-to-board effects', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 99,
+      startingPlayerId: 'player2',
+    });
+
+    // 1. Dust Shopping (038) interactive SEARCH_DECK reveals tutored card publicly
+    const shopState: GameState = {
+      ...base,
+      turnNumber: 3,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      players: {
+        ...base.players,
+        player2: {
+          ...base.players.player2,
+          coreEnergy: 5,
+          hand: ['038'],
+          deck: ['035', '032'],
+        },
+      },
+    };
+    const playedShop = applyAction(shopState, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player2',
+      cardId: '038',
+    });
+    const afterShopOpen = applyAction(playedShop, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player1',
+    });
+    expect(afterShopOpen.pendingInteraction?.kind).toBe('SEARCH_DECK');
+    const prevSanitized = sanitizeGameStateForPlayer(afterShopOpen, 'player1');
+    const afterShopPick = applyAction(afterShopOpen, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      selectedIds: ['035'],
+    });
+    expect(afterShopPick.lastTutorReveal?.playerId).toBe('player2');
+    expect(afterShopPick.lastTutorReveal?.cardIds).toEqual(['035']);
+    expect(afterShopPick.lastTutorReveal?.sourceCardId).toBe('038');
+
+    // Sanitized view for player1 still hides player2 hand/deck, but reveals the tutored card
+    const nextSanitized = sanitizeGameStateForPlayer(afterShopPick, 'player1');
+    expect(nextSanitized.players.player2.hand.every((id) => id === HIDDEN_CARD_ID)).toBe(true);
+    expect(nextSanitized.players.player2.deck.every((id) => id === HIDDEN_CARD_ID)).toBe(true);
+    expect(nextSanitized.lastTutorReveal?.cardIds).toEqual(['035']);
+
+    // BattleAnimationLayer detects a face-up right-side-up 'tutor' flight for the opponent
+    const diff = detectBattleTransitions(prevSanitized, nextSanitized, 'player1');
+    const tutorMove = diff.movements.find((m) => m.kind === 'tutor');
+    expect(tutorMove).toMatchObject({
+      cardId: '035',
+      ownerId: 'player2',
+      faceDown: false,
+      flipReveal: true,
+      rotated180: false,
+      fromAnchor: 'player2:deck',
+      toAnchor: 'player2:hand',
+      kind: 'tutor',
+    });
+
+    // 2. Box of Scraps (062) direct tutor records lastTutorReveal and logs it
+    const stark = createBoardCharacterFromCard(base, '062', 'player2', 'player2');
+    const boxState: GameState = {
+      ...stark.state,
+      turnNumber: 3,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      players: {
+        ...stark.state.players,
+        player2: {
+          ...stark.state.players.player2,
+          board: [stark.character],
+          hand: [],
+          deck: ['070', '051'],
+        },
+      },
+    };
+    const boxAct = applyAction(boxState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player2',
+      instanceId: stark.character.instanceId,
+      abilityId: '062_box_of_scraps',
+    });
+    const afterBox = applyAction(boxAct, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player1',
+    });
+    expect(afterBox.lastTutorReveal?.cardIds).toEqual(['070']);
+    expect(afterBox.lastTutorReveal?.sourceCardId).toBe('062');
+    expect(afterBox.log.some((entry) => entry.includes('A.P.P.S'))).toBe(true);
+
+    // 3. Undyne (076) end-of-turn search records all tutored cards
+    const undyneState: GameState = {
+      ...base,
+      turnNumber: 2,
+      activePlayerId: 'player1',
+      phase: 'END',
+      players: {
+        ...base.players,
+        player2: {
+          ...base.players.player2,
+          pendingUndyneSearchCount: 1,
+          hand: [],
+          deck: ['077', '051'],
+        },
+      },
+    };
+    const afterUndyneEnd = applyAction(undyneState, {
+      type: 'ADVANCE_PHASE',
+      playerId: 'player1',
+    });
+    expect(afterUndyneEnd.lastTutorReveal?.playerId).toBe('player2');
+    expect(afterUndyneEnd.lastTutorReveal?.cardIds).toEqual(['077']);
+    expect(afterUndyneEnd.lastTutorReveal?.sourceCardId).toBe('076');
+
+    // 4. Enchain (045) Formify from deck to board does NOT set lastTutorReveal
+    const yuji = createBoardCharacterFromCard(base, '039', 'player2', 'player2');
+    const enchainState: GameState = {
+      ...yuji.state,
+      turnNumber: 3,
+      activePlayerId: 'player2',
+      phase: 'MAIN',
+      lastTutorReveal: null,
+      players: {
+        ...yuji.state.players,
+        player2: {
+          ...yuji.state.players.player2,
+          coreEnergy: 5,
+          board: [yuji.character],
+          hand: ['045'],
+          deck: ['044', '051'],
+        },
+      },
+    };
+    const playedEnchain = applyAction(enchainState, {
+      type: 'PLAY_ACTION_CARD',
+      playerId: 'player2',
+      cardId: '045',
+      targetIds: [yuji.character.instanceId],
+    });
+    const afterEnchain = applyAction(playedEnchain, {
+      type: 'PASS_PRIORITY',
+      playerId: 'player1',
+    });
+    expect(afterEnchain.players.player2.board[0].cardId).toBe('044');
+    expect(afterEnchain.lastTutorReveal).toBeNull();
+  });
+
+  it('CPU takes non-lethal Core damage instead of sacrificing a 3/3 energy generator into a 3/4 attacker', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 77,
+      startingPlayerId: 'player1',
+    });
+    const atk = createBoardCharacterFromCard(base, '041', 'player1', 'player1'); // Hana Kurusu 3/4, gen 1
+    const blk = createBoardCharacterFromCard(atk.state, '040', 'player2', 'player2'); // Aoi Todo 3/3, gen 1
+    const makeCombatState = (cpuHealth: number): GameState => ({
+      ...blk.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      pendingAttack: [
+        {
+          attackerInstanceId: atk.character.instanceId,
+          blockerInstanceIds: [],
+        },
+      ],
+      players: {
+        ...blk.state.players,
+        player1: {
+          ...blk.state.players.player1,
+          coreEnergy: 0,
+          board: [atk.character],
+          hand: [],
+        },
+        player2: {
+          ...blk.state.players.player2,
+          coreEnergy: 0,
+          coreHealth: cpuHealth,
+          board: [blk.character],
+          hand: [],
+        },
+      },
+    });
+
+    // Healthy at 20 HP (or 12 HP): take 3 damage to preserve energy generation parity
+    expect(chooseCpuAction(makeCombatState(20), 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_BLOCKERS',
+      playerId: 'player2',
+    });
+    expect(chooseCpuAction(makeCombatState(20), 'player2', 'medium')).toEqual({
+      type: 'CONFIRM_BLOCKERS',
+      playerId: 'player2',
+    });
+    expect(chooseCpuAction(makeCombatState(12), 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_BLOCKERS',
+      playerId: 'player2',
+    });
+
+    // At 3 HP (lethal) or 5 HP (drops to 2 HP): MUST block to survive
+    expect(chooseCpuAction(makeCombatState(3), 'player2', 'hard')).toEqual({
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+    expect(chooseCpuAction(makeCombatState(5), 'player2', 'hard')).toEqual({
+      type: 'DECLARE_BLOCKER',
+      playerId: 'player2',
+      attackerInstanceId: atk.character.instanceId,
+      blockerInstanceId: blk.character.instanceId,
+    });
+
+    // Also skips trading a generator into a 0-gen equal attacker while healthy at 0 energy
+    const zeroGenAtkRaw = createBoardCharacterFromCard(base, '051', 'player1', 'player1');
+    const zeroGenAtk = {
+      ...zeroGenAtkRaw,
+      character: {
+        ...zeroGenAtkRaw.character,
+        copiedPower: 3,
+        copiedDefense: 3,
+        copiedGenerations: 0,
+      },
+    };
+    const cindy = createBoardCharacterFromCard(zeroGenAtk.state, '031', 'player2', 'player2'); // 3/3, gen 2
+    const badTradeState: GameState = {
+      ...cindy.state,
+      turnNumber: 3,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      pendingAttack: [
+        {
+          attackerInstanceId: zeroGenAtk.character.instanceId,
+          blockerInstanceIds: [],
+        },
+      ],
+      players: {
+        ...cindy.state.players,
+        player1: {
+          ...cindy.state.players.player1,
+          coreEnergy: 0,
+          board: [zeroGenAtk.character],
+          hand: [],
+        },
+        player2: {
+          ...cindy.state.players.player2,
+          coreEnergy: 0,
+          coreHealth: 18,
+          board: [cindy.character],
+          hand: [],
+        },
+      },
+    };
+    expect(chooseCpuAction(badTradeState, 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_BLOCKERS',
+      playerId: 'player2',
+    });
+  });
+
+  it('CPU is block-aware on full boards near lethal, still overrides for guaranteed lethal, avoids bad attacks, and counters smartly', () => {
+    // 1. Full board 4x 3/3 vs 4x 3/3 near lethal: CPU holds blockers back instead of exposing lethal crackback
+    const makeFullBoardState = (cpuHealth: number, oppHealth: number): GameState => {
+      let s = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+        seed: 91,
+        startingPlayerId: 'player2',
+      });
+      const oppBoard = [];
+      const cpuBoard = [];
+      for (let i = 0; i < 4; i++) {
+        const o = createBoardCharacterFromCard(s, '040', 'player1', 'player1');
+        s = o.state;
+        oppBoard.push(o.character);
+        const c = createBoardCharacterFromCard(s, '040', 'player2', 'player2');
+        s = c.state;
+        cpuBoard.push(c.character);
+      }
+      return {
+        ...s,
+        turnNumber: 6,
+        activePlayerId: 'player2',
+        phase: 'COMBAT_DECLARE_ATTACKERS',
+        pendingAttack: [],
+        players: {
+          ...s.players,
+          player1: { ...s.players.player1, coreHealth: oppHealth, coreEnergy: 3, board: oppBoard, hand: ['001', '040'] },
+          player2: { ...s.players.player2, coreHealth: cpuHealth, coreEnergy: 0, board: cpuBoard, hand: [] },
+        },
+      };
+    };
+
+    expect(chooseCpuAction(makeFullBoardState(6, 10), 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+    expect(chooseCpuAction(makeFullBoardState(10, 12), 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+    // Medium also stops swinging all 4 into lethal crackback at 3 HP
+    expect(chooseCpuAction(makeFullBoardState(3, 10), 'player2', 'medium')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+
+    // 2. Unblockable attacker + 3 blockers vs 4x 3/3 at 10 HP: swings ONLY the unblockable, holding 3 blockers!
+    let unbState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 92,
+      startingPlayerId: 'player2',
+    });
+    const oppFull = [];
+    for (let i = 0; i < 4; i++) {
+      const o = createBoardCharacterFromCard(unbState, '040', 'player1', 'player1');
+      unbState = o.state;
+      oppFull.push(o.character);
+    }
+    const cpuUnbRaw = createBoardCharacterFromCard(unbState, '040', 'player2', 'player2');
+    unbState = cpuUnbRaw.state;
+    const cpuUnb = { ...cpuUnbRaw.character, unblockableThisTurn: true };
+    const cpuDefs = [];
+    for (let i = 0; i < 3; i++) {
+      const d = createBoardCharacterFromCard(unbState, '040', 'player2', 'player2');
+      unbState = d.state;
+      cpuDefs.push(d.character);
+    }
+    unbState = {
+      ...unbState,
+      turnNumber: 6,
+      activePlayerId: 'player2',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      pendingAttack: [],
+      players: {
+        ...unbState.players,
+        player1: { ...unbState.players.player1, coreHealth: 6, coreEnergy: 3, board: oppFull, hand: [] },
+        player2: {
+          ...unbState.players.player2,
+          coreHealth: 10,
+          coreEnergy: 0,
+          board: [cpuUnb, ...cpuDefs],
+          hand: [],
+        },
+      },
+    };
+    const firstSwing = chooseCpuAction(unbState, 'player2', 'hard');
+    expect(firstSwing).toEqual({
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player2',
+      attackerInstanceId: cpuUnb.instanceId,
+    });
+    const afterUnb = applyAction(unbState, firstSwing!);
+    // Once the unblockable is committed, CPU holds back the remaining 3 blockers (crackback 3 vs 10 HP)
+    expect(chooseCpuAction(afterUnb, 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+
+    // 3. Guaranteed lethal override: at 1 HP facing 12 crackback, CPU STILL swings unblockable for lethal
+    let lethalState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 93,
+      startingPlayerId: 'player2',
+    });
+    const oppThreat = createBoardCharacterFromCard(lethalState, '044', 'player1', 'player1', {
+      baseCoreCardId: '040',
+    });
+    lethalState = oppThreat.state;
+    const lethalUnbRaw = createBoardCharacterFromCard(lethalState, '040', 'player2', 'player2');
+    lethalState = lethalUnbRaw.state;
+    const lethalUnb = { ...lethalUnbRaw.character, unblockableThisTurn: true };
+    lethalState = {
+      ...lethalState,
+      turnNumber: 6,
+      activePlayerId: 'player2',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      pendingAttack: [],
+      players: {
+        ...lethalState.players,
+        player1: { ...lethalState.players.player1, coreHealth: 3, board: [oppThreat.character], hand: [] },
+        player2: { ...lethalState.players.player2, coreHealth: 1, board: [lethalUnb], hand: [] },
+      },
+    };
+    expect(chooseCpuAction(lethalState, 'player2', 'hard')).toEqual({
+      type: 'DECLARE_ATTACKER',
+      playerId: 'player2',
+      attackerInstanceId: lethalUnb.instanceId,
+    });
+
+    // 4. Bad attack avoidance: healthy 3/3 (gen 1) will NOT attack into a strictly bigger 3/4 blocker
+    let badAtkState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 94,
+      startingPlayerId: 'player2',
+    });
+    const bigBlk = createBoardCharacterFromCard(badAtkState, '041', 'player1', 'player1'); // 3/4
+    const smallAtk = createBoardCharacterFromCard(bigBlk.state, '040', 'player2', 'player2'); // 3/3
+    badAtkState = {
+      ...smallAtk.state,
+      turnNumber: 3,
+      activePlayerId: 'player2',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      pendingAttack: [],
+      players: {
+        ...smallAtk.state.players,
+        player1: { ...smallAtk.state.players.player1, coreHealth: 20, board: [bigBlk.character] },
+        player2: { ...smallAtk.state.players.player2, coreHealth: 20, board: [smallAtk.character] },
+      },
+    };
+    expect(chooseCpuAction(badAtkState, 'player2', 'hard')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+    expect(chooseCpuAction(badAtkState, 'player2', 'medium')).toEqual({
+      type: 'CONFIRM_ATTACKERS',
+      playerId: 'player2',
+    });
+
+    // 5. Smart Response Window: skips Rewind Time (020) on a harmless 1-power attack when healthy with blockers,
+    // but fires Rewind Time (020) on lethal incoming attack, and skips Hosts of Hoggoth (073) on Jacob's Ladder (047)
+    let rwState = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], {
+      seed: 95,
+      startingPlayerId: 'player1',
+    });
+    const weakAtk = createBoardCharacterFromCard(rwState, '014', 'player1', 'player1'); // 1/2
+    const maxChar = createBoardCharacterFromCard(weakAtk.state, '014', 'player2', 'player2'); // Max Caulfield (enables 020)
+    const cpuBlk = createBoardCharacterFromCard(maxChar.state, '040', 'player2', 'player2'); // 3/3
+    rwState = {
+      ...cpuBlk.state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_ATTACKERS',
+      pendingAttack: [{ attackerInstanceId: weakAtk.character.instanceId, blockerInstanceIds: [] }],
+      responseWindow: {
+        id: 'rw_test_1',
+        priorityPlayerId: 'player2',
+        consecutivePasses: 0,
+        openedByAction: {
+          id: 'stk_1',
+          sourcePlayerId: 'player1',
+          kind: 'DECLARE_ATTACK',
+          resolved: false,
+        },
+        stack: [],
+      },
+      players: {
+        ...cpuBlk.state.players,
+        player1: { ...cpuBlk.state.players.player1, board: [weakAtk.character] },
+        player2: {
+          ...cpuBlk.state.players.player2,
+          coreHealth: 20,
+          coreEnergy: 4,
+          board: [maxChar.character, cpuBlk.character],
+          setRow: [{ instanceId: 'set_rw', cardId: '020', ownerId: 'player2', turnSet: 2 }],
+        },
+      },
+    };
+    expect(chooseCpuAction(rwState, 'player2', 'hard')).toEqual({
+      type: 'PASS_PRIORITY',
+      playerId: 'player2',
+    });
+
+    // At 1 HP with only an exhausted Max Caulfield (no ready blockers), Rewind Time (020) MUST counter the attack
+    const lethalRwState: GameState = {
+      ...rwState,
+      players: {
+        ...rwState.players,
+        player2: {
+          ...rwState.players.player2,
+          coreHealth: 1,
+          board: [{ ...maxChar.character, exhausted: true }],
+        },
+      },
+    };
+    expect(chooseCpuAction(lethalRwState, 'player2', 'hard')).toEqual({
+      type: 'ACTIVATE_REACTION',
+      playerId: 'player2',
+      instanceId: 'set_rw',
+    });
+
+    // Hard CPU does NOT waste Hosts of Hoggoth (073) on uncounterable Jacob's Ladder (047)
+    const jacobRwState: GameState = {
+      ...rwState,
+      phase: 'MAIN',
+      pendingAttack: [],
+      responseWindow: {
+        id: 'rw_test_2',
+        priorityPlayerId: 'player2',
+        consecutivePasses: 0,
+        openedByAction: {
+          id: 'stk_2',
+          sourcePlayerId: 'player1',
+          kind: 'PLAY_ACTION',
+          cardId: '047',
+          resolved: false,
+        },
+        stack: [],
+      },
+      players: {
+        ...rwState.players,
+        player2: {
+          ...rwState.players.player2,
+          setRow: [{ instanceId: 'set_hosts', cardId: '073', ownerId: 'player2', turnSet: 2 }],
+        },
+      },
+    };
+    expect(chooseCpuAction(jacobRwState, 'player2', 'hard')).toEqual({
+      type: 'PASS_PRIORITY',
+      playerId: 'player2',
+    });
+  });
 });

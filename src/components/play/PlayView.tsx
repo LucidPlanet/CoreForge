@@ -30,6 +30,7 @@ import {
   ActiveFormifyBurst,
   BattleAnimationLayer,
   RelativeRect,
+  TutorRevealBannerOverlay,
   VictoryDefeatBannerOverlay,
   detectBattleTransitions,
   getCardMoveDurationMs,
@@ -252,6 +253,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [logOpen, setLogOpen] = useState(false);
   const [guestRematchSent, setGuestRematchSent] = useState(false);
   const [eventFlash, setEventFlash] = useState<{ id: number; summary: string } | null>(null);
+  const [tutorRevealBanner, setTutorRevealBanner] = useState<{
+    id: number;
+    playerId: PlayerId;
+    playerName: string;
+    cardIds: CardId[];
+    sourceCardName?: string;
+  } | null>(null);
+  const lastSeenTutorRevealIdRef = useRef<number | null>(null);
+  const tutorRevealTimerRef = useRef<number | null>(null);
   const [battleStartKey, setBattleStartKey] = useState<string | null>(null);
   const battleStartSessionIdRef = useRef<string>('');
   const dragActiveRef = useRef<boolean>(false);
@@ -543,6 +553,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setLogOpen(false);
       setGuestRematchSent(false);
       setEventFlash(null);
+      setTutorRevealBanner(null);
+      lastSeenTutorRevealIdRef.current = null;
+      if (tutorRevealTimerRef.current !== null) {
+        window.clearTimeout(tutorRevealTimerRef.current);
+        tutorRevealTimerRef.current = null;
+      }
       setBattleStartKey(null);
       battleStartSessionIdRef.current = '';
       dragActiveRef.current = false;
@@ -868,6 +884,64 @@ export const PlayView: React.FC<PlayViewProps> = ({
     preferences.soundEffectsEnabled,
     preferences.showEventBanners,
   ]);
+
+  // Fair reveal overlay when opponent tutors a card from their deck to their hand
+  useEffect(() => {
+    const reveal = gameState?.lastTutorReveal;
+    if (!reveal) return;
+    if (reveal.id === lastSeenTutorRevealIdRef.current) return;
+    lastSeenTutorRevealIdRef.current = reveal.id;
+
+    if (reveal.playerId === viewerId) return;
+    if (!reveal.cardIds.length) return;
+
+    const actorName = gameState?.players[reveal.playerId]?.name ?? 'Opponent';
+    const sourceCardName = reveal.sourceCardId
+      ? getCardById(reveal.sourceCardId)?.name
+      : undefined;
+    const firstCardId = reveal.cardIds[0];
+
+    if (firstCardId && firstCardId !== HIDDEN_CARD_ID && getCardById(firstCardId)) {
+      setInspectedPanelCard({
+        cardId: firstCardId,
+        ownerId: reveal.playerId,
+        source: `${actorName} searched from deck`,
+      });
+    }
+
+    playSfx('card', preferences.soundEffectsEnabled);
+    setTutorRevealBanner({
+      id: reveal.id,
+      playerId: reveal.playerId,
+      playerName: actorName,
+      cardIds: reveal.cardIds,
+      sourceCardName,
+    });
+
+    if (tutorRevealTimerRef.current !== null) {
+      window.clearTimeout(tutorRevealTimerRef.current);
+    }
+    const durationMs = reveal.cardIds.length > 1 ? 3400 : 2800;
+    tutorRevealTimerRef.current = window.setTimeout(() => {
+      tutorRevealTimerRef.current = null;
+      setTutorRevealBanner((curr) => (curr?.id === reveal.id ? null : curr));
+    }, durationMs);
+  }, [
+    gameState,
+    gameState?.lastTutorReveal,
+    viewerId,
+    preferences.soundEffectsEnabled,
+  ]);
+
+  // Cleanup tutor reveal timer on unmount
+  useEffect(() => {
+    return () => {
+      if (tutorRevealTimerRef.current !== null) {
+        window.clearTimeout(tutorRevealTimerRef.current);
+        tutorRevealTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Also auto-update Card Info panel on face-up resolving cards (e.g. activated Reactions / replayed Actions)
   useEffect(() => {
@@ -3128,6 +3202,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
         speed={preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed}
         cosmeticsByPlayer={cosmeticsByPlayer}
       />
+
+      <AnimatePresence>
+        {tutorRevealBanner && (
+          <TutorRevealBannerOverlay
+            key={`tutor_${tutorRevealBanner.id}`}
+            playerName={tutorRevealBanner.playerName}
+            cardIds={tutorRevealBanner.cardIds}
+            sourceCardName={tutorRevealBanner.sourceCardName}
+            cosmetics={cosmeticsByPlayer[tutorRevealBanner.playerId]}
+            onDismiss={() => {
+              if (tutorRevealTimerRef.current !== null) {
+                window.clearTimeout(tutorRevealTimerRef.current);
+                tutorRevealTimerRef.current = null;
+              }
+              setTutorRevealBanner(null);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Compact Match Top Bar: Opponent Hand + Controls */}
       {isCompactMobile ? (

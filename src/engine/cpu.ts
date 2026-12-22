@@ -7,7 +7,9 @@ import {
   canCharacterAttackTwice,
   checkCardPlayCondition,
   getActionCardCost,
+  getActiveEffects,
   getCombatDamageValue,
+  getEffectiveGenerations,
   getEffectivePower,
   getOpponentId,
   getRemainingDefense,
@@ -15,7 +17,7 @@ import {
   isCharacterUntargetableByOpponent,
 } from '@/src/engine/effects';
 import { HAND_DISCARD_TARGET, HAND_LIMIT_THRESHOLD, isReactionActivatable } from '@/src/engine/reducer';
-import { BoardCharacter, CardId, GameAction, GameState, PlayerId } from '@/src/engine/types';
+import { BoardCharacter, CardId, GameAction, GameState, PlayerId, ResponseWindow } from '@/src/engine/types';
 
 export type CpuDifficulty = 'easy' | 'medium' | 'hard';
 
@@ -30,14 +32,150 @@ function scoreThreat(state: GameState, char: BoardCharacter): number {
   const dmg = getCombatDamageValue(state, char);
   const unblockableBonus = isCharacterUnblockable(state, char) ? 2.5 : 0;
   const doubleAttackBonus = canCharacterAttackTwice(state, char) ? dmg * 1.1 : 0;
+  const blinkBonus = char.blinkDirectDamageActive ? dmg * 0.8 : 0;
+  const activeEffs = getActiveEffects(state, char);
+  const abilityBonus =
+    activeEffs.some(
+      (e) =>
+        e.id === '044_dismantle' ||
+        e.id === '041_technique_extinguishment' ||
+        e.id === '023_confinement' ||
+        e.id === '077_spear_of_justice' ||
+        e.id === '086_teleport' ||
+        e.id === '066_master_of_mystics'
+    )
+      ? 1.5
+      : 0;
   return (
     getEffectivePower(state, char) * 2.2 +
     getRemainingDefense(state, char) +
-    (card?.generates ?? 0) * 1.4 +
+    getEffectiveGenerations(state, char) * 1.4 +
     (card?.type === 'Character Form' ? 2 : 0) +
     unblockableBonus +
-    doubleAttackBonus
+    doubleAttackBonus +
+    blinkBonus +
+    abilityBonus
   );
+}
+
+function getProjectedEnergyGain(state: GameState, playerId: PlayerId): number {
+  let gain = 1;
+  for (const ch of state.players[playerId].board) {
+    gain += getEffectiveGenerations(state, ch);
+  }
+  return gain;
+}
+
+function getReadyDefenders(
+  state: GameState,
+  playerId: PlayerId,
+  excludeInstanceIds?: Set<string>
+): BoardCharacter[] {
+  return state.players[playerId].board.filter((b) => {
+    if (excludeInstanceIds?.has(b.instanceId)) return false;
+    return (!b.tapped && !b.exhausted) || Boolean(b.canBlockTappedOrExhaustedThisTurn);
+  });
+}
+
+/**
+ * Exact minimum Core damage taken when the opponent attacks with `incomingHits`
+ * (largest-first, worst-case ordering against free multi-blocking) and the defender
+ * assigns living blockers optimally. Excess damage on a blocker's lethal hit never
+ * spills to Core Health, only subsequent hits after it dies.
+ */
+function simulateMinUnblockedDamage(incomingHits: number[], blockerRemDefs: number[]): number {
+  const hits = incomingHits.filter((d) => d > 0).sort((a, b) => b - a);
+  if (hits.length === 0) return 0;
+  const startDefs = blockerRemDefs.filter((d) => d > 0).sort((a, b) => b - a);
+  if (startDefs.length === 0) {
+    return hits.reduce((sum, d) => sum + d, 0);
+  }
+
+  const memo = new Map<string, number>();
+
+  const solve = (hitIdx: number, defs: number[]): number => {
+    if (hitIdx >= hits.length) return 0;
+    const hit = hits[hitIdx];
+    if (defs.length === 0) {
+      let rem = 0;
+      for (let i = hitIdx; i < hits.length; i++) rem += hits[i];
+      return rem;
+    }
+
+    const key = `${hitIdx}|${defs.join(',')}`;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+
+    // Option A: leave this hit unblocked (only useful if saving a blocker prevents a bigger total —
+    // rarely needed since hits are sorted descending, but kept as a safe upper baseline).
+    let best = hit + solve(hitIdx + 1, defs);
+
+    // Option B: assign each distinct defense value once to absorb this hit
+    let prevDef = -1;
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
+      if (d === prevDef) continue;
+      prevDef = d;
+      const nextDefs = defs.slice(0, i).concat(defs.slice(i + 1));
+      if (d > hit) {
+        nextDefs.push(d - hit);
+        nextDefs.sort((a, b) => b - a);
+      }
+      const candidate = solve(hitIdx + 1, nextDefs);
+      if (candidate < best) best = candidate;
+      if (best === 0) break;
+    }
+
+    memo.set(key, best);
+    return best;
+  };
+
+  return solve(0, startDefs);
+}
+
+interface CrackbackEstimate {
+  unblockableDmg: number;
+  blockableDmg: number;
+  totalDmg: number;
+  minUnblockedDmg: number;
+}
+
+/**
+ * Estimates opponent's crackback damage on their upcoming turn (after they untap
+ * their entire board) against the CPU's currently reserved `keptDefenders`.
+ */
+function estimateOpponentCrackback(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  keptDefenders: BoardCharacter[]
+): CrackbackEstimate {
+  const opp = state.players[getOpponentId(cpuPlayerId)];
+  let unblockableDmg = 0;
+  const blockableHits: number[] = [];
+
+  for (const ch of opp.board) {
+    const dmg = getCombatDamageValue(state, ch);
+    if (dmg <= 0) continue;
+    const hitCount = canCharacterAttackTwice(state, ch) ? 2 : 1;
+    if (isCharacterUnblockable(state, ch)) {
+      unblockableDmg += dmg * hitCount;
+    } else {
+      for (let i = 0; i < hitCount; i++) {
+        blockableHits.push(dmg);
+      }
+    }
+  }
+
+  const blockableDmg = blockableHits.reduce((sum, d) => sum + d, 0);
+  const blockerDefs = keptDefenders.map((d) => getRemainingDefense(state, d));
+  const blockableThrough = simulateMinUnblockedDamage(blockableHits, blockerDefs);
+
+  return {
+    unblockableDmg,
+    blockableDmg,
+    totalDmg: unblockableDmg + blockableDmg,
+    minUnblockedDmg: unblockableDmg + blockableThrough,
+  };
 }
 
 function scoreActionCardValue(cardId: CardId): number {
@@ -56,6 +194,149 @@ function scoreActionCardValue(cardId: CardId): number {
   if (cardId === '038' || cardId === '055') return 48;
   if (card.type === 'Reaction Card') return 70;
   return 50 + (card.cost ?? 0) * 2;
+}
+
+function scoreReactionSetPriority(cardId: CardId): number {
+  if (cardId === '073' || cardId === '020') return 95;
+  if (cardId === '007') return 88;
+  if (cardId === '006') return 84;
+  if (cardId === '072') return 80;
+  if (cardId === '061') return 74;
+  if (cardId === '012') return 68;
+  return 50;
+}
+
+function scoreHandKeepValue(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  cid: CardId,
+  difficulty: CpuDifficulty
+): number {
+  const cpu = state.players[cpuPlayerId];
+  const opp = state.players[getOpponentId(cpuPlayerId)];
+  const c = getCardById(cid);
+  if (!c) return 0;
+  if (difficulty === 'easy') return -(c.cost ?? 0);
+
+  if (difficulty === 'hard') {
+    const underPressure = cpu.board.length < opp.board.length || cpu.coreHealth <= 10;
+    if (c.type === 'Character Form') {
+      const hasBase =
+        cpu.board.some((b) => getCardById(b.cardId)?.name === c.formOf) ||
+        cpu.hand.some((h) => getCardById(h)?.name === c.formOf);
+      const copyCount = cpu.hand.filter((h) => h === cid).length;
+      if (!hasBase) return 5;
+      return copyCount > 1 ? 58 : 78;
+    }
+    if (c.id === '001' || c.id === '004') {
+      const hasAnyForm =
+        cpu.hand.some((h) => getCardById(h)?.type === 'Character Form') ||
+        cpu.discardPile.some((d) => getCardById(d)?.type === 'Character Form');
+      return hasAnyForm ? 96 : 62;
+    }
+    if (c.type === 'Action Card') return scoreActionCardValue(cid);
+    if (c.type === 'Reaction Card') return underPressure ? 72 : 60;
+    // Core Character: keep curve pieces, energy generators, and sturdy blockers when pressured
+    const affordableSoon = (c.cost ?? 0) <= cpu.coreEnergy + 3;
+    const genBonus = state.turnNumber <= 4 ? (c.generates ?? 0) * 6 : (c.generates ?? 0) * 2;
+    const defBonus = underPressure ? (c.defense ?? 0) * 2.5 : 0;
+    return (affordableSoon ? 62 : 28) + genBonus + defBonus;
+  }
+
+  return (
+    (c.type === 'Character Form' ? 1 : 3) +
+    ((c.cost ?? 0) <= cpu.coreEnergy ? 2 : 0) +
+    (c.type === 'Reaction Card' ? 1 : 0)
+  );
+}
+
+function shouldCounterStackItem(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  difficulty: CpuDifficulty,
+  rw: ResponseWindow,
+  reactionCardId: '020' | '073'
+): boolean {
+  if (difficulty === 'easy') return true;
+  const top = rw.stack[rw.stack.length - 1] ?? rw.openedByAction;
+  if (!top || top.countered) return false;
+  // Never counter our own plays
+  if (top.sourcePlayerId === cpuPlayerId) return false;
+  // Jacob's Ladder (047) cannot be countered — don't waste a counter on it
+  if (top.kind === 'PLAY_ACTION' && top.cardId === '047') return false;
+
+  const cpu = state.players[cpuPlayerId];
+  const opp = state.players[getOpponentId(cpuPlayerId)];
+
+  if (top.kind === 'PLAY_ACTION' && top.cardId) {
+    const highImpact = new Set([
+      '001', '004', '045', '070', '087', // Formify effects
+      '026', '078', '080', '046', '028', '037', // Hard removal / board wipes
+      '002', '005', '009', // Resurrect / big draw
+      '021', '010', '008', '013', // Big swings / unblockable / Blink
+    ]);
+    if (highImpact.has(top.cardId)) return true;
+    // On Medium, also counter tutors like Dust Shopping / Assemble / Law of Nature
+    if (difficulty === 'medium' && (top.cardId === '038' || top.cardId === '071' || top.cardId === '011')) {
+      return true;
+    }
+    return cpu.coreHealth <= 6 && cpu.coreEnergy >= 5;
+  }
+
+  if (top.kind === 'PLAY_CHARACTER' && top.cardId) {
+    const c = getCardById(top.cardId);
+    if (!c) return false;
+    if (difficulty === 'hard') {
+      return (c.cost ?? 0) >= 3 || (c.power ?? 0) >= 3 || (c.generates ?? 0) >= 2 || cpu.coreHealth <= 6;
+    }
+    return (c.cost ?? 0) >= 2 || (c.generates ?? 0) >= 2;
+  }
+
+  if (top.kind === 'DECLARE_ATTACK' && reactionCardId === '020') {
+    if (state.pendingAttack.length === 0) return false;
+    let unblockableDmg = 0;
+    const blockableHits: number[] = [];
+    for (const a of state.pendingAttack) {
+      const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
+      if (!atk) continue;
+      const dmg = getCombatDamageValue(state, atk);
+      if (dmg <= 0) continue;
+      if (isCharacterUnblockable(state, atk)) {
+        unblockableDmg += dmg;
+      } else {
+        if (atk.blinkDirectDamageActive) unblockableDmg += getEffectivePower(state, atk);
+        blockableHits.push(dmg);
+      }
+    }
+    const readyDefDefs = getReadyDefenders(state, cpuPlayerId).map((d) =>
+      getRemainingDefense(state, d)
+    );
+    const totalIncoming =
+      unblockableDmg + blockableHits.reduce((sum, d) => sum + d, 0);
+    const unblockedAfterDefense =
+      unblockableDmg + simulateMinUnblockedDamage(blockableHits, readyDefDefs);
+    if (unblockedAfterDefense >= cpu.coreHealth) return true;
+    if (totalIncoming >= cpu.coreHealth && state.pendingAttack.length >= 2) return true;
+    if (unblockableDmg >= 3) return true;
+    return unblockedAfterDefense >= (difficulty === 'hard' ? 4 : 3);
+  }
+
+  if (top.kind === 'ACTIVATE_ABILITY' && top.abilityId) {
+    const highImpactAbilities = new Set([
+      '044_dismantle',
+      '056_cut_down',
+      '083_judgement_cut',
+      '086_teleport',
+      '041_technique_extinguishment',
+      '023_confinement',
+      '077_spear_of_justice',
+      '067_survival_of_the_fittest',
+      '082_devil_bringer',
+    ]);
+    return highImpactAbilities.has(top.abilityId);
+  }
+
+  return true;
 }
 
 function pickBestRemovalTarget(
@@ -83,30 +364,51 @@ function canGuaranteedLethal(
     .map((a) => state.players[cpuPlayerId].board.find((c) => c.instanceId === a.attackerInstanceId))
     .filter((c): c is BoardCharacter => Boolean(c));
 
-  const allAttackers = [...alreadyCommitted, ...readyAttackers.filter((a) => !a.trappedByFalseMercy)];
-  if (allAttackers.length === 0) return false;
+  const nonTrappedReady = readyAttackers.filter((a) => !a.trappedByFalseMercy);
+  if (alreadyCommitted.length === 0 && nonTrappedReady.length === 0) return false;
 
-  let unblockableDmg = 0;
+  let guaranteedDirectDmg = 0;
   const blockableDamages: number[] = [];
 
-  for (const atk of allAttackers) {
+  for (const atk of alreadyCommitted) {
     const dmg = getCombatDamageValue(state, atk);
     if (dmg <= 0) continue;
     if (isCharacterUnblockable(state, atk)) {
-      unblockableDmg += dmg;
+      guaranteedDirectDmg += dmg;
     } else {
+      if (atk.blinkDirectDamageActive) guaranteedDirectDmg += getEffectivePower(state, atk);
       blockableDamages.push(dmg);
     }
   }
 
-  // A single ready blocker can block all blockable attackers simultaneously,
-  // so blockable attackers only guarantee Core damage when opponent has 0 ready blockers.
+  for (const atk of nonTrappedReady) {
+    const dmg = getCombatDamageValue(state, atk);
+    if (dmg <= 0) continue;
+    const maxAtk = canCharacterAttackTwice(state, atk) ? 2 : 1;
+    const swingsLeft = Math.max(0, maxAtk - atk.attacksMadeThisTurn);
+    if (swingsLeft <= 0) continue;
+    if (isCharacterUnblockable(state, atk)) {
+      guaranteedDirectDmg += dmg * swingsLeft;
+    } else {
+      if (atk.blinkDirectDamageActive) {
+        guaranteedDirectDmg += getEffectivePower(state, atk) * swingsLeft;
+      }
+      for (let i = 0; i < swingsLeft; i++) {
+        blockableDamages.push(dmg);
+      }
+    }
+  }
+
   const unblockedSum =
     oppReadyBlockers.length === 0
       ? blockableDamages.reduce((sum, d) => sum + d, 0)
-      : 0;
+      : simulateMinUnblockedDamage(
+          blockableDamages,
+          oppReadyBlockers.map((b) => getRemainingDefense(state, b))
+        );
 
-  return unblockableDmg + unblockedSum >= opp.coreHealth;
+  // Also keep conservative direct-damage lethal safe when opponent has blockers with huge defense
+  return guaranteedDirectDmg + unblockedSum >= opp.coreHealth;
 }
 
 function chooseInteractionAction(
@@ -162,23 +464,11 @@ function chooseInteractionAction(
         };
       }
       if (difficulty === 'hard') {
-        // Discard least useful card (unplayable Form without base or expensive card)
-        const sorted = [...candidates].sort((a, b) => {
-          const scoreKeep = (cid: CardId) => {
-            const c = getCardById(cid);
-            if (!c) return 0;
-            if (c.type === 'Character Form') {
-              const hasBase =
-                cpu.board.some((bChar) => getCardById(bChar.cardId)?.name === c.formOf) ||
-                cpu.hand.some((h) => getCardById(h)?.name === c.formOf);
-              return hasBase ? 70 : 5;
-            }
-            if (c.type === 'Action Card') return scoreActionCardValue(cid);
-            if (c.type === 'Reaction Card') return 55;
-            return (c.cost ?? 0) <= cpu.coreEnergy + 2 ? 60 : 25;
-          };
-          return scoreKeep(a) - scoreKeep(b);
-        });
+        const sorted = [...candidates].sort(
+          (a, b) =>
+            scoreHandKeepValue(state, cpuPlayerId, a, 'hard') -
+            scoreHandKeepValue(state, cpuPlayerId, b, 'hard')
+        );
         return {
           type: 'RESOLVE_INTERACTION',
           playerId: cpuPlayerId,
@@ -386,13 +676,16 @@ function chooseInteractionAction(
     case 'CHOOSE_SACRIFICE_FOR_APOCALYPSE': {
       const candidates = inter.candidateIds ?? [];
       if (difficulty === 'hard' && candidates.length > 1) {
-        // Maximize Core Energy gained from lowest-power sacrifice candidates
+        // Balance Core Energy gained against losing board threat / Form / energy generator
         const sorted = [...candidates].sort((a, b) => {
           const ca = cpu.board.find((c) => c.instanceId === a);
           const cb = cpu.board.find((c) => c.instanceId === b);
-          const costA = ca ? (getCardById(ca.cardId)?.cost ?? 0) : 0;
-          const costB = cb ? (getCardById(cb.cardId)?.cost ?? 0) : 0;
-          return costB - costA;
+          const scoreSac = (ch?: BoardCharacter) => {
+            if (!ch) return -999;
+            const cost = getCardById(ch.cardId)?.cost ?? 0;
+            return cost * 3 - scoreThreat(state, ch) - getEffectiveGenerations(state, ch) * 2;
+          };
+          return scoreSac(cb) - scoreSac(ca);
         });
         return {
           type: 'RESOLVE_INTERACTION',
@@ -415,7 +708,9 @@ function chooseInteractionAction(
       }
       if (difficulty === 'hard') {
         const shouldSave = Boolean(
-          target && (dmg >= getRemainingDefense(state, target) || dmg >= 2)
+          target &&
+            (dmg >= getRemainingDefense(state, target) ||
+              (dmg >= 3 && getRemainingDefense(state, target) <= dmg + 2))
         );
         return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: shouldSave };
       }
@@ -473,28 +768,80 @@ function chooseResponseWindowAction(
     if (!isReactionActivatable(state, cpuPlayerId, sc)) continue;
 
     if (sc.cardId === '073' || sc.cardId === '020') {
-      return { type: 'ACTIVATE_REACTION', playerId: cpuPlayerId, instanceId: sc.instanceId };
+      if (shouldCounterStackItem(state, cpuPlayerId, difficulty, rw, sc.cardId)) {
+        return { type: 'ACTIVATE_REACTION', playerId: cpuPlayerId, instanceId: sc.instanceId };
+      }
+      continue;
+    }
+    if (sc.cardId === '012' && difficulty !== 'easy' && state.pendingAttack.length > 0) {
+      const unblockedIncoming = state.pendingAttack
+        .filter((a) => a.blockerInstanceIds.length === 0)
+        .reduce((sum, a) => {
+          const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
+          return sum + (atk && !isCharacterUnblockable(state, atk) ? getCombatDamageValue(state, atk) : 0);
+        }, 0);
+      const tappedTough = cpu.board
+        .filter(
+          (c) =>
+            (c.tapped || c.exhausted) &&
+            !c.canBlockTappedOrExhaustedThisTurn &&
+            getCardById(c.cardId)?.class === 'Tough'
+        )
+        .sort((a, b) => getRemainingDefense(state, b) - getRemainingDefense(state, a))[0];
+      if (tappedTough && (unblockedIncoming >= cpu.coreHealth || unblockedIncoming >= 3)) {
+        return {
+          type: 'ACTIVATE_REACTION',
+          playerId: cpuPlayerId,
+          instanceId: sc.instanceId,
+          targetIds: [tappedTough.instanceId],
+        };
+      }
     }
     if (sc.cardId === '006' || sc.cardId === '061') {
       const attackers = state.pendingAttack
-        .map((a) => opp.board.find((c) => c.instanceId === a.attackerInstanceId))
+        .map((a) => ({
+          entry: a,
+          char: opp.board.find((c) => c.instanceId === a.attackerInstanceId),
+        }))
         .filter(
-          (c): c is BoardCharacter =>
-            Boolean(c) && !isCharacterUntargetableByOpponent(state, c!, cpuPlayerId)
+          (x): x is { entry: (typeof state.pendingAttack)[number]; char: BoardCharacter } =>
+            Boolean(x.char) && !isCharacterUntargetableByOpponent(state, x.char!, cpuPlayerId)
         )
-        .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a));
+        .filter((x) => {
+          if (sc.cardId === '061' && difficulty !== 'easy') {
+            return getActiveEffects(state, x.char).length > 0;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          // For Fang of Leviathan (006), prioritize unblocked/unblockable/double-attackers
+          if (sc.cardId === '006' && difficulty !== 'easy') {
+            const unblockedA = a.entry.blockerInstanceIds.length === 0 ? 1 : 0;
+            const unblockedB = b.entry.blockerInstanceIds.length === 0 ? 1 : 0;
+            if (unblockedA !== unblockedB) return unblockedB - unblockedA;
+            const scoreA =
+              getCombatDamageValue(state, a.char) * (canCharacterAttackTwice(state, a.char) ? 1.8 : 1) +
+              (isCharacterUnblockable(state, a.char) ? 2 : 0);
+            const scoreB =
+              getCombatDamageValue(state, b.char) * (canCharacterAttackTwice(state, b.char) ? 1.8 : 1) +
+              (isCharacterUnblockable(state, b.char) ? 2 : 0);
+            return scoreB - scoreA;
+          }
+          return getCombatDamageValue(state, b.char) - getCombatDamageValue(state, a.char);
+        });
 
       const minPowerThreshold = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 1 : 2;
       if (
         attackers[0] &&
-        (getCombatDamageValue(state, attackers[0]) >= minPowerThreshold ||
-          getCombatDamageValue(state, attackers[0]) >= cpu.coreHealth)
+        (getCombatDamageValue(state, attackers[0].char) >= minPowerThreshold ||
+          getCombatDamageValue(state, attackers[0].char) >= cpu.coreHealth ||
+          (sc.cardId === '061' && getActiveEffects(state, attackers[0].char).length > 0))
       ) {
         return {
           type: 'ACTIVATE_REACTION',
           playerId: cpuPlayerId,
           instanceId: sc.instanceId,
-          targetIds: [attackers[0].instanceId],
+          targetIds: [attackers[0].char.instanceId],
         };
       }
     }
@@ -507,7 +854,7 @@ function chooseResponseWindowAction(
         if (!bmId) continue;
         const atk = opp.board.find((c) => c.instanceId === a.attackerInstanceId);
         const atkPow = atk ? getEffectivePower(state, atk) : 0;
-        if (!bestPair || atkPow > bestPair.atkPow) {
+        if (atkPow > 0 && (!bestPair || atkPow > bestPair.atkPow)) {
           bestPair = { attackerInstanceId: a.attackerInstanceId, bmId, atkPow };
         }
       }
@@ -544,8 +891,24 @@ function chooseResponseWindowAction(
         ])
       );
       const confinementThreshold = difficulty === 'hard' ? 1 : 2;
+      const otherUnblockedDmg = state.pendingAttack
+        .filter(
+          (a) =>
+            a.attackerInstanceId !== attackers[0].instanceId &&
+            a.blockerInstanceIds.length === 0
+        )
+        .reduce((sum, a) => {
+          const c = opp.board.find((x) => x.instanceId === a.attackerInstanceId);
+          return sum + (c ? getCombatDamageValue(state, c) : 0);
+        }, 0);
+      const lNeededToBlock =
+        difficulty === 'hard' &&
+        lChar &&
+        otherUnblockedDmg >= cpu.coreHealth &&
+        getReadyDefenders(state, cpuPlayerId, new Set([lChar.instanceId])).length === 0;
       if (
         lChar &&
+        !lNeededToBlock &&
         (getEffectivePower(state, attackers[0]) >= confinementThreshold ||
           isCharacterUnblockable(state, attackers[0]))
       ) {
@@ -797,12 +1160,20 @@ function tryPlayCoreCharacter(
   difficulty: CpuDifficulty
 ): GameAction | null {
   const cpu = state.players[cpuPlayerId];
+  const opp = state.players[getOpponentId(cpuPlayerId)];
   if (cpu.board.length >= MAX_BOARD_SLOTS) return null;
 
   // Easy avoids swarming the 4th slot unless it has abundant Core Energy
   if (difficulty === 'easy' && cpu.board.length >= 3 && cpu.coreEnergy < 5) {
     return null;
   }
+
+  const readyDefs = getReadyDefenders(state, cpuPlayerId);
+  const crackback = estimateOpponentCrackback(state, cpuPlayerId, readyDefs);
+  const needsBlocker =
+    difficulty === 'hard' &&
+    opp.board.length > 0 &&
+    (crackback.minUnblockedDmg >= cpu.coreHealth - 3 || cpu.coreHealth <= 8);
 
   const playableChars = cpu.hand
     .filter((cid) => !cpu.lockedHandCardIds.includes(cid))
@@ -821,17 +1192,18 @@ function tryPlayCoreCharacter(
       }
       if (difficulty === 'hard') {
         const rampWeight = state.turnNumber <= 3 ? 3.2 : 1.6;
+        const defWeight = needsBlocker ? 2.6 : 1.1;
         const formSynergy = (c: typeof a) =>
           cpu.hand.some((h) => getCardById(h)?.formOf === c.name) ? 4.5 : 0;
         const sa =
           (a.generates ?? 0) * rampWeight +
           (a.power ?? 0) * 1.8 +
-          (a.defense ?? 0) * 1.1 +
+          (a.defense ?? 0) * defWeight +
           formSynergy(a);
         const sb =
           (b.generates ?? 0) * rampWeight +
           (b.power ?? 0) * 1.8 +
-          (b.defense ?? 0) * 1.1 +
+          (b.defense ?? 0) * defWeight +
           formSynergy(b);
         return sb - sa;
       }
@@ -1092,38 +1464,68 @@ function tryPlayHelpfulAction(
     }
 
     if (difficulty !== 'easy' && cid === '008' && state.turnNumber > 1) {
-      const brave = cpu.board
-        .filter((b) => !b.tapped && !b.exhausted && getCardById(b.cardId)?.class === 'Brave')
-        .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
-      if (brave) {
-        return {
-          type: 'PLAY_ACTION_CARD',
-          playerId: cpuPlayerId,
-          cardId: cid,
-          targetIds: [brave.instanceId],
-        };
+      const oppHasBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId)).length > 0;
+      if (oppHasBlockers) {
+        const brave = cpu.board
+          .filter(
+            (b) =>
+              !b.tapped &&
+              !b.exhausted &&
+              !isCharacterUnblockable(state, b) &&
+              getCardById(b.cardId)?.class === 'Brave'
+          )
+          .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
+        if (brave && getCombatDamageValue(state, brave) >= 2) {
+          return {
+            type: 'PLAY_ACTION_CARD',
+            playerId: cpuPlayerId,
+            cardId: cid,
+            targetIds: [brave.instanceId],
+          };
+        }
       }
     }
 
-    // Hard: 010 buff a ready Fast character on combat turns
+    // Hard: 010 buff a ready Fast character on combat turns when opponent has blockers
     if (difficulty === 'hard' && cid === '010' && state.turnNumber > 1) {
-      const fastAlly = cpu.board
-        .filter((b) => !b.tapped && !b.exhausted && getCardById(b.cardId)?.class === 'Fast')
-        .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
-      if (fastAlly && checkCardPlayCondition(state, cpuPlayerId, card, [fastAlly.instanceId])) {
-        return {
-          type: 'PLAY_ACTION_CARD',
-          playerId: cpuPlayerId,
-          cardId: cid,
-          targetIds: [fastAlly.instanceId],
-        };
+      const oppHasBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId)).length > 0;
+      if (oppHasBlockers) {
+        const fastAlly = cpu.board
+          .filter(
+            (b) =>
+              !b.tapped &&
+              !b.exhausted &&
+              !b.blinkDirectDamageActive &&
+              !isCharacterUnblockable(state, b) &&
+              getCardById(b.cardId)?.class === 'Fast'
+          )
+          .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
+        if (
+          fastAlly &&
+          getCombatDamageValue(state, fastAlly) >= 2 &&
+          checkCardPlayCondition(state, cpuPlayerId, card, [fastAlly.instanceId])
+        ) {
+          return {
+            type: 'PLAY_ACTION_CARD',
+            playerId: cpuPlayerId,
+            cardId: cid,
+            targetIds: [fastAlly.instanceId],
+          };
+        }
       }
     }
 
-    // Hard: 013 Over-Power (spend excess energy on ready Strong attacker on combat turns)
+    // Hard: 013 Over-Power (don't waste energy pumping a blockable unit unless it breaks through)
     if (difficulty === 'hard' && cid === '013' && state.turnNumber > 1 && cpu.coreEnergy >= 2) {
+      const oppHasBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId)).length > 0;
       const strongReady = cpu.board
-        .filter((b) => !b.tapped && !b.exhausted && getCardById(b.cardId)?.class === 'Strong')
+        .filter(
+          (b) =>
+            !b.tapped &&
+            !b.exhausted &&
+            getCardById(b.cardId)?.class === 'Strong' &&
+            (!oppHasBlockers || isCharacterUnblockable(state, b) || b.blinkDirectDamageActive)
+        )
         .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
       if (
         strongReady &&
@@ -1180,12 +1582,23 @@ function tryActivateTapAbility(
         : scoreThreat(state, b) - scoreThreat(state, a)
     );
 
+  const readyDefsAll = getReadyDefenders(state, cpuPlayerId);
+  const crackbackHoldAll = estimateOpponentCrackback(state, cpuPlayerId, readyDefsAll);
+  const tappingExposesLethal = (ch: BoardCharacter) => {
+    if (difficulty !== 'hard' || opp.board.length === 0) return false;
+    if (crackbackHoldAll.minUnblockedDmg >= cpu.coreHealth) return false;
+    const withoutCh = readyDefsAll.filter((d) => d.instanceId !== ch.instanceId);
+    const cbAfter = estimateOpponentCrackback(state, cpuPlayerId, withoutCh);
+    return cbAfter.minUnblockedDmg >= cpu.coreHealth;
+  };
+
   for (const ch of cpu.board) {
     if (ch.tapped || ch.exhausted || areAbilitiesNegated(state, ch)) continue;
 
     // Easy skips value/engine Tap abilities and early-turn ability chaining
     if (difficulty !== 'easy') {
-      if (canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '014_focus')) {
+      const skipForDefense = tappingExposesLethal(ch);
+      if (!skipForDefense && canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '014_focus')) {
         return {
           type: 'ACTIVATE_ABILITY',
           playerId: cpuPlayerId,
@@ -1193,7 +1606,7 @@ function tryActivateTapAbility(
           abilityId: '014_focus',
         };
       }
-      if (canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '062_box_of_scraps')) {
+      if (!skipForDefense && canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '062_box_of_scraps')) {
         return {
           type: 'ACTIVATE_ABILITY',
           playerId: cpuPlayerId,
@@ -1201,7 +1614,7 @@ function tryActivateTapAbility(
           abilityId: '062_box_of_scraps',
         };
       }
-      if (canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '066_master_of_mystics')) {
+      if (!skipForDefense && canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '066_master_of_mystics')) {
         return {
           type: 'ACTIVATE_ABILITY',
           playerId: cpuPlayerId,
@@ -1260,7 +1673,10 @@ function tryActivateTapAbility(
           };
         }
 
-        const pingTarget = pickBestRemovalTarget(state, legalOpp, 1);
+        // On Hard, use Ruby Rose 1-dmg ping only to finish off a 1-def threat (damage resets each turn)
+        const pingTarget = legalOpp
+          .filter((t) => getRemainingDefense(state, t) <= 1)
+          .sort((a, b) => scoreThreat(state, b) - scoreThreat(state, a))[0];
         if (
           pingTarget &&
           canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '029_scythe_form', [
@@ -1297,7 +1713,9 @@ function tryActivateTapAbility(
                 ? [...legalOpp]
                     .filter((c) => getEffectivePower(state, c) > 0)
                     .sort((a, b) => getEffectivePower(state, b) - getEffectivePower(state, a))[0]
-                : legalOpp[0];
+                : abId === '086_teleport'
+                  ? legalOpp.find((c) => getEffectivePower(state, c) > 0 || scoreThreat(state, c) >= 4)
+                  : legalOpp[0];
           if (
             target &&
             canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, abId, [
@@ -1515,6 +1933,31 @@ export function chooseCpuAction(
     const getEffectiveBlockRemDef = (b: BoardCharacter) =>
       Math.max(0, getRemainingDefense(state, b) - (projectedDamageByBlocker.get(b.instanceId) ?? 0));
 
+    const cpuEnergyGain = getProjectedEnergyGain(state, cpuPlayerId);
+    const oppEnergyGain = getProjectedEnergyGain(state, oppId);
+    const isUnblockedLethal = incomingUnblockedDamage >= cpu.coreHealth;
+
+    const hurtsEnergyTempo = (b: BoardCharacter, killsAttacker: boolean, attacker: BoardCharacter) => {
+      const blkGen = getEffectiveGenerations(state, b);
+      if (blkGen <= 0) return false;
+      const atkGen = killsAttacker ? getEffectiveGenerations(state, attacker) : 0;
+      const cpuAfter = cpuEnergyGain - blkGen;
+      const oppAfter = oppEnergyGain - atkGen;
+      // Losing a generator is especially punishing when it drops us to 1/turn, leaves us behind
+      // on energy generation, or starves us while we have little energy banked.
+      return (
+        (cpuAfter < oppAfter && cpuAfter <= 1) ||
+        (cpuAfter < oppAfter && blkGen > atkGen) ||
+        (cpu.coreEnergy <= 2 && cpuAfter <= 1 && blkGen > atkGen)
+      );
+    };
+
+    const compareChumpPriority = (a: BoardCharacter, b: BoardCharacter) => {
+      const genDiff = getEffectiveGenerations(state, a) - getEffectiveGenerations(state, b);
+      if (genDiff !== 0) return genDiff;
+      return scoreThreat(state, a) - scoreThreat(state, b);
+    };
+
     for (const { entry, attacker } of unblockedAttacks) {
       const atkDmg = getCombatDamageValue(state, attacker);
       const atkDef = getRemainingDefense(state, attacker);
@@ -1585,14 +2028,17 @@ export function chooseCpuAction(
       }
 
       // 3. Favorable or even trade against high-threat attacker
+      // Avoid trading away a key energy generator while healthy if doing so leaves us behind on energy.
       const tradeMargin = difficulty === 'hard' ? 0.5 : 1;
+      const canAbsorbTradeDamage = cpu.coreHealth - atkDmg > 6;
       const trader = available
         .filter(
           (b) =>
             getCombatDamageValue(state, b) >= atkDef &&
-            scoreThreat(state, attacker) >= scoreThreat(state, b) - tradeMargin
+            scoreThreat(state, attacker) >= scoreThreat(state, b) - tradeMargin &&
+            !(canAbsorbTradeDamage && hurtsEnergyTempo(b, true, attacker))
         )
-        .sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0];
+        .sort((a, b) => compareChumpPriority(a, b))[0];
       if (trader) {
         return {
           type: 'DECLARE_BLOCKER',
@@ -1604,16 +2050,19 @@ export function chooseCpuAction(
 
       // 3b. Hard: Proactively initiate a 2-blocker gang-block on a huge threat we can kill together
       if (difficulty === 'hard' && available.length >= 2) {
-        const sortedAvail = [...available].sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b));
+        const sortedAvail = [...available].sort((a, b) => compareChumpPriority(a, b));
         for (let i = 0; i < sortedAvail.length; i++) {
           for (let j = i + 1; j < sortedAvail.length; j++) {
             const b1 = sortedAvail[i];
             const b2 = sortedAvail[j];
             const combinedPow = getCombatDamageValue(state, b1) + getCombatDamageValue(state, b2);
+            const killsAttacker = combinedPow >= atkDef;
+            const savesLife = isUnblockedLethal || cpu.coreHealth - atkDmg <= 5;
             if (
-              combinedPow >= atkDef &&
-              (scoreThreat(state, attacker) >= scoreThreat(state, b1) + 2 ||
-                incomingUnblockedDamage >= cpu.coreHealth)
+              killsAttacker &&
+              (savesLife ||
+                (scoreThreat(state, attacker) >= scoreThreat(state, b1) + 2 &&
+                  !hurtsEnergyTempo(b1, true, attacker)))
             ) {
               return {
                 type: 'DECLARE_BLOCKER',
@@ -1626,10 +2075,11 @@ export function chooseCpuAction(
         }
       }
 
-      // 4. Chump block if incoming damage is lethal or high
-      const chumpThreshold = difficulty === 'hard' ? (cpu.coreHealth <= 8 ? 2 : 3) : 3;
-      if (incomingUnblockedDamage >= cpu.coreHealth || atkDmg >= chumpThreshold) {
-        const chump = [...available].sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))[0];
+      // 4. Chump block ONLY when taking the hit is lethal, puts Core Health in danger,
+      // or a disposable body (no meaningful energy-gen loss) can soak a massive hit.
+      // It is better to take non-lethal Core damage than sacrifice a generator and fall behind in energy.
+      if (isUnblockedLethal) {
+        const chump = [...available].sort(compareChumpPriority)[0];
         if (chump) {
           return {
             type: 'DECLARE_BLOCKER',
@@ -1638,16 +2088,53 @@ export function chooseCpuAction(
             blockerInstanceId: chump.instanceId,
           };
         }
+      } else {
+        const hpAfterAll = cpu.coreHealth - incomingUnblockedDamage;
+        const hpAfterThis = cpu.coreHealth - atkDmg;
+        const lowLifeEmergency =
+          hpAfterAll <= (difficulty === 'hard' ? 4 : 5) || hpAfterThis <= 3;
+
+        if (lowLifeEmergency) {
+          const chump = [...available].sort(compareChumpPriority)[0];
+          if (chump) {
+            return {
+              type: 'DECLARE_BLOCKER',
+              playerId: cpuPlayerId,
+              attackerInstanceId: entry.attackerInstanceId,
+              blockerInstanceId: chump.instanceId,
+            };
+          }
+        } else {
+          const massiveHitThreshold = difficulty === 'hard' ? 5 : 6;
+          // Blink deals direct Core damage even when blocked, so never chump-block it purely to soak Core damage
+          if (!attacker.blinkDirectDamageActive && cpu.coreHealth <= 12 && atkDmg >= massiveHitThreshold) {
+            const disposableChump = [...available]
+              .filter(
+                (b) =>
+                  getEffectiveGenerations(state, b) === 0 &&
+                  !hurtsEnergyTempo(b, false, attacker)
+              )
+              .sort(compareChumpPriority)[0];
+            if (disposableChump) {
+              return {
+                type: 'DECLARE_BLOCKER',
+                playerId: cpuPlayerId,
+                attackerInstanceId: entry.attackerInstanceId,
+                blockerInstanceId: disposableChump.instanceId,
+              };
+            }
+          }
+        }
       }
 
       // 4b. Emergency lethal soak: multi-block with any ready blocker that still has defense left to survive Pair 1
-      if (incomingUnblockedDamage >= cpu.coreHealth && alreadyAssigned.length > 0) {
+      if (isUnblockedLethal && alreadyAssigned.length > 0) {
         const lethalSoak = [...alreadyAssigned]
           .filter((b) => getEffectiveBlockRemDef(b) > 0)
           .sort((a, b) => {
             const defDiff = getEffectiveBlockRemDef(b) - getEffectiveBlockRemDef(a);
             if (defDiff !== 0) return defDiff;
-            return scoreThreat(state, a) - scoreThreat(state, b);
+            return compareChumpPriority(a, b);
           })[0];
         if (lethalSoak) {
           return {
@@ -1669,17 +2156,23 @@ export function chooseCpuAction(
         if (!attacker || isCharacterUnblockable(state, attacker)) continue;
         const existingBlocker = cpu.board.find((c) => c.instanceId === entry.blockerInstanceIds[0]);
         if (!existingBlocker) continue;
+        const atkDmg = getCombatDamageValue(state, attacker);
         const atkDef = getRemainingDefense(state, attacker);
         const existingPower = getCombatDamageValue(state, existingBlocker);
         if (existingPower >= atkDef) continue; // Already killing it
 
         const helper = [...remainingBlockers]
-          .sort((a, b) => scoreThreat(state, a) - scoreThreat(state, b))
+          .sort(compareChumpPriority)
           .find(
             (b) =>
               existingPower + getCombatDamageValue(state, b) >= atkDef &&
               scoreThreat(state, attacker) >=
-                scoreThreat(state, b) + (difficulty === 'hard' ? 0 : 1)
+                scoreThreat(state, b) + (difficulty === 'hard' ? 0 : 1) &&
+              !(
+                cpu.coreHealth > 8 &&
+                getEffectiveBlockRemDef(b) <= atkDmg &&
+                hurtsEnergyTempo(b, true, attacker)
+              )
           );
         if (helper) {
           return {
@@ -1725,9 +2218,11 @@ export function chooseCpuAction(
       if (tapAbility) return tapAbility;
 
       if (cpu.setRow.length < MAX_SET_SLOTS) {
-        const reactionCard = cpu.hand.find(
-          (cid) => !cpu.lockedHandCardIds.includes(cid) && getCardById(cid)?.type === 'Reaction Card'
-        );
+        const reactionCard = [...cpu.hand]
+          .filter(
+            (cid) => !cpu.lockedHandCardIds.includes(cid) && getCardById(cid)?.type === 'Reaction Card'
+          )
+          .sort((a, b) => scoreReactionSetPriority(b) - scoreReactionSetPriority(a))[0];
         if (reactionCard) {
           return { type: 'SET_CARD', playerId: cpuPlayerId, cardId: reactionCard };
         }
@@ -1807,62 +2302,146 @@ export function chooseCpuAction(
       (s, b) => s + getRemainingDefense(state, b),
       0
     );
+    const committedIds = new Set(state.pendingAttack.map((a) => a.attackerInstanceId));
     const committedAtkPower = state.pendingAttack.reduce((sum, a) => {
       const ch = cpu.board.find((c) => c.instanceId === a.attackerInstanceId);
       return sum + (ch ? getCombatDamageValue(state, ch) : 0);
     }, 0);
 
-    if (difficulty === 'hard') {
-      const nonTrapped = readyAttackers
-        .filter((a) => !a.trappedByFalseMercy)
-        .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a));
+    const readyDefenders = getReadyDefenders(state, cpuPlayerId, committedIds);
+    const crackbackBefore = estimateOpponentCrackback(state, cpuPlayerId, readyDefenders);
+    const inevitableCrackbackLoss =
+      opp.board.length > 0 && crackbackBefore.minUnblockedDmg >= cpu.coreHealth;
 
-      // 1. If swinging all-out guarantees lethal even under opponent's best blocks, send everyone!
-      if (nonTrapped.length > 0 && canGuaranteedLethal(state, cpuPlayerId, nonTrapped, oppReadyBlockers)) {
+    const isBlockAwareSafe = (atk: BoardCharacter, buffer: number): { safe: boolean; crackbackAfter: CrackbackEstimate; delta: number } => {
+      if (inevitableCrackbackLoss || opp.board.length === 0) {
+        return { safe: true, crackbackAfter: crackbackBefore, delta: 0 };
+      }
+      const remainingDefs = readyDefenders.filter((d) => d.instanceId !== atk.instanceId);
+      const crackbackAfter = estimateOpponentCrackback(state, cpuPlayerId, remainingDefs);
+      const delta = crackbackAfter.minUnblockedDmg - crackbackBefore.minUnblockedDmg;
+      const safe = crackbackAfter.minUnblockedDmg <= cpu.coreHealth - buffer;
+      return { safe, crackbackAfter, delta };
+    };
+
+    if (difficulty === 'hard') {
+      const nonTrapped = readyAttackers.filter((a) => !a.trappedByFalseMercy);
+
+      const scoreAttackPriority = (a: BoardCharacter) => {
+        const dmg = getCombatDamageValue(state, a);
+        const def = getRemainingDefense(state, a);
+        const unblockableOrBlink =
+          isCharacterUnblockable(state, a) || Boolean(a.blinkDirectDamageActive);
+        const survivesAll = oppReadyBlockers.length === 0 || def > maxOppBlockerPow;
+        const doubleAtk = canCharacterAttackTwice(state, a) ? 1 : 0;
+        // Prefer guaranteed damage & clean survivors first, then bigger power to break multi-blocks,
+        // while slightly preferring to keep our highest-defense blocker available if attack power ties.
+        return (
+          (unblockableOrBlink ? 100 : 0) +
+          (survivesAll ? 50 : 0) +
+          doubleAtk * 15 +
+          dmg * 4 -
+          def * 0.5
+        );
+      };
+
+      const prioritized = [...nonTrapped].sort(
+        (a, b) => scoreAttackPriority(b) - scoreAttackPriority(a)
+      );
+      const powerSorted = [...nonTrapped].sort(
+        (a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a)
+      );
+
+      // 1. If swinging all-out guarantees lethal even under opponent's best blocks, send everyone (biggest first)!
+      if (powerSorted.length > 0 && canGuaranteedLethal(state, cpuPlayerId, powerSorted, oppReadyBlockers)) {
         return {
           type: 'DECLARE_ATTACKER',
           playerId: cpuPlayerId,
-          attackerInstanceId: nonTrapped[0].instanceId,
+          attackerInstanceId: powerSorted[0].instanceId,
         };
       }
 
-      // 2. Evaluate crackback safety: how much damage can opponent's board deal next turn?
-      const oppBoardPower = opp.board.reduce((sum, c) => sum + getCombatDamageValue(state, c), 0);
-      const untappedBlockersLeft = cpu.board.filter(
-        (c) =>
-          !c.tapped &&
-          !c.exhausted &&
-          !state.pendingAttack.some((a) => a.attackerInstanceId === c.instanceId)
-      ).length;
-      const inCrackbackDanger = oppBoardPower >= cpu.coreHealth && opp.board.length > 0;
+      // 2. Compute safety buffer (stay out of ping/burn lethal range when opponent has energy or cards)
+      const safeBuffer = opp.coreEnergy >= 3 || opp.hand.length >= 2 ? 2 : 1;
       const totalSwarmPower =
         committedAtkPower +
         nonTrapped.reduce((sum, a) => sum + getCombatDamageValue(state, a), 0);
+      const oppBestBlockerThreat = oppReadyBlockers.reduce(
+        (m, b) => Math.max(m, scoreThreat(state, b)),
+        0
+      );
+      const oppHasFormBlocker = oppReadyBlockers.some(
+        (b) => getCardById(b.cardId)?.type === 'Character Form'
+      );
 
-      const smartAttackers = nonTrapped.filter((atk) => {
-        // Reserve at least 1 blocker if opponent has lethal crackback on board
-        if (inCrackbackDanger && untappedBlockersLeft <= 1 && !isCharacterUnblockable(state, atk)) {
-          return false;
-        }
-        if (isCharacterUnblockable(state, atk)) return true;
-        if (oppReadyBlockers.length === 0) return true;
+      const smartAttackers = prioritized.filter((atk) => {
         const atkDmg = getCombatDamageValue(state, atk);
         const atkDef = getRemainingDefense(state, atk);
-        if (atkDef > maxOppBlockerPow) return true;
-        if (atkDmg >= maxOppBlockerDef) {
-          // Only trade into a bigger/equal blocker if we come out ahead or tie
-          const biggestThreat = oppReadyBlockers.reduce(
-            (m, b) => Math.max(m, scoreThreat(state, b)),
-            0
-          );
-          if (biggestThreat >= scoreThreat(state, atk) - 1) return true;
-        }
-        if (
-          nonTrapped.length + state.pendingAttack.length > oppReadyBlockers.length &&
-          totalSwarmPower >= totalOppBlockerDef
-        ) {
+        const unblockableOrBlink =
+          isCharacterUnblockable(state, atk) || Boolean(atk.blinkDirectDamageActive);
+
+        // Must-race mode: if even holding back every defender still dies on board, swing aggressively
+        if (inevitableCrackbackLoss) {
           return true;
         }
+
+        // Strict block-aware crackback check: never exhaust a character if doing so exposes lethal/near-lethal crackback
+        const { safe, crackbackAfter, delta } = isBlockAwareSafe(atk, safeBuffer);
+        if (!safe) {
+          return false;
+        }
+
+        // Unblockable / Blink deals guaranteed Core damage — swing as long as crackback stays safe
+        if (unblockableOrBlink) {
+          if (opp.coreHealth <= atkDmg) return true;
+          // Broad crackback check: don't open huge unblocked damage for tiny poke when behind
+          if (delta >= atkDmg + 3 && cpu.coreHealth - crackbackAfter.minUnblockedDmg < 6) {
+            return false;
+          }
+          return true;
+        }
+
+        // Open board: swing safely
+        if (oppReadyBlockers.length === 0) {
+          return true;
+        }
+
+        const oppHasCleanKill = oppReadyBlockers.some(
+          (b) => getRemainingDefense(state, b) > atkDmg && getCombatDamageValue(state, b) >= atkDef
+        );
+        const survivesAnyBlock = atkDef > maxOppBlockerPow;
+        const canTradeUpOrEven =
+          atkDmg >= maxOppBlockerDef && oppBestBlockerThreat >= scoreThreat(state, atk) - 1;
+        const swarmOverwhelms =
+          nonTrapped.length + state.pendingAttack.length > oppReadyBlockers.length &&
+          totalSwarmPower >= totalOppBlockerDef &&
+          (totalSwarmPower > totalOppBlockerDef + 1 ||
+            opp.coreHealth <= 6 ||
+            oppHasFormBlocker);
+
+        // Broad block-awareness: don't drop our guard into a dangerous crackback swing just for 0 Core damage / an even block
+        const hpAfterCrackback = cpu.coreHealth - crackbackAfter.minUnblockedDmg;
+        if (
+          delta >= 3 &&
+          hpAfterCrackback < 8 &&
+          !swarmOverwhelms &&
+          !survivesAnyBlock
+        ) {
+          return false;
+        }
+        // On full/stalled boards near lethal, don't exhaust a blocker into a neutral/losing block that opens up big crackback
+        if (
+          delta >= 2 &&
+          opp.board.length >= 2 &&
+          hpAfterCrackback <= 6 &&
+          !(canTradeUpOrEven && oppBestBlockerThreat > scoreThreat(state, atk) + 1.5)
+        ) {
+          return false;
+        }
+
+        if (survivesAnyBlock) return true;
+        if (canTradeUpOrEven && !oppHasCleanKill) return true;
+        if (swarmOverwhelms) return true;
         return false;
       });
 
@@ -1877,29 +2456,49 @@ export function chooseCpuAction(
       return { type: 'CONFIRM_ATTACKERS', playerId: cpuPlayerId };
     }
 
+    // Medium: also block-aware against lethal crackback and avoids suicidal free losses
+    const mediumNonTrapped = readyAttackers.filter((a) => !a.trappedByFalseMercy);
     const totalMediumSwarmPower =
       committedAtkPower +
-      readyAttackers
-        .filter((a) => !a.trappedByFalseMercy)
-        .reduce((sum, a) => sum + getCombatDamageValue(state, a), 0);
+      mediumNonTrapped.reduce((sum, a) => sum + getCombatDamageValue(state, a), 0);
 
-    const safeAttackers = readyAttackers.filter((atk) => {
-      if (atk.trappedByFalseMercy) return false;
-      if (isCharacterUnblockable(state, atk)) return true;
-      if (oppReadyBlockers.length === 0) return true;
-      const atkDmg = getCombatDamageValue(state, atk);
-      const atkDef = getRemainingDefense(state, atk);
-      // Attack if we survive the biggest blocker, can kill any blocker, or can punch through total blocker defense
-      if (atkDef > maxOppBlockerPow) return true;
-      if (atkDmg >= maxOppBlockerDef) return true;
-      if (
-        readyAttackers.length + state.pendingAttack.length > oppReadyBlockers.length &&
-        totalMediumSwarmPower > maxOppBlockerDef
-      ) {
-        return true;
-      }
-      return false;
-    });
+    if (
+      mediumNonTrapped.length > 0 &&
+      canGuaranteedLethal(state, cpuPlayerId, mediumNonTrapped, oppReadyBlockers)
+    ) {
+      return {
+        type: 'DECLARE_ATTACKER',
+        playerId: cpuPlayerId,
+        attackerInstanceId: [...mediumNonTrapped].sort(
+          (a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a)
+        )[0].instanceId,
+      };
+    }
+
+    const safeAttackers = mediumNonTrapped
+      .filter((atk) => {
+        if (!inevitableCrackbackLoss && !isBlockAwareSafe(atk, 1).safe) {
+          return false;
+        }
+        if (isCharacterUnblockable(state, atk) || atk.blinkDirectDamageActive) return true;
+        if (oppReadyBlockers.length === 0) return true;
+        const atkDmg = getCombatDamageValue(state, atk);
+        const atkDef = getRemainingDefense(state, atk);
+        const oppHasCleanKill = oppReadyBlockers.some(
+          (b) => getRemainingDefense(state, b) > atkDmg && getCombatDamageValue(state, b) >= atkDef
+        );
+        // Attack if we survive the biggest blocker, trade cleanly (not eaten for free), or can punch through
+        if (atkDef > maxOppBlockerPow) return true;
+        if (atkDmg >= maxOppBlockerDef && !oppHasCleanKill) return true;
+        if (
+          readyAttackers.length + state.pendingAttack.length > oppReadyBlockers.length &&
+          totalMediumSwarmPower > maxOppBlockerDef
+        ) {
+          return true;
+        }
+        return false;
+      })
+      .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a));
 
     if (safeAttackers[0]) {
       return {
@@ -1920,34 +2519,11 @@ export function chooseCpuAction(
     if (cpu.hand.length > HAND_LIMIT_THRESHOLD) {
       const numToDiscard = cpu.hand.length - HAND_DISCARD_TARGET;
       const scored = cpu.hand
-        .map((cid, idx) => {
-          const c = getCardById(cid);
-          if (difficulty === 'easy') {
-            // Easy discards highest-cost cards first
-            return { cid, idx, value: -(c?.cost ?? 0) };
-          }
-          if (difficulty === 'hard') {
-            let value = 20;
-            if (c?.type === 'Character Form') {
-              const hasBase =
-                cpu.board.some((b) => getCardById(b.cardId)?.name === c.formOf) ||
-                cpu.hand.some((h) => getCardById(h)?.name === c.formOf);
-              value = hasBase ? 75 : 5;
-            } else if (c?.type === 'Action Card') {
-              value = scoreActionCardValue(cid);
-            } else if (c?.type === 'Reaction Card') {
-              value = 60;
-            } else if (c?.type === 'Core Character') {
-              value = (c.cost ?? 0) <= cpu.coreEnergy + 3 ? 65 : 30;
-            }
-            return { cid, idx, value };
-          }
-          const value =
-            (c?.type === 'Character Form' ? 1 : 3) +
-            ((c?.cost ?? 0) <= cpu.coreEnergy ? 2 : 0) +
-            (c?.type === 'Reaction Card' ? 1 : 0);
-          return { cid, idx, value };
-        })
+        .map((cid, idx) => ({
+          cid,
+          idx,
+          value: scoreHandKeepValue(state, cpuPlayerId, cid, difficulty),
+        }))
         .sort((a, b) => a.value - b.value);
       return {
         type: 'DISCARD_FOR_HAND_LIMIT',
