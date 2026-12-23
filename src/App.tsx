@@ -66,6 +66,7 @@ import {
   loadPreferences,
   persistPreferences,
 } from '@/src/utils/preferencesStorage';
+import { setMusicVolume, setSfxSettings } from '@/src/utils/soundEffects';
 import {
   CoreForgeReplay,
   deleteSavedReplay,
@@ -133,6 +134,8 @@ export default function App() {
 
   useEffect(() => {
     persistPreferences(preferences);
+    setSfxSettings(preferences.soundEffectsEnabled, preferences.sfxVolume);
+    setMusicVolume(preferences.musicVolume);
   }, [preferences]);
 
   useEffect(() => {

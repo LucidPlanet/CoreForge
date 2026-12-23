@@ -29,10 +29,13 @@ import {
   CardMoveAnimationSpeed,
   CpuDifficulty,
   CpuSpeedPreset,
+  DEFAULT_ATTACK_ANIM_SPEED,
   DEFAULT_BATTLE_SCALE,
   DEFAULT_USER_PREFERENCES,
   DeckbuilderGridDensity,
+  MAX_ATTACK_ANIM_SPEED,
   MAX_PLAYER_NAME_LENGTH,
+  MIN_ATTACK_ANIM_SPEED,
   TutorRevealDurationMs,
   MAX_TURN_TIMER_SECONDS,
   MIN_TURN_TIMER_SECONDS,
@@ -305,6 +308,72 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               onChange={(next) => onUpdatePreferences({ showEventBanners: next })}
             />
 
+            <ToggleRow
+              label="Enhanced Animations"
+              description="Show blue targeting outline pulses and brief Action/Reaction pauses."
+              checked={preferences.showEnhancedAnimations}
+              onChange={(next) => onUpdatePreferences({ showEnhancedAnimations: next })}
+            />
+
+            <ToggleRow
+              label="Attack Animations"
+              description="Animate direct attacks converging on the opponent's zone and blocker clashes."
+              checked={preferences.showAttackAnimations}
+              onChange={(next) => onUpdatePreferences({ showAttackAnimations: next })}
+            />
+
+            <div
+              className={`py-3 transition-opacity ${
+                !preferences.showAttackAnimations || preferences.reduceAnimations === 'always'
+                  ? 'opacity-45'
+                  : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="pref-attack-anim-speed"
+                    className="text-sm font-semibold text-white"
+                  >
+                    Attack Animation Speed
+                  </label>
+                  <p className="mt-0.5 text-xs text-sky-200/70">
+                    Adjust how fast attack lunges and blocker clashes play.
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-bold text-sky-300 tabular-nums shrink-0">
+                  {(preferences.attackAnimationSpeed / 100).toFixed(1)}×
+                </span>
+              </div>
+              <input
+                id="pref-attack-anim-speed"
+                type="range"
+                min={MIN_ATTACK_ANIM_SPEED}
+                max={MAX_ATTACK_ANIM_SPEED}
+                step={10}
+                disabled={
+                  !preferences.showAttackAnimations || preferences.reduceAnimations === 'always'
+                }
+                value={preferences.attackAnimationSpeed}
+                onChange={(e) =>
+                  onUpdatePreferences({ attackAnimationSpeed: Number(e.target.value) })
+                }
+                className="mt-2.5 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-[#14394f] accent-sky-400 disabled:cursor-not-allowed"
+              />
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-sky-200/50 tabular-nums">
+                <span>{(MIN_ATTACK_ANIM_SPEED / 100).toFixed(1)}× (Slower)</span>
+                <span>Default {(DEFAULT_ATTACK_ANIM_SPEED / 100).toFixed(1)}×</span>
+                <span>{(MAX_ATTACK_ANIM_SPEED / 100).toFixed(1)}× (Faster)</span>
+              </div>
+            </div>
+
+            <ToggleRow
+              label="Screen Shake"
+              description="Shake the arena slightly when a player takes more than 10 damage during a damage step."
+              checked={preferences.screenShakeEnabled}
+              onChange={(next) => onUpdatePreferences({ screenShakeEnabled: next })}
+            />
+
             <div className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div>
                 <div className="text-sm font-semibold text-white">Card Search Banner Duration</div>
@@ -483,7 +552,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               actionSlot={
                 <button
                   type="button"
-                  onClick={() => playSfx('turn', true)}
+                  onClick={() => playSfx('core_battle', true, preferences.sfxVolume)}
                   className="inline-flex h-7 items-center gap-1 rounded-md border border-[#255573] bg-[#041520] px-2 text-[11px] font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
                 >
                   <Volume2 className="h-3 w-3" />
@@ -491,6 +560,79 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                 </button>
               }
             />
+
+            <div
+              className={`py-3 transition-opacity ${
+                !preferences.soundEffectsEnabled ? 'opacity-45' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="pref-sfx-volume"
+                    className="text-sm font-semibold text-white"
+                  >
+                    SFX Volume
+                  </label>
+                  <p className="mt-0.5 text-xs text-sky-200/70">
+                    Adjust volume for card, combat, and match sound effects.
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-bold text-sky-300 tabular-nums shrink-0">
+                  {preferences.sfxVolume}%
+                </span>
+              </div>
+              <input
+                id="pref-sfx-volume"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                disabled={!preferences.soundEffectsEnabled}
+                value={preferences.sfxVolume}
+                onChange={(e) => onUpdatePreferences({ sfxVolume: Number(e.target.value) })}
+                className="mt-2.5 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-[#14394f] accent-sky-400 disabled:cursor-not-allowed"
+              />
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-sky-200/50 tabular-nums">
+                <span>0%</span>
+                <span>50%</span>
+                <span>100%</span>
+              </div>
+            </div>
+
+            <div className="py-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="pref-music-volume"
+                    className="text-sm font-semibold text-white"
+                  >
+                    Music Volume
+                  </label>
+                  <p className="mt-0.5 text-xs text-sky-200/70">
+                    Volume level for battle music.
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-bold text-sky-300 tabular-nums shrink-0">
+                  {preferences.musicVolume}%
+                </span>
+              </div>
+              <input
+                id="pref-music-volume"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={preferences.musicVolume}
+                onChange={(e) => onUpdatePreferences({ musicVolume: Number(e.target.value) })}
+                className="mt-2.5 h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-[#14394f] accent-sky-400"
+              />
+              <div className="mt-1 flex justify-between font-mono text-[10px] text-sky-200/50 tabular-nums">
+                <span>0%</span>
+                <span>50%</span>
+                <span>100%</span>
+              </div>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div>

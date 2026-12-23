@@ -21,10 +21,15 @@ import { CardVisual } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
 import {
   ActiveCardFlight,
+  ActiveDisintegration,
   ActiveFormifyBurst,
   BattleAnimationLayer,
   RelativeRect,
   detectBattleTransitions,
+  detectPowerChanges,
+  didActivateActionOrReaction,
+  getDefeatDisintegrateMs,
+  getRemoveBanishMs,
 } from '@/src/components/play/BattleAnimationLayer';
 import { BattleCardInfoPanel } from '@/src/components/play/BattleCardInfoPanel';
 import {
@@ -63,7 +68,7 @@ import {
   downloadReplayFile,
   parseAndValidateReplay,
 } from '@/src/utils/replayStorage';
-import { playSfx } from '@/src/utils/soundEffects';
+import { playSfx, preloadSfx } from '@/src/utils/soundEffects';
 
 const PHASE_STEPS: { id: TurnPhase; label: string }[] = [
   { id: 'SETUP', label: 'Setup' },
@@ -126,6 +131,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
   const animTimersRef = useRef<number[]>([]);
   const [cardFlights, setCardFlights] = useState<ActiveCardFlight[]>([]);
   const [formifyBursts, setFormifyBursts] = useState<ActiveFormifyBurst[]>([]);
+  const [disintegrations, setDisintegrations] = useState<ActiveDisintegration[]>([]);
 
   const [layoutMetrics, setLayoutMetrics] = useState<{
     rootHeight: number;
@@ -152,6 +158,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     setInspectedPanelCard(null);
     setCardFlights([]);
     setFormifyBursts([]);
+    setDisintegrations([]);
     prevStepIdxRef.current = 0;
     prevDisplayStateRef.current = null;
   }, [replay]);
@@ -280,14 +287,46 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
 
     // Only animate smooth card flights when stepping forward sequentially by 1 step
     if (!prevState || safeStepIdx !== prevIdx + 1) {
+      animTimersRef.current.forEach((id) => window.clearTimeout(id));
+      animTimersRef.current = [];
       setCardFlights([]);
       setFormifyBursts([]);
+      setDisintegrations([]);
       return;
     }
 
     const { movements, formifies } = detectBattleTransitions(prevState, displayState, viewerId);
+    preloadSfx();
     if (formifies.length > 0) {
-      playSfx('formify', preferences.soundEffectsEnabled);
+      playSfx('formify', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+
+    if (didActivateActionOrReaction(prevState, displayState)) {
+      playSfx('action_reaction', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+
+    const powerChanges = detectPowerChanges(prevState, displayState);
+    if (powerChanges.increased) {
+      playSfx('power_increase', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+    if (powerChanges.decreased) {
+      playSfx('power_decrease', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+
+    const drawMoves = movements.filter((m) => m.kind === 'draw' || m.kind === 'tutor');
+    if (drawMoves.length > 0) {
+      const capped = Math.min(3, drawMoves.length);
+      for (let i = 0; i < capped; i += 1) {
+        if (i === 0) {
+          playSfx('card_add_to_hand', preferences.soundEffectsEnabled, preferences.sfxVolume);
+        } else {
+          const drawTid = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== drawTid);
+            playSfx('card_add_to_hand', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          }, i * 75);
+          animTimersRef.current.push(drawTid);
+        }
+      }
     }
 
     const effectiveSpeed =
@@ -325,6 +364,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
 
     const flightDurationMs = getCardMoveDurationMs(effectiveSpeed);
     const formifyDurationMs = getFormifyDurationMs(effectiveSpeed);
+    const disintegrateDurationMs = getDefeatDisintegrateMs(effectiveSpeed);
+    const removeBanishDurationMs = getRemoveBanishMs(effectiveSpeed);
     const staggerStepMs = effectiveSpeed === 'fast' ? 40 : 75;
     const originCounts = new Map<string, number>();
     const newFlights: ActiveCardFlight[] = [];
@@ -337,7 +378,79 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
       animSeqRef.current += 1;
       const id = `rflt_${animSeqRef.current}`;
       const delayMs = originIdx * staggerStepMs;
-      const dur = move.kind === 'formify_in' ? Math.round(flightDurationMs * 0.9) : flightDurationMs;
+      const dur =
+        move.kind === 'remove'
+          ? removeBanishDurationMs
+          : move.kind === 'formify_in'
+            ? Math.round(flightDurationMs * 0.9)
+            : flightDurationMs;
+
+      if (move.kind === 'defeat' && disintegrateDurationMs > 0) {
+        const disId = `rdis_${animSeqRef.current}`;
+        const mountDis = () => {
+          playSfx('character_defeat', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          setDisintegrations((curr) => [
+            ...curr.slice(-8),
+            {
+              id: disId,
+              cardId: move.cardId,
+              ownerId: move.ownerId,
+              rotated180: move.rotated180,
+              rect: fromRect,
+              durationMs: disintegrateDurationMs,
+            },
+          ]);
+          const disCleanup = window.setTimeout(() => {
+            setDisintegrations((curr) => curr.filter((item) => item.id !== disId));
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== disCleanup);
+          }, disintegrateDurationMs + 80);
+          animTimersRef.current.push(disCleanup);
+        };
+        if (delayMs <= 0) {
+          mountDis();
+        } else {
+          const disStart = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== disStart);
+            mountDis();
+          }, delayMs);
+          animTimersRef.current.push(disStart);
+        }
+
+        const launchTid = window.setTimeout(() => {
+          animTimersRef.current = animTimersRef.current.filter((tid) => tid !== launchTid);
+          setCardFlights((curr) => [
+            ...curr.slice(-10),
+            {
+              ...move,
+              id,
+              fromRect,
+              toRect,
+              delayMs: 0,
+              durationMs: dur,
+            },
+          ]);
+          const cleanupId = window.setTimeout(() => {
+            setCardFlights((curr) => curr.filter((item) => item.id !== id));
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== cleanupId);
+          }, dur + 100);
+          animTimersRef.current.push(cleanupId);
+        }, delayMs + disintegrateDurationMs);
+        animTimersRef.current.push(launchTid);
+        continue;
+      }
+
+      if (move.kind === 'remove') {
+        if (delayMs <= 0) {
+          playSfx('remove_from_play', preferences.soundEffectsEnabled, preferences.sfxVolume);
+        } else {
+          const rmSfxTid = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== rmSfxTid);
+            playSfx('remove_from_play', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          }, delayMs);
+          animTimersRef.current.push(rmSfxTid);
+        }
+      }
+
       newFlights.push({
         ...move,
         id,
@@ -385,6 +498,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     preferences.cardMoveSpeed,
     preferences.reduceAnimations,
     preferences.soundEffectsEnabled,
+    preferences.sfxVolume,
   ]);
 
   const handleHoverCard = useCallback((cardId: CardId | null, ownerId?: PlayerId) => {
@@ -576,6 +690,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
           <BattleAnimationLayer
             flights={cardFlights}
             formifyBursts={formifyBursts}
+            disintegrations={disintegrations}
             speed={
               preferences.reduceAnimations === 'always'
                 ? 'off'

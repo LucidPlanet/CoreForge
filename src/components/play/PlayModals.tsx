@@ -844,12 +844,22 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                     </div>
                   )}
                 </div>
-                <p className="max-w-md text-center text-xs text-slate-300">
-                  Activating <strong className="text-white">{sourceCard?.name ?? 'Sleight of Hand'}</strong>{' '}
-                  discards it to return{' '}
-                  <strong className="text-white">{targetCard?.name ?? 'your character'}</strong> to your
-                  hand. Declining leaves your set card face-down.
-                </p>
+                {interaction.preventionKind === 'TOMMY' ? (
+                  <p className="max-w-md text-center text-xs text-slate-300">
+                    Activate <strong className="text-white">Take the Blame</strong> to defeat{' '}
+                    <strong className="text-white">{sourceCard?.name ?? 'Tommy Mahoney'}</strong>{' '}
+                    instead of <strong className="text-white">{targetCard?.name ?? 'your character'}</strong>?
+                    If Tommy Mahoney is defeated this way, you gain{' '}
+                    <strong className="text-emerald-300">+2 Core Health</strong>.
+                  </p>
+                ) : (
+                  <p className="max-w-md text-center text-xs text-slate-300">
+                    Activating <strong className="text-white">{sourceCard?.name ?? 'Sleight of Hand'}</strong>{' '}
+                    discards it to return{' '}
+                    <strong className="text-white">{targetCard?.name ?? 'your character'}</strong> to your
+                    hand. Declining leaves your set card face-down.
+                  </p>
+                )}
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
@@ -862,7 +872,7 @@ export const PendingInteractionModal: React.FC<PendingInteractionModalProps> = (
                     }
                     className="rounded-lg bg-sky-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-sky-400"
                   >
-                    Activate Sleight of Hand
+                    {interaction.preventionKind === 'TOMMY' ? 'Take the Blame' : 'Activate Sleight of Hand'}
                   </button>
                   <button
                     type="button"

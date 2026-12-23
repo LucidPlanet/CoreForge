@@ -8,7 +8,16 @@ import { BUILDABLE_CARDS, getCardById } from '@/src/data/cardCatalog';
 import { PRESET_DECKS } from '@/src/data/presetDecks';
 import { chooseCpuAction } from '@/src/engine/cpu';
 import { validateDeck } from '@/src/engine/deckValidation';
-import { detectBattleTransitions } from '@/src/components/play/BattleAnimationLayer';
+import {
+  CORE_ZAP_DURATION_MS,
+  computeDirectStrikeAngleDeg,
+  detectBattleTransitions,
+  detectCombatSequences,
+  detectPowerChanges,
+  didActivateActionOrReaction,
+  getDefeatDisintegrateMs,
+  getRemoveBanishMs,
+} from '@/src/components/play/BattleAnimationLayer';
 import {
   applyDamageToCharacter,
   createBoardCharacterFromCard,
@@ -39,16 +48,28 @@ import {
   serializeAllAppData,
 } from '@/src/utils/backupSerialization';
 import {
+  DEFAULT_ATTACK_ANIM_SPEED,
   DEFAULT_USER_PREFERENCES,
   EMPTY_CARD_COSMETICS,
   FOIL_QUOTAS,
   FOIL_UNLOCK_WINS,
+  MAX_ATTACK_ANIM_SPEED,
+  MIN_ATTACK_ANIM_SPEED,
   countFoilUsage,
   isFoilTierUnlocked,
+  sanitizeAttackAnimationSpeed,
   sanitizeCardCosmeticsSnapshot,
   sanitizeFoilCards,
   sanitizePreferences,
 } from '@/src/utils/preferencesStorage';
+import {
+  BATTLE_MUSIC_START_DELAY_MS,
+  MUSIC_ASSET_PATHS,
+  MUSIC_VOLUME_MULTIPLIERS,
+  SFX_ASSET_PATHS,
+  SFX_VOLUME_MULTIPLIERS,
+  pickSfxVariant,
+} from '@/src/utils/soundEffects';
 import {
   ReplayRecordedAction,
   buildReplayFromSession,
@@ -1512,7 +1533,7 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       },
     };
 
-    // 1. Gaster Blaster (4 dmg) would defeat Jean (3 DEF) -> Tommy Mahoney sacrifices himself and grants +2 Core Health!
+    // 1. Gaster Blaster (4 dmg) would defeat ally -> Tommy Mahoney opens an optional Snap prompt!
     state = applyAction(state, {
       type: 'PLAY_ACTION_CARD',
       playerId: 'player1',
@@ -1526,6 +1547,43 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
         playerId: state.responseWindow.priorityPlayerId,
       });
     }
+    expect(state.pendingInteraction?.kind).toBe('PREVENT_DEFEAT_CHOICE');
+    expect(state.pendingInteraction?.preventionKind).toBe('TOMMY');
+    expect(state.pendingInteraction?.targetInstanceId).toBe(ally.character.instanceId);
+    expect(state.pendingInteraction?.sourceInstanceId).toBe(tommy.character.instanceId);
+
+    // 1a. Verify declining keeps Tommy alive and defeats the ally with no heal
+    const declinedState = applyAction(state, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: false,
+    });
+    expect(declinedState.pendingInteraction).toBeNull();
+    expect(declinedState.players.player2.board.some((c) => c.instanceId === tommy.character.instanceId)).toBe(true);
+    expect(declinedState.players.player2.board.some((c) => c.instanceId === ally.character.instanceId)).toBe(false);
+    expect(declinedState.players.player2.coreHealth).toBe(15);
+
+    // 1b. Verify accepting sacrifices Tommy, saves ally, and grants +2 Core Health (no 20 HP cap!)
+    const over20Prompt: GameState = {
+      ...state,
+      players: {
+        ...state.players,
+        player2: { ...state.players.player2, coreHealth: 20 },
+      },
+    };
+    const over20Accepted = applyAction(over20Prompt, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: true,
+    });
+    expect(over20Accepted.players.player2.coreHealth).toBe(22);
+
+    state = applyAction(state, {
+      type: 'RESOLVE_INTERACTION',
+      playerId: 'player2',
+      accept: true,
+    });
+    expect(state.pendingInteraction).toBeNull();
     expect(state.players.player2.board.some((c) => c.instanceId === tommy.character.instanceId)).toBe(false);
     expect(state.players.player2.board.some((c) => c.instanceId === ally.character.instanceId)).toBe(true);
     expect(state.players.player2.coreHealth).toBe(17);
@@ -1552,8 +1610,9 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       cardId: '047',
       targetIds: [ally.character.instanceId],
     });
-    // Neither 073 nor 020 can counter 047, and Tommy #2 cannot prevent it — Jean is removed from play!
+    // Neither 073 nor 020 can counter 047, and Tommy #2 cannot prevent it — ally is removed from play!
     expect(state.responseWindow).toBeNull();
+    expect(state.pendingInteraction).toBeNull();
     expect(state.players.player2.board.some((c) => c.instanceId === ally.character.instanceId)).toBe(false);
     expect(state.players.player2.board.some((c) => c.instanceId === tommy2.character.instanceId)).toBe(true);
     expect(state.players.player2.removedFromPlay).toContain('051');
@@ -1979,6 +2038,15 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(sanitizePreferences({ tutorRevealDurationMs: 1200 }).tutorRevealDurationMs).toBe(1200);
     expect(sanitizePreferences({ tutorRevealDurationMs: 4000 }).tutorRevealDurationMs).toBe(4000);
     expect(sanitizePreferences({ tutorRevealDurationMs: 999 }).tutorRevealDurationMs).toBe(1800);
+    expect(sanitizePreferences({}).showEnhancedAnimations).toBe(true);
+    expect(sanitizePreferences({ showEnhancedAnimations: false }).showEnhancedAnimations).toBe(false);
+    expect(sanitizePreferences({ showEnhancedAnimations: 'yes' }).showEnhancedAnimations).toBe(true);
+    expect(sanitizePreferences({ showEntryEffects: false }).showEnhancedAnimations).toBe(false);
+    expect(sanitizePreferences({ showTargetingEffects: false }).showEnhancedAnimations).toBe(false);
+    expect(
+      sanitizePreferences({ showEntryEffects: true, showTargetingEffects: true })
+        .showEnhancedAnimations
+    ).toBe(true);
 
     // 1. Deck -> Hand draw (player face-up flip reveal; opponent stays face-down)
     let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 910 });
@@ -4103,6 +4171,413 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(chooseCpuAction(jacobRwState, 'player2', 'hard')).toEqual({
       type: 'PASS_PRIORITY',
       playerId: 'player2',
+    });
+  });
+
+  it('sanitizes attack animation preferences, computes converging angles, and detects sequential combat clashes', () => {
+    // Preferences defaults & clamping/snapping
+    expect(DEFAULT_USER_PREFERENCES.showAttackAnimations).toBe(true);
+    expect(DEFAULT_USER_PREFERENCES.attackAnimationSpeed).toBe(DEFAULT_ATTACK_ANIM_SPEED);
+    expect(sanitizeAttackAnimationSpeed(10)).toBe(MIN_ATTACK_ANIM_SPEED);
+    expect(sanitizeAttackAnimationSpeed(999)).toBe(MAX_ATTACK_ANIM_SPEED);
+    expect(sanitizeAttackAnimationSpeed(124)).toBe(120);
+    expect(sanitizeAttackAnimationSpeed(126)).toBe(130);
+    expect(sanitizeAttackAnimationSpeed('fast')).toBe(DEFAULT_ATTACK_ANIM_SPEED);
+
+    const sanitized = sanitizePreferences({
+      showAttackAnimations: false,
+      attackAnimationSpeed: 147,
+    });
+    expect(sanitized.showAttackAnimations).toBe(false);
+    expect(sanitized.attackAnimationSpeed).toBe(150);
+
+    // Converging angles toward the center of the opponent's Action/Reaction zone
+    expect(computeDirectStrikeAngleDeg(120, -240, true)).toBeGreaterThan(0); // Player left card tilts right
+    expect(computeDirectStrikeAngleDeg(-120, -240, true)).toBeLessThan(0); // Player right card tilts left
+    expect(computeDirectStrikeAngleDeg(0, -240, true)).toBe(0);
+    expect(computeDirectStrikeAngleDeg(120, 240, false)).toBeLessThan(0); // Opponent rotated 180°: leading edge tilts right
+    expect(computeDirectStrikeAngleDeg(-120, 240, false)).toBeGreaterThan(0);
+    expect(computeDirectStrikeAngleDeg(9999, -10, true)).toBe(16);
+    expect(computeDirectStrikeAngleDeg(-9999, -10, true)).toBe(-16);
+
+    // Combat sequence detection: direct attack
+    let base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 707 });
+    const a1Res = createBoardCharacterFromCard(base, '051', 'player1', 'player1', { slotIndex: 0 });
+    base = a1Res.state;
+    const a2Res = createBoardCharacterFromCard(base, '039', 'player1', 'player1', { slotIndex: 2 });
+    base = a2Res.state;
+    const blkRes = createBoardCharacterFromCard(base, '016', 'player2', 'player2', { slotIndex: 1 });
+    base = blkRes.state;
+
+    const prevDirect: GameState = {
+      ...base,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      players: {
+        ...base.players,
+        player1: { ...base.players.player1, board: [a1Res.character] },
+        player2: { ...base.players.player2, board: [] },
+      },
+      pendingAttack: [
+        {
+          attackerInstanceId: a1Res.character.instanceId,
+          blockerInstanceIds: [],
+          wasBlocked: false,
+          damageResolved: false,
+        },
+      ],
+    };
+    const nextDirect: GameState = {
+      ...prevDirect,
+      phase: 'END',
+      pendingAttack: [],
+    };
+    const directSteps = detectCombatSequences(prevDirect, nextDirect);
+    expect(directSteps).toHaveLength(1);
+    expect(directSteps[0].isDirect).toBe(true);
+    expect(directSteps[0].attackerInstanceId).toBe(a1Res.character.instanceId);
+    expect(directSteps[0].attackerDefeated).toBe(false);
+    expect(directSteps[0].expectedCoreDamage).toBeGreaterThan(0);
+
+    // Shared multi-blocker: blocker dies on attacker #1, so attacker #2 becomes a direct hit
+    const prevMulti: GameState = {
+      ...base,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DAMAGE',
+      players: {
+        ...base.players,
+        player1: { ...base.players.player1, board: [a1Res.character, a2Res.character] },
+        player2: { ...base.players.player2, board: [blkRes.character] },
+      },
+      pendingAttack: [
+        {
+          attackerInstanceId: a1Res.character.instanceId,
+          blockerInstanceIds: [blkRes.character.instanceId],
+          wasBlocked: true,
+          damageResolved: false,
+        },
+        {
+          attackerInstanceId: a2Res.character.instanceId,
+          blockerInstanceIds: [blkRes.character.instanceId],
+          wasBlocked: true,
+          damageResolved: false,
+        },
+      ],
+    };
+    const nextMulti: GameState = {
+      ...prevMulti,
+      phase: 'END',
+      pendingAttack: [],
+      players: {
+        ...prevMulti.players,
+        player2: { ...prevMulti.players.player2, board: [] }, // Blocker defeated on step 1
+      },
+    };
+    const multiSteps = detectCombatSequences(prevMulti, nextMulti);
+    expect(multiSteps).toHaveLength(2);
+    expect(multiSteps[0].isDirect).toBe(false);
+    expect(multiSteps[0].blockers).toHaveLength(1);
+    expect(multiSteps[0].blockers[0].defeated).toBe(true);
+    expect(multiSteps[0].expectedCoreDamage).toBe(0);
+    expect(multiSteps[1].isDirect).toBe(true);
+    expect(multiSteps[1].blockers).toHaveLength(0);
+    expect(multiSteps[1].expectedCoreDamage).toBeGreaterThan(0);
+  });
+
+  it('uses expected timing ranges and detects simultaneous defeats and removals from board or discard', () => {
+    expect(getDefeatDisintegrateMs('off')).toBe(0);
+    expect(getDefeatDisintegrateMs('fast')).toBeGreaterThanOrEqual(450);
+    expect(getDefeatDisintegrateMs('fast')).toBeLessThanOrEqual(650);
+    expect(getDefeatDisintegrateMs('normal')).toBeGreaterThanOrEqual(450);
+    expect(getDefeatDisintegrateMs('normal')).toBeLessThanOrEqual(650);
+
+    expect(getRemoveBanishMs('off')).toBe(0);
+    expect(getRemoveBanishMs('fast')).toBeGreaterThanOrEqual(400);
+    expect(getRemoveBanishMs('fast')).toBeLessThanOrEqual(550);
+    expect(getRemoveBanishMs('normal')).toBeGreaterThanOrEqual(400);
+    expect(getRemoveBanishMs('normal')).toBeLessThanOrEqual(550);
+
+    let base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 808 });
+    const c1 = createBoardCharacterFromCard(base, '051', 'player2', 'player2', { slotIndex: 0 });
+    base = c1.state;
+    const c2 = createBoardCharacterFromCard(base, '039', 'player2', 'player2', { slotIndex: 1 });
+    base = c2.state;
+    const c3 = createBoardCharacterFromCard(base, '016', 'player2', 'player2', { slotIndex: 2 });
+    base = c3.state;
+
+    const prev: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player2: {
+          ...base.players.player2,
+          board: [c1.character, c2.character, c3.character],
+          discardPile: ['058'],
+          removedFromPlay: [],
+        },
+      },
+    };
+    const next: GameState = {
+      ...prev,
+      players: {
+        ...prev.players,
+        player2: {
+          ...prev.players.player2,
+          board: [],
+          discardPile: ['051', '039'],
+          removedFromPlay: ['016', '058'],
+        },
+      },
+    };
+
+    const { movements } = detectBattleTransitions(prev, next, 'player1');
+    const defeats = movements.filter((m) => m.kind === 'defeat');
+    const removals = movements.filter((m) => m.kind === 'remove');
+    expect(defeats).toHaveLength(2);
+    expect(removals).toHaveLength(2);
+    expect(removals.some((m) => m.cardId === '016' && m.fromAnchor === 'player2:board:2')).toBe(
+      true
+    );
+    expect(removals.some((m) => m.cardId === '058' && m.fromAnchor === 'player2:discard')).toBe(
+      true
+    );
+  });
+
+  it('defaults and sanitizes screenShakeEnabled preference and defines defeat zap duration', () => {
+    expect(DEFAULT_USER_PREFERENCES.screenShakeEnabled).toBe(true);
+    expect(sanitizePreferences({}).screenShakeEnabled).toBe(true);
+    expect(sanitizePreferences({ screenShakeEnabled: false }).screenShakeEnabled).toBe(false);
+    expect(sanitizePreferences({ screenShakeEnabled: 'no' }).screenShakeEnabled).toBe(true);
+    expect(CORE_ZAP_DURATION_MS).toBeGreaterThanOrEqual(800);
+    expect(CORE_ZAP_DURATION_MS).toBeLessThanOrEqual(1500);
+  });
+
+  it('stops combat animation steps immediately after the lethal direct blow', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 912 });
+    const a1 = createBoardCharacterFromCard(state, '067', 'player1', 'player1', { slotIndex: 0 });
+    state = a1.state;
+    const a2 = createBoardCharacterFromCard(state, '067', 'player1', 'player1', { slotIndex: 1 });
+    state = a2.state;
+    const a3 = createBoardCharacterFromCard(state, '067', 'player1', 'player1', { slotIndex: 2 });
+    state = a3.state;
+
+    const prev: GameState = {
+      ...state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DAMAGE',
+      pendingAttack: [
+        { attackerInstanceId: a1.character.instanceId, blockerInstanceIds: [], wasBlocked: false },
+        { attackerInstanceId: a2.character.instanceId, blockerInstanceIds: [], wasBlocked: false },
+        { attackerInstanceId: a3.character.instanceId, blockerInstanceIds: [], wasBlocked: false },
+      ],
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [a1.character, a2.character, a3.character] },
+        player2: { ...state.players.player2, coreHealth: 6, board: [] },
+      },
+    };
+    const next: GameState = {
+      ...prev,
+      winnerId: 'player1',
+      phase: 'END',
+      pendingAttack: [],
+      players: {
+        ...prev.players,
+        player2: { ...prev.players.player2, coreHealth: 0 },
+      },
+    };
+
+    const steps = detectCombatSequences(prev, next);
+    expect(steps.length).toBeGreaterThanOrEqual(1);
+    expect(steps.length).toBeLessThan(3);
+    expect(steps[steps.length - 1].isDirect).toBe(true);
+  });
+
+  it('defaults and sanitizes sfxVolume and musicVolume preferences and maps all SFX assets', () => {
+    expect(DEFAULT_USER_PREFERENCES.sfxVolume).toBe(80);
+    expect(DEFAULT_USER_PREFERENCES.musicVolume).toBe(50);
+    expect(sanitizePreferences({}).sfxVolume).toBe(80);
+    expect(sanitizePreferences({}).musicVolume).toBe(50);
+    expect(sanitizePreferences({ sfxVolume: -10, musicVolume: 150 }).sfxVolume).toBe(0);
+    expect(sanitizePreferences({ sfxVolume: -10, musicVolume: 150 }).musicVolume).toBe(100);
+    expect(sanitizePreferences({ sfxVolume: 45, musicVolume: 25 }).sfxVolume).toBe(45);
+    expect(sanitizePreferences({ sfxVolume: 45, musicVolume: 25 }).musicVolume).toBe(25);
+
+    expect(SFX_VOLUME_MULTIPLIERS.target).toBe(0.3);
+    expect(SFX_VOLUME_MULTIPLIERS.card_add_to_hand).toBe(0.5);
+    expect(SFX_VOLUME_MULTIPLIERS.tap_snap).toBe(0.65);
+    expect(SFX_VOLUME_MULTIPLIERS.direct_hit).toBe(0.8);
+
+    expect(SFX_ASSET_PATHS.card_add_to_hand).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.core_battle).toHaveLength(3);
+    expect(SFX_ASSET_PATHS.direct_hit).toHaveLength(3);
+    expect(SFX_ASSET_PATHS.game_end).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.remove_from_play).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.tap_snap).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.target).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.character_defeat).toHaveLength(1);
+    expect(SFX_ASSET_PATHS.action_reaction).toEqual([
+      '/assets/aistudio/action_reaction_8ab3d6a3.mp3',
+    ]);
+    expect(SFX_ASSET_PATHS.power_increase).toEqual([
+      '/assets/aistudio/power_increase_1d93682a.mp3',
+    ]);
+    expect(SFX_ASSET_PATHS.power_decrease).toEqual([
+      '/assets/aistudio/power_decrease_1a2a062f.mp3',
+    ]);
+    expect(SFX_ASSET_PATHS.game_start).toEqual([
+      '/assets/aistudio/game_start_f6f83e1d.mp3',
+    ]);
+    expect(SFX_ASSET_PATHS.victory).toEqual([
+      '/assets/aistudio/victory_07a6a677.mp3',
+    ]);
+    expect(SFX_ASSET_PATHS.defeat).toEqual([
+      '/assets/aistudio/defeat_4d2e25ef.mp3',
+    ]);
+    expect(MUSIC_ASSET_PATHS.cross_over).toBe(
+      '/assets/aistudio/cross_over_6c1bbcc1.mp3'
+    );
+    expect(MUSIC_VOLUME_MULTIPLIERS.cross_over).toBe(0.5);
+    expect(BATTLE_MUSIC_START_DELAY_MS).toBe(2250);
+
+    const firstBattle = pickSfxVariant('core_battle', () => 0);
+    const secondBattle = pickSfxVariant('core_battle', () => 0);
+    expect(secondBattle).not.toBe(firstBattle);
+
+    const firstDirect = pickSfxVariant('direct_hit', () => 0.4);
+    const secondDirect = pickSfxVariant('direct_hit', () => 0.4);
+    expect(secondDirect).not.toBe(firstDirect);
+  });
+
+  it('detects Action/Reaction activation without triggering on set cards or character plays', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 913 });
+    const p1Name = base.players.player1.name;
+
+    // Setting an Action/Reaction card face-down should NOT trigger
+    const setNext: GameState = {
+      ...base,
+      log: [...base.log, `[T1] ${p1Name} sets a card face-down in Action/Reaction slot.`],
+    };
+    expect(didActivateActionOrReaction(base, setNext)).toBe(false);
+
+    // Playing a Character card should NOT trigger
+    const charNext: GameState = {
+      ...base,
+      lastEvent: {
+        id: 101,
+        type: 'PLAY_CARD',
+        playerId: 'player1',
+        cardId: '044',
+        summary: `${p1Name} played Ryomen Sukuna (Vessel)`,
+      },
+      log: [...base.log, `[T1] ${p1Name} plays Ryomen Sukuna (Vessel) (4 Energy).`],
+    };
+    expect(didActivateActionOrReaction(base, charNext)).toBe(false);
+
+    // Activating an Action card (even when lastEvent is overwritten by DAMAGE_CORE) SHOULD trigger
+    const actionInstantNext: GameState = {
+      ...base,
+      lastEvent: {
+        id: 102,
+        type: 'DAMAGE_CORE',
+        playerId: 'player2',
+        amount: 3,
+        summary: 'Core took 3 damage',
+      },
+      log: [...base.log, `[T1] ${p1Name} plays Enchain (3 Energy).`],
+    };
+    expect(didActivateActionOrReaction(base, actionInstantNext)).toBe(true);
+
+    // Activating a Reaction card via activeResolvingCard / PLAY_CARD SHOULD trigger
+    const reactionNext: GameState = {
+      ...base,
+      activeResolvingCard: {
+        playerId: 'player1',
+        cardId: '007',
+        slotIndex: 0,
+      },
+      lastEvent: {
+        id: 103,
+        type: 'PLAY_CARD',
+        playerId: 'player1',
+        cardId: '007',
+        summary: `${p1Name} activated Sleight of Hand!`,
+      },
+      log: [...base.log, `[T1] ${p1Name} activates Reaction: Sleight of Hand!`],
+    };
+    expect(didActivateActionOrReaction(base, reactionNext)).toBe(true);
+  });
+
+  it('detects power increases and decreases once per transition and ignores turn rollovers', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 914 });
+    const nero = createBoardCharacterFromCard(state, '082', 'player1', 'player1', { slotIndex: 0 });
+    state = nero.state;
+    const opp1 = createBoardCharacterFromCard(state, '067', 'player2', 'player2', { slotIndex: 0 });
+    state = opp1.state;
+    const opp2 = createBoardCharacterFromCard(state, '067', 'player2', 'player2', { slotIndex: 1 });
+    state = opp2.state;
+
+    const prev: GameState = {
+      ...state,
+      turnNumber: 2,
+      phase: 'MAIN',
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [nero.character] },
+        player2: { ...state.players.player2, board: [opp1.character, opp2.character] },
+      },
+    };
+
+    // Nero gaining +4 reports increased once
+    const afterNeroBuff: GameState = {
+      ...prev,
+      players: {
+        ...prev.players,
+        player1: {
+          ...prev.players.player1,
+          board: [
+            {
+              ...nero.character,
+              permanentPowerMod: nero.character.permanentPowerMod + 4,
+            },
+          ],
+        },
+      },
+    };
+    expect(detectPowerChanges(prev, afterNeroBuff)).toEqual({ increased: true, decreased: false });
+
+    // Lowering two opponent characters simultaneously reports decreased once
+    const afterSilverEyed: GameState = {
+      ...prev,
+      players: {
+        ...prev.players,
+        player2: {
+          ...prev.players.player2,
+          board: [
+            { ...opp1.character, tempPowerMod: opp1.character.tempPowerMod - 2 },
+            { ...opp2.character, tempPowerMod: opp2.character.tempPowerMod - 2 },
+          ],
+        },
+      },
+    };
+    expect(detectPowerChanges(prev, afterSilverEyed)).toEqual({ increased: false, decreased: true });
+
+    // Turn rollover / end-of-turn cleanup ignores expiring buffs
+    const afterTurnRollover: GameState = {
+      ...prev,
+      turnNumber: 3,
+      phase: 'DRAW',
+      players: {
+        ...prev.players,
+        player1: { ...prev.players.player1, board: [nero.character] },
+      },
+    };
+    expect(detectPowerChanges(afterNeroBuff, afterTurnRollover)).toEqual({
+      increased: false,
+      decreased: false,
     });
   });
 });

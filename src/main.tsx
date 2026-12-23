@@ -27,10 +27,17 @@ registerSW({
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
 
+    const MIN_UPDATE_CHECK_MS = 10 * 60 * 1000;
+    let lastCheckAt = Date.now();
+
     const checkForUpdates = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        void registration.update();
-      }
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastCheckAt < MIN_UPDATE_CHECK_MS) return;
+      lastCheckAt = now;
+      void registration.update().catch(() => {
+        // Ignore transient offline errors or HTTP 429 rate-limits during background checks.
+      });
     };
 
     window.setInterval(checkForUpdates, 60 * 60 * 1000);

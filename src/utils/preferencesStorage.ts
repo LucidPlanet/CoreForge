@@ -115,6 +115,19 @@ export function sanitizeTurnTimerSeconds(raw: unknown, fallback = DEFAULT_TURN_T
   return Math.max(MIN_TURN_TIMER_SECONDS, Math.min(MAX_TURN_TIMER_SECONDS, snapped));
 }
 
+export const MIN_ATTACK_ANIM_SPEED = 50;
+export const MAX_ATTACK_ANIM_SPEED = 200;
+export const DEFAULT_ATTACK_ANIM_SPEED = 100;
+
+export function sanitizeAttackAnimationSpeed(
+  raw: unknown,
+  fallback = DEFAULT_ATTACK_ANIM_SPEED
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  const snapped = Math.round(raw / 10) * 10;
+  return Math.max(MIN_ATTACK_ANIM_SPEED, Math.min(MAX_ATTACK_ANIM_SPEED, snapped));
+}
+
 export function formatTurnTimer(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
   const mins = Math.floor(clamped / 60);
@@ -138,6 +151,10 @@ export interface UserPreferences {
   showPlayableGlow: boolean;
   showHandCostBubble: boolean;
   showEventBanners: boolean;
+  showEnhancedAnimations: boolean;
+  showAttackAnimations: boolean;
+  attackAnimationSpeed: number; // 50 - 200 (%)
+  screenShakeEnabled: boolean;
   tutorRevealDurationMs: TutorRevealDurationMs;
   autoZoomDelayMs: 150 | 260 | 450;
 
@@ -153,6 +170,8 @@ export interface UserPreferences {
   defaultTurnTimerEnabled: boolean;
   defaultTurnTimerSeconds: number;
   soundEffectsEnabled: boolean;
+  sfxVolume: number; // 0 - 100 (%)
+  musicVolume: number; // 0 - 100 (%)
   defaultCpuDifficulty: CpuDifficulty;
   cpuSpeed: CpuSpeedPreset;
   autoStepSetupDraw: boolean;
@@ -175,6 +194,10 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   showPlayableGlow: true,
   showHandCostBubble: true,
   showEventBanners: true,
+  showEnhancedAnimations: true,
+  showAttackAnimations: true,
+  attackAnimationSpeed: DEFAULT_ATTACK_ANIM_SPEED,
+  screenShakeEnabled: true,
   tutorRevealDurationMs: 1800,
   autoZoomDelayMs: 260,
   battleScale: { ...DEFAULT_BATTLE_SCALE },
@@ -184,6 +207,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   defaultTurnTimerEnabled: true,
   defaultTurnTimerSeconds: DEFAULT_TURN_TIMER_SECONDS,
   soundEffectsEnabled: true,
+  sfxVolume: 80,
+  musicVolume: 50,
   defaultCpuDifficulty: 'medium',
   cpuSpeed: 'normal',
   autoStepSetupDraw: true,
@@ -197,6 +222,10 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
 function clampPercent(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function sanitizeVolumePercent(value: unknown, fallback: number): number {
+  return clampPercent(value, 0, 100, fallback);
 }
 
 export function sanitizeBattleScale(raw: unknown): BattleScalePreferences {
@@ -333,6 +362,27 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       typeof obj.showEventBanners === 'boolean'
         ? obj.showEventBanners
         : DEFAULT_USER_PREFERENCES.showEventBanners,
+    showEnhancedAnimations:
+      typeof obj.showEnhancedAnimations === 'boolean'
+        ? obj.showEnhancedAnimations
+        : typeof obj.showEntryEffects === 'boolean' || typeof obj.showTargetingEffects === 'boolean'
+          ? Boolean(
+              (typeof obj.showEntryEffects === 'boolean' ? obj.showEntryEffects : true) &&
+                (typeof obj.showTargetingEffects === 'boolean' ? obj.showTargetingEffects : true)
+            )
+          : DEFAULT_USER_PREFERENCES.showEnhancedAnimations,
+    showAttackAnimations:
+      typeof obj.showAttackAnimations === 'boolean'
+        ? obj.showAttackAnimations
+        : DEFAULT_USER_PREFERENCES.showAttackAnimations,
+    attackAnimationSpeed: sanitizeAttackAnimationSpeed(
+      obj.attackAnimationSpeed,
+      DEFAULT_USER_PREFERENCES.attackAnimationSpeed
+    ),
+    screenShakeEnabled:
+      typeof obj.screenShakeEnabled === 'boolean'
+        ? obj.screenShakeEnabled
+        : DEFAULT_USER_PREFERENCES.screenShakeEnabled,
     tutorRevealDurationMs,
     autoZoomDelayMs,
     battleScale: sanitizeBattleScale(obj.battleScale),
@@ -351,6 +401,8 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       typeof obj.soundEffectsEnabled === 'boolean'
         ? obj.soundEffectsEnabled
         : DEFAULT_USER_PREFERENCES.soundEffectsEnabled,
+    sfxVolume: sanitizeVolumePercent(obj.sfxVolume, DEFAULT_USER_PREFERENCES.sfxVolume),
+    musicVolume: sanitizeVolumePercent(obj.musicVolume, DEFAULT_USER_PREFERENCES.musicVolume),
     defaultCpuDifficulty,
     cpuSpeed,
     autoStepSetupDraw:

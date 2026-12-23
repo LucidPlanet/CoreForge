@@ -744,6 +744,29 @@ function chooseInteractionAction(
         const shouldSave = isForm || cost >= 2 || (cpu.hand.length < 7 && cost >= 1);
         return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: shouldSave };
       }
+      if (inter.preventionKind === 'TOMMY') {
+        const tommy = cpu.board.find((c) => c.instanceId === inter.sourceInstanceId);
+        if (!tommy) {
+          return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: false };
+        }
+        const isForm = target.baseCoreCardId !== undefined;
+        if (difficulty === 'easy') {
+          return {
+            type: 'RESOLVE_INTERACTION',
+            playerId: cpuPlayerId,
+            accept: isForm || (targetCard.cost ?? 0) >= 3,
+          };
+        }
+        const savesHigherThreat = scoreThreat(state, target) > scoreThreat(state, tommy);
+        const savesHigherGen =
+          getEffectiveGenerations(state, target) > getEffectiveGenerations(state, tommy);
+        const needsHeal = cpu.coreHealth <= 8;
+        return {
+          type: 'RESOLVE_INTERACTION',
+          playerId: cpuPlayerId,
+          accept: isForm || savesHigherThreat || savesHigherGen || needsHeal,
+        };
+      }
       return { type: 'RESOLVE_INTERACTION', playerId: cpuPlayerId, accept: true };
     }
 

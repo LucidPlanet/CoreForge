@@ -22,46 +22,52 @@ import {
   SetCard,
 } from '@/src/engine/types';
 import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
+import { playSfx } from '@/src/utils/soundEffects';
 
 const CardGlimmerOverlay: React.FC<{
-  kind: 'tap' | 'snap' | 'play';
+  kind: 'tap' | 'snap' | 'play' | 'absorb';
   loop?: boolean;
 }> = ({ kind, loop = false }) => {
   const isSnap = kind === 'snap';
   const isPlay = kind === 'play';
+  const isAbsorb = kind === 'absorb';
   const ringClass = loop ? 'cf-choosing-glimmer-ring' : 'cf-tap-glimmer-ring';
   const sheenClass = loop ? 'cf-choosing-glimmer-sheen' : 'cf-tap-glimmer-sheen';
   const sparkleClass = loop ? 'cf-choosing-sparkle' : 'cf-tap-sparkle';
-  const boxShadow = isSnap
-    ? 'inset 0 0 0 2px rgba(254, 240, 138, 0.95), inset 0 0 14px rgba(251, 191, 36, 0.6)'
-    : isPlay
-      ? 'inset 0 0 0 2px rgba(186, 230, 253, 0.95), inset 0 0 16px rgba(56, 189, 248, 0.65)'
-      : 'inset 0 0 0 2px rgba(224, 242, 254, 0.95), inset 0 0 14px rgba(56, 189, 248, 0.58)';
-  const sheenBg = isSnap
-    ? 'linear-gradient(90deg, transparent 36%, rgba(254, 249, 195, 0.52) 50%, transparent 64%)'
-    : 'linear-gradient(90deg, transparent 36%, rgba(224, 242, 254, 0.52) 50%, transparent 64%)';
+  const boxShadow = isAbsorb
+    ? 'inset 0 0 0 2.5px rgba(255, 255, 255, 0.98), inset 0 0 18px rgba(251, 191, 36, 0.72), 0 0 14px rgba(254, 243, 199, 0.65)'
+    : isSnap
+      ? 'inset 0 0 0 2px rgba(254, 240, 138, 0.95), inset 0 0 14px rgba(251, 191, 36, 0.6)'
+      : isPlay
+        ? 'inset 0 0 0 2px rgba(186, 230, 253, 0.95), inset 0 0 16px rgba(56, 189, 248, 0.65)'
+        : 'inset 0 0 0 2px rgba(224, 242, 254, 0.95), inset 0 0 14px rgba(56, 189, 248, 0.58)';
+  const sheenBg = isAbsorb
+    ? 'linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, 0.78) 48%, rgba(253, 224, 71, 0.55) 54%, transparent 70%)'
+    : isSnap
+      ? 'linear-gradient(90deg, transparent 36%, rgba(254, 249, 195, 0.52) 50%, transparent 64%)'
+      : 'linear-gradient(90deg, transparent 36%, rgba(224, 242, 254, 0.52) 50%, transparent 64%)';
   const sparkles = [
     {
       top: '8%',
       right: '10%',
-      size: 12,
+      size: isAbsorb ? 14 : 12,
       delay: '0ms',
-      color: isSnap ? '#fef08a' : '#e0f2fe',
+      color: isAbsorb ? '#fef9c3' : isSnap ? '#fef08a' : '#e0f2fe',
     },
-    { bottom: '12%', left: '9%', size: 10, delay: loop ? '320ms' : '50ms', color: '#ffffff' },
+    { bottom: '12%', left: '9%', size: isAbsorb ? 12 : 10, delay: loop ? '320ms' : '50ms', color: '#ffffff' },
     {
       top: '20%',
       left: '8%',
-      size: 8,
+      size: isAbsorb ? 10 : 8,
       delay: loop ? '640ms' : '95ms',
-      color: isSnap ? '#fde047' : '#7dd3fc',
+      color: isAbsorb || isSnap ? '#fde047' : '#7dd3fc',
     },
     {
       bottom: '10%',
       right: '11%',
-      size: 9,
+      size: isAbsorb ? 11 : 9,
       delay: loop ? '960ms' : '125ms',
-      color: isSnap ? '#fef9c3' : '#bae6fd',
+      color: isAbsorb ? '#ffffff' : isSnap ? '#fef9c3' : '#bae6fd',
     },
   ];
 
@@ -70,6 +76,18 @@ const CardGlimmerOverlay: React.FC<{
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden rounded-lg motion-reduce:hidden"
     >
+      {isAbsorb && (
+        <motion.div
+          initial={{ opacity: 0.75, scale: 0.72 }}
+          animate={{ opacity: 0, scale: 1.18 }}
+          transition={{ duration: 0.44, ease: 'easeOut' }}
+          className="absolute inset-0 rounded-lg"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.85) 0%, rgba(253, 224, 71, 0.45) 45%, rgba(251, 191, 36, 0) 78%)',
+          }}
+        />
+      )}
       <div className={`${ringClass} absolute inset-0 rounded-lg`} style={{ boxShadow }} />
       <div className={`${sheenClass} absolute -inset-[35%]`} style={{ background: sheenBg }} />
       {sparkles.map((s, idx) => (
@@ -199,7 +217,10 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
       : null
   );
   const fxTimerRef = useRef<number | null>(null);
-  const [tapSnapFx, setTapSnapFx] = useState<{ id: number; kind: 'tap' | 'snap' } | null>(null);
+  const [tapSnapFx, setTapSnapFx] = useState<{
+    id: number;
+    kind: 'tap' | 'snap' | 'absorb';
+  } | null>(null);
 
   const openTokenTooltip = (mode: 'hover' | 'tap') => {
     const el = tokenWrapRef.current;
@@ -323,8 +344,9 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
     }
 
     const becameTapped = Boolean(char && !prevTappedRef.current && isTapped);
+    const prevStackAbilityId = prevStackAbilityIdRef.current;
     const newStackAbility = Boolean(
-      char && stackAbilityKey && stackAbilityKey !== prevStackAbilityIdRef.current
+      char && stackAbilityKey && stackAbilityKey !== prevStackAbilityId
     );
     const prevUsedList = prevUsedAbilitiesRef.current
       ? prevUsedAbilitiesRef.current.split('|')
@@ -335,25 +357,47 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
     prevUsedAbilitiesRef.current = usedKey;
     prevStackAbilityIdRef.current = stackAbilityKey;
 
-    if (char && (becameTapped || newStackAbility || newlyUsedIds.length > 0)) {
-      const effects = getActiveEffects(state, char);
-      const isSnapActivation =
-        (newStackAbility &&
-          stackAbilityItem?.abilityId != null &&
-          effects.some((e) => e.id === stackAbilityItem.abilityId && e.trigger === 'SNAP')) ||
-        newlyUsedIds.some((id) => effects.some((e) => e.id === id && e.trigger === 'SNAP'));
+    if (!char) return;
 
+    const triggerFx = (kind: 'tap' | 'snap' | 'absorb', shouldPlaySfx: boolean, durationMs = 650) => {
       setTapSnapFx((prev) => ({
         id: (prev?.id ?? 0) + 1,
-        kind: isSnapActivation ? 'snap' : 'tap',
+        kind,
       }));
+      if (shouldPlaySfx) {
+        playSfx('tap_snap');
+      }
       if (fxTimerRef.current !== null) {
         window.clearTimeout(fxTimerRef.current);
       }
       fxTimerRef.current = window.setTimeout(() => {
         fxTimerRef.current = null;
         setTapSnapFx(null);
-      }, 650);
+      }, durationMs);
+    };
+
+    // Case-by-case: Luke Cage (064) Unbreakable Skin absorbing a hit
+    if (newlyUsedIds.includes('064_unbreakable_skin')) {
+      triggerFx('absorb', true, 620);
+      return;
+    }
+
+    const effects = getActiveEffects(state, char);
+    const isSnapStackStart = Boolean(
+      newStackAbility &&
+        stackAbilityItem?.abilityId != null &&
+        effects.some((e) => e.id === stackAbilityItem.abilityId && e.trigger === 'SNAP')
+    );
+    const isInstantSnapUse = Boolean(
+      !prevStackAbilityId &&
+        newlyUsedIds.some((id) => effects.some((e) => e.id === id && e.trigger === 'SNAP'))
+    );
+    const isSnapActivation = isSnapStackStart || isInstantSnapUse;
+
+    if (isSnapActivation) {
+      triggerFx('snap', true);
+    } else if (becameTapped) {
+      triggerFx('tap', true);
     }
   }, [
     char?.instanceId,
@@ -539,12 +583,12 @@ export const PlayCharacterSlot: React.FC<CharacterSlotProps> = ({
         cosmetics={cosmetics}
       />
 
-      {/* Looping Tap / Snap Glimmer while choosing target/option or resolving */}
-      {activeChoiceKind ? (
+      {/* One-shot Tap / Snap Glimmer first, then subtle waiting loop while choosing target */}
+      {tapSnapFx ? (
+        <CardGlimmerOverlay key={tapSnapFx.id} kind={tapSnapFx.kind} />
+      ) : activeChoiceKind ? (
         <CardGlimmerOverlay kind={activeChoiceKind} loop />
-      ) : (
-        tapSnapFx && <CardGlimmerOverlay key={tapSnapFx.id} kind={tapSnapFx.kind} />
-      )}
+      ) : null}
 
       {/* Floating Damage Hit Feedback */}
       <AnimatePresence>
@@ -851,10 +895,12 @@ export const PlayActionReactionSlot: React.FC<SetSlotProps> = ({
             size="sm"
             cosmetics={cosmetics}
           />
-          <CardGlimmerOverlay kind="play" loop />
-          <span className="absolute bottom-1 inset-x-1 z-20 truncate rounded bg-sky-500/95 px-1 py-0.5 text-center text-[8px] sm:text-[9px] font-bold text-slate-950 leading-none">
-            {resolvingLabel}
-          </span>
+          {resolvingLabel ? <CardGlimmerOverlay kind="play" loop /> : null}
+          {resolvingLabel ? (
+            <span className="absolute bottom-1 inset-x-1 z-20 truncate rounded bg-sky-500/95 px-1 py-0.5 text-center text-[8px] sm:text-[9px] font-bold text-slate-950 leading-none">
+              {resolvingLabel}
+            </span>
+          ) : null}
         </motion.button>
       );
     }

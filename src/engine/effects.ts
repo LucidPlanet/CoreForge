@@ -951,6 +951,7 @@ export function defeatBoardCharacter(
     removeFromPlayInsteadOfDiscard?: boolean;
     ignorePrevention?: boolean;
     skipSleightOfHand?: boolean;
+    skipTommy?: boolean;
     reason?: string;
     battleTriggerEntries?: BattleDefeatTriggerEntry[];
   }
@@ -1147,60 +1148,57 @@ export function defeatBoardCharacter(
       }
     }
 
-    // 058 Tommy Mahoney: Take the Blame (Snap) — If a character you control would be defeated, Tommy Mahoney is defeated instead. Gain 2 Core Health if defeated this way.
-    const tommy = next.players[controllerId].board.find(
-      (c) =>
-        c.instanceId !== char.instanceId &&
-        !c.tapped &&
-        !c.exhausted &&
-        getActiveEffects(next, c).some((e) => e.id === '058_take_the_blame')
-    );
-    if (tommy) {
-      const effDef = getEffectiveDefense(next, char);
-      const rescuedChar: BoardCharacter = {
-        ...char,
-        currentDamage: Math.min(char.currentDamage, Math.max(0, effDef - 1)),
-      };
-      next = {
-        ...next,
-        players: {
-          ...next.players,
-          [controllerId]: {
-            ...next.players[controllerId],
-            board: next.players[controllerId].board.map((c) =>
-              c.instanceId === char.instanceId ? rescuedChar : c
-            ),
-          },
-        },
-      };
-      next = appendLog(
-        next,
-        `${getCardById(tommy.cardId)?.name ?? 'Tommy Mahoney'}'s Take the Blame triggers — defeated instead of ${card.name}!`
+    // 058 Tommy Mahoney: Take the Blame (Snap, optional) — If a character you control would be defeated,
+    // you may sacrifice Tommy Mahoney instead. If Tommy Mahoney is defeated this way, gain 2 Core Health.
+    if (!options?.skipTommy) {
+      const tommy = next.players[controllerId].board.find(
+        (c) =>
+          c.instanceId !== char.instanceId &&
+          !c.tapped &&
+          !c.exhausted &&
+          getActiveEffects(next, c).some((e) => e.id === '058_take_the_blame')
       );
-      next = defeatBoardCharacter(next, tommy.instanceId, { reason: 'Take the Blame sacrifice' });
-      if (!isInstanceInPlay(next, tommy.instanceId)) {
-        const ctrlAfter = next.players[controllerId];
-        next = {
+      if (tommy) {
+        if (next.pendingInteraction) {
+          const existingQueue = next.pendingDefeatQueue ?? [];
+          if (!existingQueue.some((entry) => entry.instanceId === char.instanceId)) {
+            next = {
+              ...next,
+              pendingDefeatQueue: [
+                ...existingQueue,
+                {
+                  instanceId: char.instanceId,
+                  reason: options?.reason,
+                  removeFromPlayInsteadOfDiscard: options?.removeFromPlayInsteadOfDiscard,
+                  battleTriggerEntries: options?.battleTriggerEntries,
+                },
+              ],
+            };
+          }
+          return next;
+        }
+        const nextCounter = next.nextInstanceCounter + 1;
+        return {
           ...next,
-          players: {
-            ...next.players,
-            [controllerId]: {
-              ...ctrlAfter,
-              coreHealth: ctrlAfter.coreHealth + 2,
-            },
-          },
-          lastEvent: {
-            id: next.nextInstanceCounter + 1,
-            type: 'GAIN_HEALTH',
+          nextInstanceCounter: nextCounter,
+          pendingInteraction: {
+            id: `int_${nextCounter}`,
+            kind: 'PREVENT_DEFEAT_CHOICE',
             playerId: controllerId,
-            cardId: tommy.cardId,
-            amount: 2,
-            summary: `${ctrlAfter.name} gains +2 Core Health (Take the Blame)`,
+            sourceCardId: '058',
+            sourceInstanceId: tommy.instanceId,
+            targetInstanceId: char.instanceId,
+            preventionKind: 'TOMMY',
+            defeatReason: options?.reason,
+            defeatRemoveFromPlay: options?.removeFromPlayInsteadOfDiscard,
+            battleTriggerEntries: options?.battleTriggerEntries,
+            title: 'Tommy Mahoney — Take the Blame',
+            description: `${card.name} would be defeated${
+              options?.reason ? ` (${options.reason})` : ''
+            }. Activate Take the Blame to defeat Tommy Mahoney instead and gain +2 Core Health?`,
           },
         };
-        next = appendLog(next, `${ctrlAfter.name} gains +2 Core Health from Take the Blame!`);
       }
-      return next;
     }
   }
 

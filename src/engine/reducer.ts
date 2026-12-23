@@ -4463,6 +4463,70 @@ function handleResolveInteractionBody(
     }
 
     case 'PREVENT_DEFEAT_CHOICE': {
+      if (action.accept && inter.preventionKind === 'TOMMY' && inter.targetInstanceId) {
+        const ctrl = next.players[playerId];
+        const char = ctrl.board.find((c) => c.instanceId === inter.targetInstanceId);
+        const tommy = ctrl.board.find(
+          (c) =>
+            c.instanceId !== inter.targetInstanceId &&
+            (inter.sourceInstanceId ? c.instanceId === inter.sourceInstanceId : true) &&
+            !c.tapped &&
+            !c.exhausted &&
+            getActiveEffects(next, c).some((e) => e.id === '058_take_the_blame')
+        );
+        if (char && tommy) {
+          const card = getCardById(char.cardId);
+          const effDef = getEffectiveDefense(next, char);
+          const rescuedChar: BoardCharacter = {
+            ...char,
+            currentDamage: Math.min(char.currentDamage, Math.max(0, effDef - 1)),
+          };
+          next = {
+            ...next,
+            players: {
+              ...next.players,
+              [playerId]: {
+                ...ctrl,
+                board: ctrl.board.map((c) =>
+                  c.instanceId === char.instanceId ? rescuedChar : c
+                ),
+              },
+            },
+          };
+          next = appendLog(
+            next,
+            `${getCardById(tommy.cardId)?.name ?? 'Tommy Mahoney'}'s Take the Blame triggers — defeated instead of ${card?.name ?? 'ally'}!`
+          );
+          next = defeatBoardCharacter(next, tommy.instanceId, {
+            reason: 'Take the Blame sacrifice',
+            skipTommy: true,
+          });
+          if (!isInstanceInPlay(next, tommy.instanceId)) {
+            const ctrlAfter = next.players[playerId];
+            next = {
+              ...next,
+              players: {
+                ...next.players,
+                [playerId]: {
+                  ...ctrlAfter,
+                  coreHealth: ctrlAfter.coreHealth + 2,
+                },
+              },
+              lastEvent: {
+                id: next.nextInstanceCounter + 1,
+                type: 'GAIN_HEALTH',
+                playerId,
+                cardId: tommy.cardId,
+                amount: 2,
+                summary: `${ctrlAfter.name} gains +2 Core Health (Take the Blame)`,
+              },
+            };
+            next = appendLog(next, `${ctrlAfter.name} gains +2 Core Health from Take the Blame!`);
+          }
+          return next;
+        }
+      }
+
       if (action.accept && inter.preventionKind === 'SLEIGHT_OF_HAND' && inter.targetInstanceId) {
         const ctrl = next.players[playerId];
         const char = ctrl.board.find((c) => c.instanceId === inter.targetInstanceId);
@@ -4550,7 +4614,7 @@ function handleResolveInteractionBody(
         }
       }
 
-      // Declined Sleight of Hand (or no longer valid): proceed with normal defeat without revealing hidden set card
+      // Declined prevention (or no longer valid): proceed with defeat (and let Tommy prompt next if Sleight was declined)
       if (inter.targetInstanceId) {
         const found = findBoardCharacter(next, inter.targetInstanceId);
         if (found) {
@@ -4558,8 +4622,11 @@ function handleResolveInteractionBody(
             reason: inter.defeatReason,
             removeFromPlayInsteadOfDiscard: inter.defeatRemoveFromPlay,
             skipSleightOfHand: true,
+            skipTommy: inter.preventionKind === 'TOMMY',
+            battleTriggerEntries: inter.battleTriggerEntries,
           });
           if (
+            !next.pendingInteraction &&
             !isInstanceInPlay(next, inter.targetInstanceId) &&
             inter.battleTriggerEntries &&
             inter.battleTriggerEntries.length > 0

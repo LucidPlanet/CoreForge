@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion, useAnimation } from 'motion/react';
 import {
   ArrowRight,
   BookOpen,
@@ -19,6 +19,8 @@ import {
   Timer,
   TimerOff,
   Upload,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -26,15 +28,32 @@ import { CardVisual } from '@/src/components/CardVisual';
 import { CardZoomModal } from '@/src/components/CardZoomModal';
 import { useAltArt } from '@/src/context/AltArtContext';
 import {
+  ActiveAttackActor,
+  ActiveAttackImpact,
   ActiveCardFlight,
+  ActiveCoreZap,
+  ActiveDisintegration,
   ActiveFormifyBurst,
+  ActiveTargetBracket,
+  AR_DISCARD_LINGER_MS,
+  ATTACK_IMPACT_RATIO,
+  BASE_ATTACK_STEP_MS,
   BattleAnimationLayer,
+  CORE_ZAP_DURATION_MS,
   RelativeRect,
+  TARGET_LOCK_MS,
+  TARGET_PULSE_MS,
   TutorRevealBannerOverlay,
   VictoryDefeatBannerOverlay,
+  computeDirectStrikeAngleDeg,
   detectBattleTransitions,
+  detectCombatSequences,
+  detectPowerChanges,
+  getActivatedActionOrReaction,
   getCardMoveDurationMs,
+  getDefeatDisintegrateMs,
   getFormifyDurationMs,
+  getRemoveBanishMs,
 } from '@/src/components/play/BattleAnimationLayer';
 import { BattleCardInfoPanel } from '@/src/components/play/BattleCardInfoPanel';
 import { CardPeekBanner } from '@/src/components/play/CardPeekBanner';
@@ -61,7 +80,12 @@ import {
   PileInspectorModal,
   VictoryDefeatModal,
 } from '@/src/components/play/PlayModals';
-import { getCardById, getCardCostDisplay, isCharacterCard } from '@/src/data/cardCatalog';
+import {
+  getCardById,
+  getCardCostDisplay,
+  isActionOrReactionCard,
+  isCharacterCard,
+} from '@/src/data/cardCatalog';
 import { CARD_BACK_IMAGE_URL } from '@/src/data/cardImages';
 import { CPU_DIFFICULTY_LABELS, CpuDifficulty, chooseCpuAction } from '@/src/engine/cpu';
 import {
@@ -127,7 +151,14 @@ import {
   buildReplayFromSession,
   downloadReplayFile,
 } from '@/src/utils/replayStorage';
-import { playSfx } from '@/src/utils/soundEffects';
+import {
+  isMusicMuted,
+  playGameStartThenMusic,
+  playSfx,
+  preloadSfx,
+  setMusicMuted,
+  stopBattleMusic,
+} from '@/src/utils/soundEffects';
 import { MatchHistoryEntry } from '@/src/utils/statsStorage';
 
 export type PlayMode = 'cpu' | 'online';
@@ -264,6 +295,23 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const tutorRevealTimerRef = useRef<number | null>(null);
   const [battleStartKey, setBattleStartKey] = useState<string | null>(null);
   const battleStartSessionIdRef = useRef<string>('');
+  const lastBattleStartMusicKeyRef = useRef<string>('');
+  const [isMusicMutedState, setIsMusicMutedState] = useState<boolean>(() => isMusicMuted());
+  const handleToggleMusicMute = useCallback(() => {
+    setIsMusicMutedState((prev) => {
+      const next = !prev;
+      setMusicMuted(next);
+      return next;
+    });
+  }, []);
+  const sfxPrefsRef = useRef({
+    enabled: preferences.soundEffectsEnabled,
+    volume: preferences.sfxVolume,
+  });
+  sfxPrefsRef.current = {
+    enabled: preferences.soundEffectsEnabled,
+    volume: preferences.sfxVolume,
+  };
   const dragActiveRef = useRef<boolean>(false);
   const pendingTouchDragRef = useRef<{
     cardId: CardId;
@@ -362,9 +410,121 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const animSeqRef = useRef<number>(0);
   const animTimersRef = useRef<number[]>([]);
   const victoryTimerRef = useRef<number | null>(null);
+  const coreZapStartTimerRef = useRef<number | null>(null);
+  const coreZapTimerRef = useRef<number | null>(null);
+  const lastCombatEndMsRef = useRef<number>(0);
   const lastVictorySessionRef = useRef<string>('');
+  const screenShakeTimersRef = useRef<number[]>([]);
+  const screenShakeControls = useAnimation();
   const [cardFlights, setCardFlights] = useState<ActiveCardFlight[]>([]);
   const [formifyBursts, setFormifyBursts] = useState<ActiveFormifyBurst[]>([]);
+  const [disintegrations, setDisintegrations] = useState<ActiveDisintegration[]>([]);
+  const [targetBrackets, setTargetBrackets] = useState<ActiveTargetBracket[]>([]);
+  const [attackActors, setAttackActors] = useState<ActiveAttackActor[]>([]);
+  const [attackImpacts, setAttackImpacts] = useState<ActiveAttackImpact[]>([]);
+  const [coreZaps, setCoreZaps] = useState<ActiveCoreZap[]>([]);
+  const [victoryPending, setVictoryPending] = useState<boolean>(false);
+  const [hiddenCombatIds, setHiddenCombatIds] = useState<Set<string>>(() => new Set());
+  const hiddenCombatCountsRef = useRef<Map<string, number>>(new Map());
+  const [pendingCombatChars, setPendingCombatChars] = useState<
+    Record<string, { char: BoardCharacter; ownerId: PlayerId; slotIndex: number }>
+  >({});
+  const pendingCombatCountsRef = useRef<Map<string, number>>(new Map());
+  const lastPreviewSfxKeysRef = useRef<Set<string>>(new Set());
+  const previewSfxClearTimerRef = useRef<number | null>(null);
+  const [displayHealthOverride, setDisplayHealthOverride] = useState<Partial<Record<PlayerId, number>>>({});
+  const healthOverrideTimersRef = useRef<number[]>([]);
+  const [lingeringSetCards, setLingeringSetCards] = useState<
+    Record<PlayerId, { id: string; cardId: CardId; slotIndex: number } | null>
+  >({ player1: null, player2: null });
+  const [resolvingLockCard, setResolvingLockCard] = useState<{
+    cardId: CardId;
+    slotIndex?: number;
+    setInstanceId?: string;
+    energyCost: number | null;
+  } | null>(null);
+  const [cpuActionLockCard, setCpuActionLockCard] = useState<{
+    cardId: CardId;
+    slotIndex: number;
+    setInstanceId?: string;
+    energyCost: number | null;
+  } | null>(null);
+  const [localPendingTappedId, setLocalPendingTappedId] = useState<string | null>(null);
+  const [cpuPreviewTappedId, setCpuPreviewTappedId] = useState<string | null>(null);
+  const lingerTimersRef = useRef<Record<PlayerId, number | null>>({
+    player1: null,
+    player2: null,
+  });
+  const targetLockTimerRef = useRef<number | null>(null);
+  const targetLockBusyRef = useRef<boolean>(false);
+  const cpuActionTimerRef = useRef<number | null>(null);
+  const cpuTapTimerRef = useRef<number | null>(null);
+  const cpuActionBusyRef = useRef<boolean>(false);
+  const cpuEarliestNextActionAtRef = useRef<number>(0);
+  const bumpCpuCooldown = useCallback((ms: number) => {
+    if (ms <= 0) return;
+    cpuEarliestNextActionAtRef.current = Math.max(
+      cpuEarliestNextActionAtRef.current,
+      Date.now() + ms
+    );
+  }, []);
+  const triggerScreenShake = useCallback(
+    (delayMs = 0, intensity = 1) => {
+      if (!preferences.screenShakeEnabled || preferences.reduceAnimations === 'always') {
+        return;
+      }
+      const runShake = () => {
+        const amp = Math.max(0.6, Math.min(1.5, intensity));
+        screenShakeControls.stop();
+        void screenShakeControls.start({
+          x: [0, -7 * amp, 7 * amp, -5 * amp, 5 * amp, -3 * amp, 2 * amp, 0],
+          y: [0, 3 * amp, -3 * amp, 2 * amp, -2 * amp, 1 * amp, 0, 0],
+          transition: { duration: 0.42, ease: 'easeOut' },
+        });
+      };
+      if (delayMs <= 0) {
+        runShake();
+      } else {
+        const tid = window.setTimeout(() => {
+          screenShakeTimersRef.current = screenShakeTimersRef.current.filter((id) => id !== tid);
+          runShake();
+        }, delayMs);
+        screenShakeTimersRef.current.push(tid);
+      }
+    },
+    [preferences.screenShakeEnabled, preferences.reduceAnimations, screenShakeControls]
+  );
+  const clearTransientAnimations = useCallback(() => {
+    animTimersRef.current.forEach((id) => window.clearTimeout(id));
+    animTimersRef.current = [];
+    healthOverrideTimersRef.current.forEach((id) => window.clearTimeout(id));
+    healthOverrideTimersRef.current = [];
+    (['player1', 'player2'] as PlayerId[]).forEach((pid) => {
+      if (lingerTimersRef.current[pid] !== null) {
+        window.clearTimeout(lingerTimersRef.current[pid]!);
+        lingerTimersRef.current[pid] = null;
+      }
+    });
+    hiddenCombatCountsRef.current.clear();
+    setHiddenCombatIds(new Set());
+    pendingCombatCountsRef.current.clear();
+    setPendingCombatChars({});
+    lastPreviewSfxKeysRef.current.clear();
+    if (previewSfxClearTimerRef.current !== null) {
+      window.clearTimeout(previewSfxClearTimerRef.current);
+      previewSfxClearTimerRef.current = null;
+    }
+    setCardFlights([]);
+    setFormifyBursts([]);
+    setDisintegrations([]);
+    setTargetBrackets([]);
+    setAttackActors([]);
+    setAttackImpacts([]);
+    setDisplayHealthOverride({});
+    setLingeringSetCards({ player1: null, player2: null });
+  }, []);
+  const lastLocalResolvedSlotRef = useRef<number | undefined>(undefined);
+  const lastOppStackTargetSigRef = useRef<string>('');
   const [victoryBanner, setVictoryBanner] = useState<{
     outcome: 'victory' | 'defeat';
     subtitle: string;
@@ -561,6 +721,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
       setBattleStartKey(null);
       battleStartSessionIdRef.current = '';
+      lastBattleStartMusicKeyRef.current = '';
+      stopBattleMusic();
       dragActiveRef.current = false;
       setCpuRemainingSeconds(null);
       lastSeenEventIdRef.current = null;
@@ -571,14 +733,46 @@ export const PlayView: React.FC<PlayViewProps> = ({
       lastResolvingCardRef.current = null;
       prevAnimStateRef.current = null;
       lastVictorySessionRef.current = '';
-      setCardFlights([]);
-      setFormifyBursts([]);
+      clearTransientAnimations();
+      setCoreZaps([]);
+      setVictoryPending(false);
+      lastCombatEndMsRef.current = 0;
+      screenShakeTimersRef.current.forEach((id) => window.clearTimeout(id));
+      screenShakeTimersRef.current = [];
+      screenShakeControls.set({ x: 0, y: 0 });
+      setResolvingLockCard(null);
+      setCpuActionLockCard(null);
+      setLocalPendingTappedId(null);
+      setCpuPreviewTappedId(null);
+      targetLockBusyRef.current = false;
+      cpuActionBusyRef.current = false;
+      cpuEarliestNextActionAtRef.current = 0;
+      lastLocalResolvedSlotRef.current = undefined;
+      lastOppStackTargetSigRef.current = '';
+      if (targetLockTimerRef.current !== null) {
+        window.clearTimeout(targetLockTimerRef.current);
+        targetLockTimerRef.current = null;
+      }
+      if (cpuActionTimerRef.current !== null) {
+        window.clearTimeout(cpuActionTimerRef.current);
+        cpuActionTimerRef.current = null;
+      }
+      if (cpuTapTimerRef.current !== null) {
+        window.clearTimeout(cpuTapTimerRef.current);
+        cpuTapTimerRef.current = null;
+      }
       setVictoryBanner(null);
-      animTimersRef.current.forEach((id) => window.clearTimeout(id));
-      animTimersRef.current = [];
       if (victoryTimerRef.current !== null) {
         window.clearTimeout(victoryTimerRef.current);
         victoryTimerRef.current = null;
+      }
+      if (coreZapStartTimerRef.current !== null) {
+        window.clearTimeout(coreZapStartTimerRef.current);
+        coreZapStartTimerRef.current = null;
+      }
+      if (coreZapTimerRef.current !== null) {
+        window.clearTimeout(coreZapTimerRef.current);
+        coreZapTimerRef.current = null;
       }
       matchSessionRef.current = {
         id: '',
@@ -605,6 +799,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
         battleStartSessionIdRef.current !== matchSessionRef.current.id
       ) {
         battleStartSessionIdRef.current = matchSessionRef.current.id;
+        lastBattleStartMusicKeyRef.current = '';
+        stopBattleMusic();
         setBattleStartKey(matchSessionRef.current.id);
         setInspectedPanelCard(null);
         seenBoardCardsRef.current = new Map();
@@ -612,27 +808,98 @@ export const PlayView: React.FC<PlayViewProps> = ({
         lastResolvingCardRef.current = null;
         prevAnimStateRef.current = gameState;
         lastVictorySessionRef.current = '';
-        setCardFlights([]);
-        setFormifyBursts([]);
+        clearTransientAnimations();
+        setCoreZaps([]);
+        setVictoryPending(false);
+        lastCombatEndMsRef.current = 0;
+        screenShakeTimersRef.current.forEach((id) => window.clearTimeout(id));
+        screenShakeTimersRef.current = [];
+        screenShakeControls.set({ x: 0, y: 0 });
+        setResolvingLockCard(null);
+        setCpuActionLockCard(null);
+        setLocalPendingTappedId(null);
+        setCpuPreviewTappedId(null);
+        targetLockBusyRef.current = false;
+        cpuActionBusyRef.current = false;
+        cpuEarliestNextActionAtRef.current = 0;
+        if (targetLockTimerRef.current !== null) {
+          window.clearTimeout(targetLockTimerRef.current);
+          targetLockTimerRef.current = null;
+        }
+        if (cpuActionTimerRef.current !== null) {
+          window.clearTimeout(cpuActionTimerRef.current);
+          cpuActionTimerRef.current = null;
+        }
+        if (cpuTapTimerRef.current !== null) {
+          window.clearTimeout(cpuTapTimerRef.current);
+          cpuTapTimerRef.current = null;
+        }
+        if (victoryTimerRef.current !== null) {
+          window.clearTimeout(victoryTimerRef.current);
+          victoryTimerRef.current = null;
+        }
+        if (coreZapStartTimerRef.current !== null) {
+          window.clearTimeout(coreZapStartTimerRef.current);
+          coreZapStartTimerRef.current = null;
+        }
+        if (coreZapTimerRef.current !== null) {
+          window.clearTimeout(coreZapTimerRef.current);
+          coreZapTimerRef.current = null;
+        }
+        lastLocalResolvedSlotRef.current = undefined;
+        lastOppStackTargetSigRef.current = '';
         setVictoryBanner(null);
       }
     }
-  }, [gameState]);
+  }, [gameState, screenShakeControls, clearTransientAnimations]);
 
-  // Cleanup any pending animation timers on unmount
+  // Preload uploaded SFX buffers and cleanup any pending animation timers on unmount
   useEffect(() => {
+    preloadSfx();
     return () => {
+      lastBattleStartMusicKeyRef.current = '';
+      stopBattleMusic();
       animTimersRef.current.forEach((id) => window.clearTimeout(id));
       animTimersRef.current = [];
+      healthOverrideTimersRef.current.forEach((id) => window.clearTimeout(id));
+      healthOverrideTimersRef.current = [];
+      screenShakeTimersRef.current.forEach((id) => window.clearTimeout(id));
+      screenShakeTimersRef.current = [];
+      if (targetLockTimerRef.current !== null) {
+        window.clearTimeout(targetLockTimerRef.current);
+        targetLockTimerRef.current = null;
+      }
+      if (cpuActionTimerRef.current !== null) {
+        window.clearTimeout(cpuActionTimerRef.current);
+        cpuActionTimerRef.current = null;
+      }
+      if (cpuTapTimerRef.current !== null) {
+        window.clearTimeout(cpuTapTimerRef.current);
+        cpuTapTimerRef.current = null;
+      }
+      (['player1', 'player2'] as PlayerId[]).forEach((pid) => {
+        if (lingerTimersRef.current[pid] !== null) {
+          window.clearTimeout(lingerTimersRef.current[pid]!);
+          lingerTimersRef.current[pid] = null;
+        }
+      });
       if (victoryTimerRef.current !== null) {
         window.clearTimeout(victoryTimerRef.current);
         victoryTimerRef.current = null;
+      }
+      if (coreZapStartTimerRef.current !== null) {
+        window.clearTimeout(coreZapStartTimerRef.current);
+        coreZapStartTimerRef.current = null;
+      }
+      if (coreZapTimerRef.current !== null) {
+        window.clearTimeout(coreZapTimerRef.current);
+        coreZapTimerRef.current = null;
       }
     };
   }, []);
 
   // Detect card zone movements & Formify bursts by diffing consecutive GameStates
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!gameState) {
       prevAnimStateRef.current = null;
       return;
@@ -644,13 +911,80 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const { movements, formifies } = detectBattleTransitions(prev, gameState, viewerId);
 
     if (formifies.length > 0) {
-      playSfx('formify', preferences.soundEffectsEnabled);
+      playSfx('formify', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+
+    const activatedAction = getActivatedActionOrReaction(prev, gameState);
+    if (activatedAction) {
+      const actionKey = `${activatedAction.playerId}:${activatedAction.cardId}`;
+      if (lastPreviewSfxKeysRef.current.has(actionKey)) {
+        lastPreviewSfxKeysRef.current.delete(actionKey);
+      } else {
+        playSfx('action_reaction', preferences.soundEffectsEnabled, preferences.sfxVolume);
+      }
+    }
+
+    const powerChanges = detectPowerChanges(prev, gameState);
+    if (powerChanges.increased) {
+      playSfx('power_increase', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+    if (powerChanges.decreased) {
+      playSfx('power_decrease', preferences.soundEffectsEnabled, preferences.sfxVolume);
+    }
+
+    const drawMoves = movements.filter((m) => m.kind === 'draw' || m.kind === 'tutor');
+    if (drawMoves.length > 0) {
+      const cappedDraws = Math.min(3, drawMoves.length);
+      for (let i = 0; i < cappedDraws; i += 1) {
+        if (i === 0) {
+          playSfx('card_add_to_hand', preferences.soundEffectsEnabled, preferences.sfxVolume);
+        } else {
+          const drawTid = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== drawTid);
+            playSfx('card_add_to_hand', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          }, i * 75);
+          animTimersRef.current.push(drawTid);
+        }
+      }
     }
 
     const effectiveSpeed =
       preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed;
-    if (effectiveSpeed === 'off') return;
-    if (movements.length === 0 && formifies.length === 0) return;
+    const allowAttackAnimations =
+      preferences.showAttackAnimations && preferences.reduceAnimations !== 'always';
+    const detectedCombatSteps = detectCombatSequences(prev, gameState);
+    const combatSteps = allowAttackAnimations ? detectedCombatSteps : [];
+    if (!allowAttackAnimations && detectedCombatSteps.length > 0) {
+      const sfxStep = detectedCombatSteps[0];
+      playSfx(
+        sfxStep.isDirect ? 'direct_hit' : 'core_battle',
+        preferences.soundEffectsEnabled,
+        preferences.sfxVolume
+      );
+    }
+    const p1DamageTaken = prev.players.player1.coreHealth - gameState.players.player1.coreHealth;
+    const p2DamageTaken = prev.players.player2.coreHealth - gameState.players.player2.coreHealth;
+    const maxStepDamageTaken = Math.max(p1DamageTaken, p2DamageTaken);
+
+    // If a non-combat Core Health change arrives while an override was active, snap immediately to live state.
+    if (combatSteps.length === 0) {
+      const hpChanged = p1DamageTaken !== 0 || p2DamageTaken !== 0;
+      if (hpChanged && healthOverrideTimersRef.current.length > 0) {
+        healthOverrideTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+        healthOverrideTimersRef.current = [];
+        setDisplayHealthOverride({});
+      }
+      if (
+        maxStepDamageTaken > 10 &&
+        (prev.phase === 'COMBAT_DAMAGE' ||
+          (prev.phase === 'COMBAT_DECLARE_BLOCKERS' &&
+            gameState.phase !== 'COMBAT_DECLARE_BLOCKERS' &&
+            gameState.phase !== 'COMBAT_DAMAGE'))
+      ) {
+        triggerScreenShake(0, 1);
+      }
+    }
+    if (movements.length === 0 && formifies.length === 0 && combatSteps.length === 0) return;
 
     const container = battleColumnRef.current;
     if (!container) return;
@@ -677,22 +1011,602 @@ export const PlayView: React.FC<PlayViewProps> = ({
       height: 96,
     };
 
+    // Detect Action/Reaction cards that just finished resolving into discard so they linger briefly (~0.2s) in their A/R zone
+    const lingeredDelayByMovement = new Map<number, number>();
+    movements.forEach((move, moveIdx) => {
+      if (move.kind !== 'discard' || !move.cardId) return;
+      if (!move.fromAnchor.includes(':set:')) return;
+      const def = getCardById(move.cardId);
+      if (!def || (def.type !== 'Action Card' && def.type !== 'Reaction Card')) return;
+      const parts = move.fromAnchor.split(':');
+      const ownerPid = parts[0] as PlayerId;
+      let slotIdx = Number(parts[2]);
+      if (!Number.isFinite(slotIdx)) slotIdx = 0;
+      if (
+        ownerPid === viewerId &&
+        !prev.activeResolvingCard &&
+        !prev.players[viewerId].setRow.some((s) => s.cardId === move.cardId) &&
+        lastLocalResolvedSlotRef.current !== undefined
+      ) {
+        slotIdx = lastLocalResolvedSlotRef.current;
+        move.fromAnchor = `${viewerId}:set:${slotIdx}`;
+      }
+      if (ownerPid === viewerId) {
+        lastLocalResolvedSlotRef.current = undefined;
+      }
+      animSeqRef.current += 1;
+      const lingerId = `lng_${animSeqRef.current}`;
+      setLingeringSetCards((curr) => ({
+        ...curr,
+        [ownerPid]: { id: lingerId, cardId: move.cardId!, slotIndex: slotIdx },
+      }));
+      if (lingerTimersRef.current[ownerPid] !== null) {
+        window.clearTimeout(lingerTimersRef.current[ownerPid]!);
+      }
+      lingerTimersRef.current[ownerPid] = window.setTimeout(() => {
+        lingerTimersRef.current[ownerPid] = null;
+        setLingeringSetCards((curr) =>
+          curr[ownerPid]?.id === lingerId ? { ...curr, [ownerPid]: null } : curr
+        );
+      }, AR_DISCARD_LINGER_MS);
+      lingeredDelayByMovement.set(moveIdx, AR_DISCARD_LINGER_MS);
+    });
+
+    // Attack animations (strictly sequential with a breathing gap so each hit reads clearly)
+    const defeatOverrideByAnchor = new Map<string, { delayMs: number; fromRect: RelativeRect }>();
+    if (combatSteps.length > 0) {
+      const speedMult = Math.max(0.5, Math.min(2.0, preferences.attackAnimationSpeed / 100));
+      const stepDurationMs = Math.round(BASE_ATTACK_STEP_MS / speedMult);
+      const stepGapMs = Math.round(stepDurationMs * 0.3);
+      const impactOffsetMs = Math.round(stepDurationMs * ATTACK_IMPACT_RATIO);
+      const impactSparkDurMs = Math.max(240, Math.round(360 / speedMult));
+
+      const addHiddenIds = (ids: string[]) => {
+        if (ids.length === 0) return;
+        ids.forEach((cid) => {
+          hiddenCombatCountsRef.current.set(cid, (hiddenCombatCountsRef.current.get(cid) ?? 0) + 1);
+        });
+        setHiddenCombatIds(new Set(hiddenCombatCountsRef.current.keys()));
+      };
+      const releaseHiddenIds = (ids: string[]) => {
+        if (ids.length === 0) return;
+        ids.forEach((cid) => {
+          const nextCount = (hiddenCombatCountsRef.current.get(cid) ?? 0) - 1;
+          if (nextCount <= 0) {
+            hiddenCombatCountsRef.current.delete(cid);
+          } else {
+            hiddenCombatCountsRef.current.set(cid, nextCount);
+          }
+        });
+        setHiddenCombatIds(new Set(hiddenCombatCountsRef.current.keys()));
+      };
+
+      const scheduleTimer = (fn: () => void, ms: number) => {
+        const tid = window.setTimeout(() => {
+          animTimersRef.current = animTimersRef.current.filter((item) => item !== tid);
+          fn();
+        }, ms);
+        animTimersRef.current.push(tid);
+      };
+
+      let cursorMs = 0;
+      let maxCombatEndMs = 0;
+      let scheduledCount = 0;
+      const newPendingEntries: Record<
+        string,
+        { char: BoardCharacter; ownerId: PlayerId; slotIndex: number }
+      > = {};
+      const directHitSchedule: Array<{
+        impactDelayMs: number;
+        expectedDamage: number;
+        defenderId: PlayerId;
+      }> = [];
+
+      combatSteps.forEach((step) => {
+        const atkAnchor = `${step.attackerOwnerId}:board:${step.attackerSlotIndex}`;
+        const atkRect = measureAnchor(atkAnchor);
+        if (!atkRect) return;
+
+        if (scheduledCount > 0) {
+          cursorMs += stepDurationMs + stepGapMs;
+        }
+        scheduledCount += 1;
+
+        const stepStartMs = cursorMs;
+        const impactDelayMs = stepStartMs + impactOffsetMs;
+        const stepEndMs = stepStartMs + stepDurationMs;
+        maxCombatEndMs = Math.max(maxCombatEndMs, stepEndMs);
+
+        if (step.isDirect) {
+          directHitSchedule.push({
+            impactDelayMs,
+            expectedDamage: step.expectedCoreDamage,
+            defenderId: step.defenderId,
+          });
+        }
+
+        const isAttackingUp = step.defenderId === opponentId;
+        const ax = atkRect.left + atkRect.width / 2;
+        const ay = atkRect.top + atkRect.height / 2;
+
+        const stepActors: ActiveAttackActor[] = [];
+        let impactX = ax;
+        let impactY = ay;
+
+        if (step.isDirect) {
+          const set0 = measureAnchor(`${step.defenderId}:set:0`);
+          const set1 = measureAnchor(`${step.defenderId}:set:1`);
+          const targetRects = [set0, set1].filter((r): r is RelativeRect => r !== null);
+          let targetX = centerFallback.left + centerFallback.width / 2;
+          let targetY = isAttackingUp ? 42 : Math.max(42, baseRect.height - 42);
+          if (targetRects.length > 0) {
+            const minL = Math.min(...targetRects.map((r) => r.left));
+            const maxR = Math.max(...targetRects.map((r) => r.left + r.width));
+            const minT = Math.min(...targetRects.map((r) => r.top));
+            const maxB = Math.max(...targetRects.map((r) => r.top + r.height));
+            targetX = (minL + maxR) / 2;
+            // Aim at the back edge of the opponent's Action/Reaction zone (not the front/center)
+            targetY = isAttackingUp ? minT : maxB;
+          }
+          const dx = targetX - ax;
+          const dy = targetY - ay;
+          const dist = Math.hypot(dx, dy);
+          const ux = dist > 0 ? dx / dist : 0;
+          const uy = dist > 0 ? dy / dist : isAttackingUp ? -1 : 1;
+          const strikeX = dx * 0.9;
+          const strikeY = dy * 0.9;
+          const strikeRotateDeg = computeDirectStrikeAngleDeg(dx, dy, isAttackingUp);
+          const windupRotateDeg = -Math.round(strikeRotateDeg * 0.28 * 10) / 10;
+          impactX = Math.max(28, Math.min(baseRect.width - 28, ax + strikeX));
+          impactY = Math.max(28, Math.min(baseRect.height - 28, ay + strikeY));
+
+          animSeqRef.current += 1;
+          stepActors.push({
+            id: `atk_${animSeqRef.current}`,
+            instanceId: step.attackerInstanceId,
+            cardId: step.attackerCardId,
+            ownerId: step.attackerOwnerId,
+            rotated180: step.attackerOwnerId === opponentId,
+            startRect: atkRect,
+            windupX: -ux * 14,
+            windupY: -uy * 14,
+            strikeX,
+            strikeY,
+            windupRotateDeg,
+            strikeRotateDeg,
+            defeated: step.attackerDefeated,
+            delayMs: 0,
+            durationMs: stepDurationMs,
+            isDirect: true,
+          });
+          if (step.attackerDefeated) {
+            defeatOverrideByAnchor.set(atkAnchor, {
+              delayMs: impactDelayMs,
+              fromRect: {
+                left: atkRect.left + strikeX,
+                top: atkRect.top + strikeY,
+                width: atkRect.width,
+                height: atkRect.height,
+              },
+            });
+          }
+        } else {
+          const measuredBlockers = step.blockers
+            .map((blk) => {
+              const blkAnchor = `${blk.ownerId}:board:${blk.slotIndex}`;
+              const blkRect = measureAnchor(blkAnchor);
+              return blkRect ? { blk, blkAnchor, blkRect } : null;
+            })
+            .filter(
+              (
+                item
+              ): item is {
+                blk: (typeof step.blockers)[number];
+                blkAnchor: string;
+                blkRect: RelativeRect;
+              } => item !== null
+            );
+
+          if (measuredBlockers.length === 0) return;
+          const avgBx =
+            measuredBlockers.reduce((sum, item) => sum + item.blkRect.left + item.blkRect.width / 2, 0) /
+            measuredBlockers.length;
+          const avgBy =
+            measuredBlockers.reduce((sum, item) => sum + item.blkRect.top + item.blkRect.height / 2, 0) /
+            measuredBlockers.length;
+          const mx = (ax + avgBx) / 2;
+          const my = (ay + avgBy) / 2;
+          impactX = mx;
+          impactY = my;
+
+          const adx = mx - ax;
+          const ady = my - ay;
+          const adist = Math.hypot(adx, ady);
+          const aux = adist > 0 ? adx / adist : 0;
+          const auy = adist > 0 ? ady / adist : isAttackingUp ? -1 : 1;
+          const aBackoff = Math.min(adist * 0.42, Math.max(10, atkRect.height * 0.22));
+          const aStrikeX = adx - aux * aBackoff;
+          const aStrikeY = ady - auy * aBackoff;
+          const aStrikeRot =
+            Math.round(computeDirectStrikeAngleDeg(adx, ady, isAttackingUp) * 0.65 * 10) / 10;
+
+          animSeqRef.current += 1;
+          stepActors.push({
+            id: `atk_${animSeqRef.current}`,
+            instanceId: step.attackerInstanceId,
+            cardId: step.attackerCardId,
+            ownerId: step.attackerOwnerId,
+            rotated180: step.attackerOwnerId === opponentId,
+            startRect: atkRect,
+            windupX: -aux * 12,
+            windupY: -auy * 12,
+            strikeX: aStrikeX,
+            strikeY: aStrikeY,
+            windupRotateDeg: -Math.round(aStrikeRot * 0.3 * 10) / 10,
+            strikeRotateDeg: aStrikeRot,
+            defeated: step.attackerDefeated,
+            delayMs: 0,
+            durationMs: stepDurationMs,
+            isDirect: false,
+          });
+          if (step.attackerDefeated) {
+            defeatOverrideByAnchor.set(atkAnchor, {
+              delayMs: impactDelayMs,
+              fromRect: {
+                left: atkRect.left + aStrikeX,
+                top: atkRect.top + aStrikeY,
+                width: atkRect.width,
+                height: atkRect.height,
+              },
+            });
+          }
+
+          measuredBlockers.forEach(({ blk, blkAnchor, blkRect }) => {
+            const bx = blkRect.left + blkRect.width / 2;
+            const by = blkRect.top + blkRect.height / 2;
+            const bdx = mx - bx;
+            const bdy = my - by;
+            const bdist = Math.hypot(bdx, bdy);
+            const bux = bdist > 0 ? bdx / bdist : 0;
+            const buy = bdist > 0 ? bdy / bdist : isAttackingUp ? 1 : -1;
+            const bBackoff = Math.min(bdist * 0.42, Math.max(10, blkRect.height * 0.22));
+            const bStrikeX = bdx - bux * bBackoff;
+            const bStrikeY = bdy - buy * bBackoff;
+            const bStrikeRot =
+              Math.round(computeDirectStrikeAngleDeg(bdx, bdy, !isAttackingUp) * 0.65 * 10) / 10;
+
+            animSeqRef.current += 1;
+            stepActors.push({
+              id: `blk_${animSeqRef.current}`,
+              instanceId: blk.instanceId,
+              cardId: blk.cardId,
+              ownerId: blk.ownerId,
+              rotated180: blk.ownerId === opponentId,
+              startRect: blkRect,
+              windupX: -bux * 12,
+              windupY: -buy * 12,
+              strikeX: bStrikeX,
+              strikeY: bStrikeY,
+              windupRotateDeg: -Math.round(bStrikeRot * 0.3 * 10) / 10,
+              strikeRotateDeg: bStrikeRot,
+              defeated: blk.defeated,
+              delayMs: 0,
+              durationMs: stepDurationMs,
+              isDirect: false,
+            });
+            if (blk.defeated) {
+              defeatOverrideByAnchor.set(blkAnchor, {
+                delayMs: impactDelayMs,
+                fromRect: {
+                  left: blkRect.left + bStrikeX,
+                  top: blkRect.top + bStrikeY,
+                  width: blkRect.width,
+                  height: blkRect.height,
+                },
+              });
+            }
+          });
+        }
+
+        const actorInstanceIds = stepActors.map((a) => a.instanceId);
+        const actorMeta: Array<{ instanceId: string; ownerId: PlayerId; slotIndex: number }> = [
+          {
+            instanceId: step.attackerInstanceId,
+            ownerId: step.attackerOwnerId,
+            slotIndex: step.attackerSlotIndex,
+          },
+          ...step.blockers.map((blk) => ({
+            instanceId: blk.instanceId,
+            ownerId: blk.ownerId,
+            slotIndex: blk.slotIndex,
+          })),
+        ];
+        const stepPendingHoldKeys: string[] = [];
+        if (stepStartMs > 0) {
+          actorMeta.forEach(({ instanceId, ownerId, slotIndex }) => {
+            const stillOnBoard = gameState.players[ownerId].board.some(
+              (c) => c.instanceId === instanceId
+            );
+            if (!stillOnBoard) {
+              const prevChar = prev.players[ownerId].board.find(
+                (c) => c.instanceId === instanceId
+              );
+              if (prevChar) {
+                const holdKey = `${ownerId}:${slotIndex}`;
+                pendingCombatCountsRef.current.set(
+                  holdKey,
+                  (pendingCombatCountsRef.current.get(holdKey) ?? 0) + 1
+                );
+                newPendingEntries[holdKey] = {
+                  char: prevChar,
+                  ownerId,
+                  slotIndex,
+                };
+                stepPendingHoldKeys.push(holdKey);
+              }
+            }
+          });
+        }
+
+        animSeqRef.current += 1;
+        const impactId = `imp_${animSeqRef.current}`;
+
+        const mountStep = () => {
+          if (stepPendingHoldKeys.length > 0) {
+            const keysToClear: string[] = [];
+            stepPendingHoldKeys.forEach((holdKey) => {
+              const nextCount = (pendingCombatCountsRef.current.get(holdKey) ?? 0) - 1;
+              if (nextCount <= 0) {
+                pendingCombatCountsRef.current.delete(holdKey);
+                keysToClear.push(holdKey);
+              } else {
+                pendingCombatCountsRef.current.set(holdKey, nextCount);
+              }
+            });
+            if (keysToClear.length > 0) {
+              setPendingCombatChars((curr) => {
+                let changed = false;
+                const copy = { ...curr };
+                keysToClear.forEach((k) => {
+                  if (k in copy) {
+                    delete copy[k];
+                    changed = true;
+                  }
+                });
+                return changed ? copy : curr;
+              });
+            }
+          }
+          addHiddenIds(actorInstanceIds);
+          setAttackActors((curr) => [...curr.slice(-12), ...stepActors]);
+
+          stepActors.forEach((actor) => {
+            const removeAfter = actor.defeated
+              ? Math.round(stepDurationMs * (ATTACK_IMPACT_RATIO + 0.08))
+              : stepDurationMs + 30;
+            scheduleTimer(() => {
+              setAttackActors((curr) => curr.filter((item) => item.id !== actor.id));
+              releaseHiddenIds([actor.instanceId]);
+            }, removeAfter);
+          });
+
+          scheduleTimer(() => {
+            playSfx(
+              step.isDirect ? 'direct_hit' : 'core_battle',
+              preferences.soundEffectsEnabled,
+              preferences.sfxVolume
+            );
+            setAttackImpacts((curr) => [
+              ...curr.slice(-8),
+              {
+                id: impactId,
+                x: impactX,
+                y: impactY,
+                isDirect: step.isDirect,
+                delayMs: 0,
+                durationMs: impactSparkDurMs,
+              },
+            ]);
+            scheduleTimer(() => {
+              setAttackImpacts((curr) => curr.filter((item) => item.id !== impactId));
+            }, impactSparkDurMs + 70);
+          }, impactOffsetMs);
+        };
+
+        if (stepStartMs === 0) {
+          mountStep();
+        } else {
+          scheduleTimer(mountStep, stepStartMs);
+        }
+      });
+
+      if (Object.keys(newPendingEntries).length > 0) {
+        setPendingCombatChars((curr) => ({ ...curr, ...newPendingEntries }));
+      }
+
+      let shakeScheduledForCombat = false;
+      if (directHitSchedule.length > 0) {
+        const defenderId = directHitSchedule[0].defenderId;
+        const prevHp = prev.players[defenderId].coreHealth;
+        const nextHp = gameState.players[defenderId].coreHealth;
+        const totalLoss = prevHp - nextHp;
+        let remainingLoss = totalLoss;
+
+        if (remainingLoss > 0) {
+          healthOverrideTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+          healthOverrideTimersRef.current = [];
+          setDisplayHealthOverride((curr) => ({ ...curr, [defenderId]: prevHp }));
+
+          // Only step on direct attacks that actually deal damage (unless none report >0, in which case fall back to all direct hits).
+          const activeHits = directHitSchedule.some((h) => h.expectedDamage > 0)
+            ? directHitSchedule.filter((h) => h.expectedDamage > 0)
+            : directHitSchedule;
+
+          let runningHp = prevHp;
+          let cumulativeDamage = 0;
+          activeHits.forEach((hit, hitIdx) => {
+            const isLast = hitIdx === activeHits.length - 1;
+            const dmg = isLast
+              ? remainingLoss
+              : Math.min(remainingLoss, Math.max(0, hit.expectedDamage));
+            remainingLoss -= dmg;
+            cumulativeDamage += dmg;
+            runningHp -= dmg;
+            const nextDisplayVal = runningHp;
+
+            if (totalLoss > 10 && !shakeScheduledForCombat && (cumulativeDamage > 10 || isLast)) {
+              shakeScheduledForCombat = true;
+              triggerScreenShake(hit.impactDelayMs, 1);
+            }
+
+            const tid = window.setTimeout(() => {
+              healthOverrideTimersRef.current = healthOverrideTimersRef.current.filter(
+                (item) => item !== tid
+              );
+              if (isLast) {
+                setDisplayHealthOverride((curr) => {
+                  const copy = { ...curr };
+                  delete copy[defenderId];
+                  return copy;
+                });
+              } else {
+                setDisplayHealthOverride((curr) => ({ ...curr, [defenderId]: nextDisplayVal }));
+              }
+            }, hit.impactDelayMs);
+            healthOverrideTimersRef.current.push(tid);
+          });
+        }
+      }
+
+      if (maxStepDamageTaken > 10 && !shakeScheduledForCombat) {
+        triggerScreenShake(maxCombatEndMs > 0 ? Math.min(maxCombatEndMs, impactOffsetMs) : 0, 1);
+      }
+
+      if (maxCombatEndMs > 0) {
+        lastCombatEndMsRef.current = Math.max(lastCombatEndMsRef.current, Date.now() + maxCombatEndMs);
+        bumpCpuCooldown(maxCombatEndMs + 220);
+      }
+    }
+
+    if (effectiveSpeed === 'off') {
+      if (movements.some((m) => m.kind === 'defeat')) {
+        playSfx('character_defeat', preferences.soundEffectsEnabled, preferences.sfxVolume);
+      }
+      if (movements.some((m) => m.kind === 'remove')) {
+        playSfx('remove_from_play', preferences.soundEffectsEnabled, preferences.sfxVolume);
+      }
+      return;
+    }
+
     const flightDurationMs = getCardMoveDurationMs(effectiveSpeed);
     const formifyDurationMs = getFormifyDurationMs(effectiveSpeed);
+    const disintegrateDurationMs = getDefeatDisintegrateMs(effectiveSpeed);
+    const removeBanishDurationMs = getRemoveBanishMs(effectiveSpeed);
     const staggerStepMs = effectiveSpeed === 'fast' ? 45 : 80;
 
+    let maxCpuFlightEndMs = 0;
     const originCounts = new Map<string, number>();
     const newFlights: ActiveCardFlight[] = [];
 
-    for (const move of movements) {
-      const fromRect = measureAnchor(move.fromAnchor) ?? centerFallback;
+    movements.forEach((move, moveIdx) => {
+      const defeatOverride =
+        move.kind === 'defeat' ? defeatOverrideByAnchor.get(move.fromAnchor) : undefined;
+      const fromRect = defeatOverride?.fromRect ?? measureAnchor(move.fromAnchor) ?? centerFallback;
       const toRect = measureAnchor(move.toAnchor) ?? centerFallback;
       const originIdx = originCounts.get(move.fromAnchor) ?? 0;
       originCounts.set(move.fromAnchor, originIdx + 1);
       animSeqRef.current += 1;
       const id = `flt_${animSeqRef.current}`;
-      const delayMs = originIdx * staggerStepMs;
-      const dur = move.kind === 'formify_in' ? Math.round(flightDurationMs * 0.9) : flightDurationMs;
+      const baseDelay = originIdx * staggerStepMs;
+      const lingerDelay = lingeredDelayByMovement.get(moveIdx) ?? 0;
+      const dur =
+        move.kind === 'remove'
+          ? removeBanishDurationMs
+          : move.kind === 'formify_in'
+            ? Math.round(flightDurationMs * 0.9)
+            : flightDurationMs;
+      const involvesCpu =
+        move.ownerId === 'player2' ||
+        move.fromAnchor.startsWith('player2:') ||
+        move.toAnchor.startsWith('player2:');
+
+      if (move.kind === 'defeat' && disintegrateDurationMs > 0) {
+        const startAtMs = defeatOverride ? defeatOverride.delayMs : baseDelay;
+        const launchFlightAtMs = startAtMs + disintegrateDurationMs;
+        if (involvesCpu) {
+          maxCpuFlightEndMs = Math.max(maxCpuFlightEndMs, launchFlightAtMs + dur);
+        }
+        const disId = `dis_${animSeqRef.current}`;
+
+        const mountDisintegration = () => {
+          playSfx('character_defeat', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          setDisintegrations((curr) => [
+            ...curr.slice(-8),
+            {
+              id: disId,
+              cardId: move.cardId,
+              ownerId: move.ownerId,
+              rotated180: move.rotated180,
+              rect: fromRect,
+              durationMs: disintegrateDurationMs,
+            },
+          ]);
+          const disCleanupId = window.setTimeout(() => {
+            setDisintegrations((curr) => curr.filter((item) => item.id !== disId));
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== disCleanupId);
+          }, disintegrateDurationMs + 80);
+          animTimersRef.current.push(disCleanupId);
+        };
+
+        if (startAtMs <= 0) {
+          mountDisintegration();
+        } else {
+          const disStartTid = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== disStartTid);
+            mountDisintegration();
+          }, startAtMs);
+          animTimersRef.current.push(disStartTid);
+        }
+
+        // Only move the defeated card to the discard pile once the disintegration finishes.
+        const launchTid = window.setTimeout(() => {
+          animTimersRef.current = animTimersRef.current.filter((tid) => tid !== launchTid);
+          setCardFlights((curr) => [
+            ...curr.slice(-10),
+            {
+              ...move,
+              id,
+              fromRect,
+              toRect,
+              delayMs: 0,
+              durationMs: dur,
+            },
+          ]);
+          const cleanupId = window.setTimeout(() => {
+            setCardFlights((curr) => curr.filter((item) => item.id !== id));
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== cleanupId);
+          }, dur + 110);
+          animTimersRef.current.push(cleanupId);
+        }, launchFlightAtMs);
+        animTimersRef.current.push(launchTid);
+        return;
+      }
+
+      const delayMs = defeatOverride ? defeatOverride.delayMs : baseDelay + lingerDelay;
+      if (move.kind === 'remove') {
+        if (delayMs <= 0) {
+          playSfx('remove_from_play', preferences.soundEffectsEnabled, preferences.sfxVolume);
+        } else {
+          const rmSfxTid = window.setTimeout(() => {
+            animTimersRef.current = animTimersRef.current.filter((tid) => tid !== rmSfxTid);
+            playSfx('remove_from_play', preferences.soundEffectsEnabled, preferences.sfxVolume);
+          }, delayMs);
+          animTimersRef.current.push(rmSfxTid);
+        }
+      }
+      if (involvesCpu) {
+        maxCpuFlightEndMs = Math.max(maxCpuFlightEndMs, delayMs + dur);
+      }
       newFlights.push({
         ...move,
         id,
@@ -706,14 +1620,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
         animTimersRef.current = animTimersRef.current.filter((tid) => tid !== cleanupId);
       }, dur + delayMs + 110);
       animTimersRef.current.push(cleanupId);
-    }
+    });
 
     const newBursts: ActiveFormifyBurst[] = [];
+    let maxFormifyEndMs = 0;
     for (const fm of formifies) {
       const slotRect = measureAnchor(fm.slotAnchor) ?? centerFallback;
       animSeqRef.current += 1;
       const id = `fmf_${animSeqRef.current}`;
       const impactDelayMs = Math.round(flightDurationMs * 0.58);
+      maxFormifyEndMs = Math.max(maxFormifyEndMs, impactDelayMs + formifyDurationMs);
       newBursts.push({
         id,
         formCardId: fm.formCardId,
@@ -730,6 +1646,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       animTimersRef.current.push(cleanupId);
     }
 
+    if (maxFormifyEndMs > 0) {
+      bumpCpuCooldown(maxFormifyEndMs + 220);
+    } else if (maxCpuFlightEndMs > 0 && preferences.reduceAnimations !== 'always') {
+      bumpCpuCooldown(maxCpuFlightEndMs + 180);
+    }
+
     if (newFlights.length > 0) {
       setCardFlights((curr) => [...curr.slice(-10), ...newFlights]);
     }
@@ -739,19 +1661,117 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [
     gameState,
     viewerId,
+    opponentId,
     preferences.cardMoveSpeed,
     preferences.reduceAnimations,
+    preferences.showAttackAnimations,
+    preferences.attackAnimationSpeed,
     preferences.soundEffectsEnabled,
+    preferences.sfxVolume,
+    bumpCpuCooldown,
+    triggerScreenShake,
   ]);
 
-  // Victory / Defeat theatrical animation banner before showing the summary modal
+  const spawnTargetBrackets = useCallback(
+    (state: GameState, targetIds: string[]): boolean => {
+      if (!preferences.showEnhancedAnimations || preferences.reduceAnimations === 'always') {
+        return false;
+      }
+      if (!targetIds || targetIds.length === 0) return false;
+      const container = battleColumnRef.current;
+      if (!container) return false;
+      const baseRect = container.getBoundingClientRect();
+      if (baseRect.width <= 0 || baseRect.height <= 0) return false;
+
+      const created: ActiveTargetBracket[] = [];
+      const fadeMs = Math.max(0, TARGET_PULSE_MS - TARGET_LOCK_MS);
+      const seen = new Set<string>();
+      for (const tid of targetIds) {
+        if (!tid || seen.has(tid)) continue;
+        seen.add(tid);
+        let anchor: string | null = null;
+        for (const pid of ['player1', 'player2'] as PlayerId[]) {
+          const slots = resolveSlotAssignments(state.players[pid].board, MAX_BOARD_SLOTS);
+          const idx = slots.findIndex((c) => c?.instanceId === tid);
+          if (idx !== -1) {
+            anchor = `${pid}:board:${idx}`;
+            break;
+          }
+        }
+        if (!anchor) continue;
+        const el = container.querySelector<HTMLElement>(`[data-zone-anchor="${anchor}"]`);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 && r.height <= 0) continue;
+        animSeqRef.current += 1;
+        const id = `brk_${animSeqRef.current}`;
+        created.push({
+          id,
+          rect: {
+            left: r.left - baseRect.left,
+            top: r.top - baseRect.top,
+            width: r.width,
+            height: r.height,
+          },
+          lockMs: TARGET_LOCK_MS,
+          fadeMs,
+        });
+        const cleanupId = window.setTimeout(() => {
+          setTargetBrackets((curr) => curr.filter((item) => item.id !== id));
+          animTimersRef.current = animTimersRef.current.filter((tidNum) => tidNum !== cleanupId);
+        }, TARGET_LOCK_MS + fadeMs + 80);
+        animTimersRef.current.push(cleanupId);
+      }
+      if (created.length === 0) return false;
+      setTargetBrackets((curr) => [...curr.slice(-6), ...created]);
+      playSfx('target', preferences.soundEffectsEnabled, preferences.sfxVolume);
+      return true;
+    },
+    [
+      preferences.showEnhancedAnimations,
+      preferences.reduceAnimations,
+      preferences.soundEffectsEnabled,
+      preferences.sfxVolume,
+    ]
+  );
+
+  // Trigger targeting lock-on brackets for opponent's newly pushed targeted stack items (online P2P & CPU response windows)
+  useEffect(() => {
+    if (!gameState) return;
+    const stack = gameState.responseWindow?.stack;
+    if (!stack || stack.length === 0) {
+      lastOppStackTargetSigRef.current = '';
+      return;
+    }
+    const top = stack[stack.length - 1];
+    if (!top || top.sourcePlayerId !== opponentId || !top.targetIds || top.targetIds.length === 0) {
+      return;
+    }
+    const sig = `${top.id}_${top.targetIds.join(',')}`;
+    if (sig === lastOppStackTargetSigRef.current) return;
+    lastOppStackTargetSigRef.current = sig;
+    spawnTargetBrackets(gameState, top.targetIds);
+  }, [gameState, opponentId, spawnTargetBrackets]);
+
+  // Victory / Defeat electrification zap finale (after final attack) + theatrical banner before summary modal
   useEffect(() => {
     if (!gameState || !gameState.winnerId) {
       if (victoryTimerRef.current !== null) {
         window.clearTimeout(victoryTimerRef.current);
         victoryTimerRef.current = null;
       }
+      if (coreZapStartTimerRef.current !== null) {
+        window.clearTimeout(coreZapStartTimerRef.current);
+        coreZapStartTimerRef.current = null;
+      }
+      if (coreZapTimerRef.current !== null) {
+        window.clearTimeout(coreZapTimerRef.current);
+        coreZapTimerRef.current = null;
+      }
+      setCoreZaps([]);
+      setVictoryPending(false);
       setVictoryBanner(null);
+      lastCombatEndMsRef.current = 0;
       return;
     }
     const sessionKey = `${matchSessionRef.current.id || 'match'}_${gameState.winnerId}`;
@@ -759,7 +1779,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
     lastVictorySessionRef.current = sessionKey;
 
     if (preferences.reduceAnimations === 'always') {
+      clearTransientAnimations();
+      stopBattleMusic();
+      playSfx(
+        gameState.winnerId === viewerId ? 'victory' : 'defeat',
+        preferences.soundEffectsEnabled,
+        preferences.sfxVolume
+      );
+      setCoreZaps([]);
+      setVictoryPending(false);
       setVictoryBanner(null);
+      lastCombatEndMsRef.current = 0;
       return;
     }
 
@@ -775,25 +1805,134 @@ export const PlayView: React.FC<PlayViewProps> = ({
         ? `You shattered ${oppPlayer.name}'s Core!`
         : `${oppPlayer.name} shattered your Core`;
 
-    setVictoryBanner({
-      outcome: playerWon ? 'victory' : 'defeat',
-      subtitle,
-    });
+    const showBannerNow = () => {
+      clearTransientAnimations();
+      stopBattleMusic();
+      playSfx(
+        playerWon ? 'victory' : 'defeat',
+        preferences.soundEffectsEnabled,
+        preferences.sfxVolume
+      );
+      setVictoryPending(false);
+      setVictoryBanner({
+        outcome: playerWon ? 'victory' : 'defeat',
+        subtitle,
+      });
 
-    if (victoryTimerRef.current !== null) {
-      window.clearTimeout(victoryTimerRef.current);
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+      }
+      const bannerMs = preferences.cardMoveSpeed === 'fast' ? 1100 : 1600;
+      victoryTimerRef.current = window.setTimeout(() => {
+        victoryTimerRef.current = null;
+        setVictoryBanner(null);
+      }, bannerMs);
+    };
+
+    if (isForfeitResult) {
+      showBannerNow();
+      return;
     }
-    const bannerMs = preferences.cardMoveSpeed === 'fast' ? 1100 : 1600;
-    victoryTimerRef.current = window.setTimeout(() => {
-      victoryTimerRef.current = null;
-      setVictoryBanner(null);
-    }, bannerMs);
+
+    const loserId: PlayerId = mePlayer.coreHealth <= 0 ? viewerId : opponentId;
+    const remainingAttackMs = Math.max(0, lastCombatEndMsRef.current - Date.now());
+    const waitForAttackMs = remainingAttackMs > 0 ? remainingAttackMs + 40 : 0;
+    lastCombatEndMsRef.current = 0;
+
+    setVictoryPending(true);
+
+    if (coreZapStartTimerRef.current !== null) {
+      window.clearTimeout(coreZapStartTimerRef.current);
+    }
+    if (coreZapTimerRef.current !== null) {
+      window.clearTimeout(coreZapTimerRef.current);
+    }
+
+    const startCoreZap = () => {
+      coreZapStartTimerRef.current = null;
+      // Stop any remaining attack/flight/disintegration animations and battle music the instant the victory zap begins
+      clearTransientAnimations();
+      stopBattleMusic();
+      const container = battleColumnRef.current;
+      if (!container) {
+        showBannerNow();
+        return;
+      }
+      const baseRect = container.getBoundingClientRect();
+      const zoneNodes = Array.from(
+        container.querySelectorAll<HTMLElement>(`[data-zone-anchor^="${loserId}:"]`)
+      ).filter((el) => {
+        const anchor = el.getAttribute('data-zone-anchor') || '';
+        return !anchor.endsWith(':hand');
+      });
+
+      const zoneRects: RelativeRect[] = zoneNodes
+        .map((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          return {
+            left: r.left - baseRect.left,
+            top: r.top - baseRect.top,
+            width: r.width,
+            height: r.height,
+          };
+        })
+        .filter((r): r is RelativeRect => r !== null);
+
+      if (zoneRects.length === 0) {
+        showBannerNow();
+        return;
+      }
+
+      const minL = Math.min(...zoneRects.map((r) => r.left));
+      const minT = Math.min(...zoneRects.map((r) => r.top));
+      const maxR = Math.max(...zoneRects.map((r) => r.left + r.width));
+      const maxB = Math.max(...zoneRects.map((r) => r.top + r.height));
+      const sideRect: RelativeRect = {
+        left: minL,
+        top: minT,
+        width: Math.max(1, maxR - minL),
+        height: Math.max(1, maxB - minT),
+      };
+
+      animSeqRef.current += 1;
+      const zapId = `zap_${animSeqRef.current}`;
+      setCoreZaps([
+        {
+          id: zapId,
+          isTopHalf: loserId === opponentId,
+          zoneRects,
+          sideRect,
+          durationMs: CORE_ZAP_DURATION_MS,
+        },
+      ]);
+      playSfx('game_end', preferences.soundEffectsEnabled, preferences.sfxVolume);
+
+      // Punchy short screen tremor at the peak of the electric zap flash
+      triggerScreenShake(Math.round(CORE_ZAP_DURATION_MS * 0.6), 0.9);
+
+      coreZapTimerRef.current = window.setTimeout(() => {
+        coreZapTimerRef.current = null;
+        setCoreZaps([]);
+        showBannerNow();
+      }, CORE_ZAP_DURATION_MS - 40);
+    };
+
+    if (waitForAttackMs === 0) {
+      startCoreZap();
+    } else {
+      coreZapStartTimerRef.current = window.setTimeout(startCoreZap, waitForAttackMs);
+    }
   }, [
     gameState,
     viewerId,
     opponentId,
     preferences.reduceAnimations,
     preferences.cardMoveSpeed,
+    preferences.soundEffectsEnabled,
+    preferences.sfxVolume,
+    triggerScreenShake,
+    clearTransientAnimations,
   ]);
 
   // Clear stale drag state if hand changes or browser fires global dragend/drop
@@ -819,13 +1958,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
   // Auto-dismiss "Battle Start!" banner after brief theatrical display
   useEffect(() => {
     if (!battleStartKey) return;
-    playSfx('turn', preferences.soundEffectsEnabled);
+    if (lastBattleStartMusicKeyRef.current !== battleStartKey) {
+      lastBattleStartMusicKeyRef.current = battleStartKey;
+      playGameStartThenMusic(
+        'cross_over',
+        sfxPrefsRef.current.enabled,
+        sfxPrefsRef.current.volume
+      );
+    }
     const durationMs = preferences.reduceAnimations === 'always' ? 650 : 1350;
     const t = window.setTimeout(() => {
       setBattleStartKey(null);
     }, durationMs);
     return () => window.clearTimeout(t);
-  }, [battleStartKey, preferences.reduceAnimations, preferences.soundEffectsEnabled]);
+  }, [battleStartKey, preferences.reduceAnimations]);
 
   // Brief animated toast + SFX + stat event counters + Card Info auto-update for public played cards
   useEffect(() => {
@@ -860,13 +2006,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       });
     }
 
-    // Optional sound effects
+    // Optional sound effects (combat/direct hit/defeat/action-reaction use sampled SFX)
     if (ev.type === 'PLAY_CARD') {
-      playSfx('card', preferences.soundEffectsEnabled);
-    } else if (ev.type === 'ATTACK') {
-      playSfx('attack', preferences.soundEffectsEnabled);
-    } else if (ev.type === 'DAMAGE_CORE' || ev.type === 'DEFEAT') {
-      playSfx('damage', preferences.soundEffectsEnabled);
+      const playedDef = ev.cardId ? getCardById(ev.cardId) : undefined;
+      if (!playedDef || !isActionOrReactionCard(playedDef)) {
+        playSfx('card', preferences.soundEffectsEnabled);
+      }
     }
 
     if (preferences.showEventBanners) {
@@ -909,7 +2054,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
       });
     }
 
-    playSfx('card', preferences.soundEffectsEnabled);
     setTutorRevealBanner({
       id: reveal.id,
       playerId: reveal.playerId,
@@ -966,6 +2110,58 @@ export const PlayView: React.FC<PlayViewProps> = ({
       source: actorLabel,
     });
   }, [gameState, gameState?.activeResolvingCard, viewerId]);
+
+  // Play action_reaction SFX the moment an Action/Reaction card hits the field face-up
+  // (during local target/modal selection, resolving lock, or CPU preview), and suppress the
+  // duplicate trigger when PLAY_ACTION_CARD / ACTIVATE_REACTION commits afterward.
+  const activeFieldPreviewKey = (() => {
+    if (!gameState) return null;
+    if (targeting?.source?.kind === 'play') {
+      const def = getCardById(targeting.source.cardId);
+      if (def && isActionOrReactionCard(def)) {
+        return `${viewerId}:${def.id}`;
+      }
+    }
+    if (
+      cardModalRequest &&
+      !('instanceId' in cardModalRequest) &&
+      'card' in cardModalRequest &&
+      isActionOrReactionCard(cardModalRequest.card)
+    ) {
+      return `${viewerId}:${cardModalRequest.card.id}`;
+    }
+    if (resolvingLockCard) {
+      const def = getCardById(resolvingLockCard.cardId);
+      if (def && isActionOrReactionCard(def)) {
+        return `${viewerId}:${def.id}`;
+      }
+    }
+    if (cpuActionLockCard) {
+      const def = getCardById(cpuActionLockCard.cardId);
+      if (def && isActionOrReactionCard(def)) {
+        return `${opponentId}:${def.id}`;
+      }
+    }
+    return null;
+  })();
+
+  useEffect(() => {
+    if (previewSfxClearTimerRef.current !== null) {
+      window.clearTimeout(previewSfxClearTimerRef.current);
+      previewSfxClearTimerRef.current = null;
+    }
+    if (activeFieldPreviewKey) {
+      if (!lastPreviewSfxKeysRef.current.has(activeFieldPreviewKey)) {
+        lastPreviewSfxKeysRef.current.add(activeFieldPreviewKey);
+        playSfx('action_reaction', preferences.soundEffectsEnabled, preferences.sfxVolume);
+      }
+    } else if (lastPreviewSfxKeysRef.current.size > 0) {
+      previewSfxClearTimerRef.current = window.setTimeout(() => {
+        previewSfxClearTimerRef.current = null;
+        lastPreviewSfxKeysRef.current.clear();
+      }, 220);
+    }
+  }, [activeFieldPreviewKey, preferences.soundEffectsEnabled, preferences.sfxVolume]);
 
   // Also auto-update Card Info panel when a new face-up character enters play or transforms into a Form
   useEffect(() => {
@@ -1030,7 +2226,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
     matchSessionRef.current.recorded = true;
     const didWin = gameState.winnerId === viewerId;
-    playSfx(didWin ? 'win' : 'loss', preferences.soundEffectsEnabled);
 
     const mePlayer = gameState.players[viewerId];
     const oppPlayer = gameState.players[opponentId];
@@ -1380,20 +2575,239 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [hoveredCard, zoomedCardState]);
 
-  const applyAndRecordCpuAction = useCallback((action: GameAction) => {
-    const curr = cpuGameStateRef.current;
-    if (!curr) return;
-    const next = applyAction(curr, action);
-    if (next === curr) return;
-    cpuGameStateRef.current = next;
-    if (cpuReplayRef.current) {
-      cpuReplayRef.current.actions.push({
-        action,
-        elapsedMs: Math.max(0, Date.now() - cpuReplayRef.current.startedAt),
-      });
-    }
-    setCpuGameState(next);
-  }, []);
+  const commitCpuAction = useCallback(
+    (action: GameAction) => {
+      const curr = cpuGameStateRef.current;
+      if (!curr) return;
+      const next = applyAction(curr, action);
+      if (next === curr) return;
+      cpuGameStateRef.current = next;
+      if (cpuReplayRef.current) {
+        cpuReplayRef.current.actions.push({
+          action,
+          elapsedMs: Math.max(0, Date.now() - cpuReplayRef.current.startedAt),
+        });
+      }
+      // Give CPU animations breathing room before its next move without ever shrinking an existing cooldown.
+      if (action.playerId === 'player2' && preferences.reduceAnimations !== 'always') {
+        const sp = preferences.cpuSpeed;
+        const moveMs =
+          preferences.cardMoveSpeed === 'off'
+            ? 0
+            : getCardMoveDurationMs(preferences.cardMoveSpeed);
+        if (action.type === 'PLAY_ACTION_CARD' || action.type === 'ACTIVATE_REACTION') {
+          bumpCpuCooldown(moveMs + AR_DISCARD_LINGER_MS + (sp === 'fast' ? 280 : sp === 'relaxed' ? 760 : 500));
+        } else if (action.type === 'PLAY_CORE_CHARACTER') {
+          bumpCpuCooldown(moveMs + (sp === 'fast' ? 260 : sp === 'relaxed' ? 720 : 440));
+        } else if (action.type === 'SET_CARD') {
+          bumpCpuCooldown(moveMs + (sp === 'fast' ? 220 : sp === 'relaxed' ? 620 : 380));
+        } else if (action.type === 'ACTIVATE_ABILITY') {
+          bumpCpuCooldown(sp === 'fast' ? 520 : sp === 'relaxed' ? 1150 : 800);
+        } else if (action.type === 'RESOLVE_INTERACTION') {
+          bumpCpuCooldown(sp === 'fast' ? 420 : sp === 'relaxed' ? 980 : 680);
+        } else if (action.type === 'DECLARE_ATTACKER') {
+          bumpCpuCooldown(sp === 'fast' ? 380 : sp === 'relaxed' ? 880 : 580);
+        } else if (action.type === 'DECLARE_BLOCKER') {
+          bumpCpuCooldown(sp === 'fast' ? 340 : sp === 'relaxed' ? 780 : 500);
+        }
+      }
+      setCpuGameState(next);
+    },
+    [
+      preferences.cardMoveSpeed,
+      preferences.reduceAnimations,
+      preferences.cpuSpeed,
+      bumpCpuCooldown,
+    ]
+  );
+
+  const applyAndRecordCpuAction = useCallback(
+    (action: GameAction) => {
+      const curr = cpuGameStateRef.current;
+      if (!curr) return;
+      const allowPreview =
+        action.playerId === 'player2' &&
+        preferences.showEnhancedAnimations &&
+        preferences.reduceAnimations !== 'always';
+
+      if (allowPreview) {
+        const sp = preferences.cpuSpeed;
+        const cardShowMs = sp === 'fast' ? 360 : sp === 'relaxed' ? 920 : 620;
+        const tapLeadMs = sp === 'fast' ? 260 : sp === 'relaxed' ? 520 : 380;
+        const oppState = curr.players.player2;
+        const isBoardTarget = (tid: string) =>
+          curr.players.player1.board.some((c) => c.instanceId === tid) ||
+          curr.players.player2.board.some((c) => c.instanceId === tid);
+
+        // 1. CPU Action / Reaction card: reveal face-up in A/R slot & deduct energy first,
+        //    then play target outline pulse (if targeting board cards), then resolve.
+        if (action.type === 'PLAY_ACTION_CARD' || action.type === 'ACTIVATE_REACTION') {
+          if (cpuActionBusyRef.current) return;
+          let lockPayload: {
+            cardId: CardId;
+            slotIndex: number;
+            setInstanceId?: string;
+            energyCost: number | null;
+          } | null = null;
+          if (action.type === 'PLAY_ACTION_CARD') {
+            const def = getCardById(action.cardId);
+            const setCard = action.setInstanceId
+              ? oppState.setRow.find((s) => s.instanceId === action.setInstanceId)
+              : undefined;
+            const slotIdx =
+              setCard?.slotIndex ??
+              pickFreeSlotIndex(oppState.setRow, MAX_SET_SLOTS, action.slotIndex);
+            const cost = def
+              ? getActionCardCost(curr, 'player2', def, action.targetIds, action.chosenCost)
+              : null;
+            lockPayload = {
+              cardId: action.cardId,
+              slotIndex: slotIdx,
+              setInstanceId: action.setInstanceId,
+              energyCost: cost,
+            };
+          } else {
+            const setCard = oppState.setRow.find((s) => s.instanceId === action.instanceId);
+            if (setCard) {
+              const def = getCardById(setCard.cardId);
+              lockPayload = {
+                cardId: setCard.cardId,
+                slotIndex: setCard.slotIndex ?? pickFreeSlotIndex(oppState.setRow, MAX_SET_SLOTS),
+                setInstanceId: setCard.instanceId,
+                energyCost: def?.cost ?? 0,
+              };
+            }
+          }
+
+          if (lockPayload) {
+            const boardTargets = (action.targetIds ?? []).filter(isBoardTarget);
+            cpuActionBusyRef.current = true;
+            setCpuActionLockCard(lockPayload);
+            if (cpuTapTimerRef.current !== null) {
+              window.clearTimeout(cpuTapTimerRef.current);
+            }
+            if (cpuActionTimerRef.current !== null) {
+              window.clearTimeout(cpuActionTimerRef.current);
+            }
+            // Step 1: Card sits face-up in A/R zone with energy deducted so player can read it.
+            cpuTapTimerRef.current = window.setTimeout(() => {
+              cpuTapTimerRef.current = null;
+              const latest = cpuGameStateRef.current;
+              if (!latest) {
+                cpuActionBusyRef.current = false;
+                setCpuActionLockCard(null);
+                return;
+              }
+              const spawned =
+                boardTargets.length > 0 && spawnTargetBrackets(latest, boardTargets);
+              if (spawned) {
+                // Step 2: Blue target outline pulse plays before resolution.
+                cpuActionTimerRef.current = window.setTimeout(() => {
+                  cpuActionTimerRef.current = null;
+                  cpuActionBusyRef.current = false;
+                  setCpuActionLockCard(null);
+                  commitCpuAction(action);
+                }, TARGET_LOCK_MS);
+              } else {
+                cpuActionBusyRef.current = false;
+                setCpuActionLockCard(null);
+                commitCpuAction(action);
+              }
+            }, cardShowMs);
+            return;
+          }
+        }
+
+        // 2. CPU Character Ability: tap first (only if the ability actually taps it), then target outline pulse (if targeting board), then resolve.
+        if (action.type === 'ACTIVATE_ABILITY') {
+          if (cpuActionBusyRef.current) return;
+          const srcChar = oppState.board.find((c) => c.instanceId === action.instanceId);
+          const nextPreview = srcChar && !srcChar.tapped ? applyAction(curr, action) : null;
+          const nextSrc = nextPreview?.players.player2.board.find(
+            (c) => c.instanceId === action.instanceId
+          );
+          const shouldTapFirst = Boolean(srcChar && !srcChar.tapped && nextSrc?.tapped);
+          const boardTargets = (action.targetIds ?? []).filter(isBoardTarget);
+          if (shouldTapFirst || boardTargets.length > 0) {
+            cpuActionBusyRef.current = true;
+            if (cpuTapTimerRef.current !== null) {
+              window.clearTimeout(cpuTapTimerRef.current);
+            }
+            if (cpuActionTimerRef.current !== null) {
+              window.clearTimeout(cpuActionTimerRef.current);
+            }
+            if (shouldTapFirst) {
+              setCpuPreviewTappedId(action.instanceId);
+              cpuTapTimerRef.current = window.setTimeout(() => {
+                cpuTapTimerRef.current = null;
+                const latest = cpuGameStateRef.current;
+                if (!latest) {
+                  cpuActionBusyRef.current = false;
+                  setCpuPreviewTappedId(null);
+                  return;
+                }
+                const spawned =
+                  boardTargets.length > 0 && spawnTargetBrackets(latest, boardTargets);
+                if (spawned) {
+                  cpuActionTimerRef.current = window.setTimeout(() => {
+                    cpuActionTimerRef.current = null;
+                    cpuActionBusyRef.current = false;
+                    setCpuPreviewTappedId(null);
+                    commitCpuAction(action);
+                  }, TARGET_LOCK_MS);
+                } else {
+                  cpuActionBusyRef.current = false;
+                  setCpuPreviewTappedId(null);
+                  commitCpuAction(action);
+                }
+              }, tapLeadMs);
+              return;
+            }
+            const spawned = spawnTargetBrackets(curr, boardTargets);
+            if (spawned) {
+              cpuActionTimerRef.current = window.setTimeout(() => {
+                cpuActionTimerRef.current = null;
+                cpuActionBusyRef.current = false;
+                commitCpuAction(action);
+              }, TARGET_LOCK_MS);
+              return;
+            }
+            cpuActionBusyRef.current = false;
+          }
+        }
+
+        // 3. CPU Pending Interaction selecting board targets: show target outline pulse before resolving.
+        if (action.type === 'RESOLVE_INTERACTION') {
+          const pickedIds = (action.selectedIds ?? []).filter(isBoardTarget);
+          if (pickedIds.length > 0) {
+            if (cpuActionBusyRef.current) return;
+            const spawned = spawnTargetBrackets(curr, pickedIds);
+            if (spawned) {
+              cpuActionBusyRef.current = true;
+              if (cpuActionTimerRef.current !== null) {
+                window.clearTimeout(cpuActionTimerRef.current);
+              }
+              cpuActionTimerRef.current = window.setTimeout(() => {
+                cpuActionTimerRef.current = null;
+                cpuActionBusyRef.current = false;
+                commitCpuAction(action);
+              }, TARGET_LOCK_MS);
+              return;
+            }
+          }
+        }
+      }
+
+      commitCpuAction(action);
+    },
+    [
+      commitCpuAction,
+      preferences.showEnhancedAnimations,
+      preferences.reduceAnimations,
+      preferences.cpuSpeed,
+      spawnTargetBrackets,
+    ]
+  );
 
   const pickRandomDeck = (pool: Deck[]): Deck =>
     pool[Math.floor(Math.random() * pool.length)];
@@ -1724,7 +3138,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
   // CPU & Automatic Setup/Draw/End Step Loop (CPU matches ONLY — Online matches run host step loop in usePeerMatch)
   useEffect(() => {
     if (isOnlineMatch || !cpuGameState || cpuGameState.winnerId || battleStartKey) return;
-    const cpuDelay = getCpuDelayMs(preferences.cpuSpeed);
+    const baseCpuDelay = getCpuDelayMs(preferences.cpuSpeed);
+    const spacingFloor = Math.max(0, cpuEarliestNextActionAtRef.current - Date.now());
+    const cpuDelay = Math.max(baseCpuDelay, spacingFloor);
     const phaseDelay = getPhaseStepDelayMs(preferences.cpuSpeed);
     const activeDifficulty: CpuDifficulty =
       cpuMatchConfig?.difficulty ?? preferences.defaultCpuDifficulty;
@@ -1733,6 +3149,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     if (cpuGameState.pendingInteraction) {
       if (cpuGameState.pendingInteraction.playerId === 'player2') {
         const t = window.setTimeout(() => {
+          if (cpuActionBusyRef.current) return;
           const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
           if (action) applyAndRecordCpuAction(action);
         }, cpuDelay);
@@ -1745,6 +3162,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     if (cpuGameState.responseWindow) {
       if (cpuGameState.responseWindow.priorityPlayerId === 'player2') {
         const t = window.setTimeout(() => {
+          if (cpuActionBusyRef.current) return;
           const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
           if (action) applyAndRecordCpuAction(action);
         }, cpuDelay);
@@ -1759,11 +3177,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
       (cpuGameState.activePlayerId === 'player2' || preferences.autoStepSetupDraw)
     ) {
       const t = window.setTimeout(() => {
+        if (cpuActionBusyRef.current) return;
         const curr = cpuGameStateRef.current;
         if (curr && (curr.phase === 'SETUP' || curr.phase === 'DRAW')) {
           applyAndRecordCpuAction({ type: 'ADVANCE_PHASE', playerId: curr.activePlayerId });
         }
-      }, phaseDelay);
+      }, Math.max(phaseDelay, spacingFloor));
       return () => window.clearTimeout(t);
     }
 
@@ -1773,6 +3192,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       cpuGameState.players[cpuGameState.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD
     ) {
       const t = window.setTimeout(() => {
+        if (cpuActionBusyRef.current) return;
         const curr = cpuGameStateRef.current;
         if (
           curr &&
@@ -1783,7 +3203,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         ) {
           applyAndRecordCpuAction({ type: 'ADVANCE_PHASE', playerId: curr.activePlayerId });
         }
-      }, phaseDelay);
+      }, Math.max(phaseDelay, spacingFloor));
       return () => window.clearTimeout(t);
     }
 
@@ -1793,6 +3213,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       cpuGameState.activePlayerId === 'player1'
     ) {
       const t = window.setTimeout(() => {
+        if (cpuActionBusyRef.current) return;
         const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
         if (action) applyAndRecordCpuAction(action);
       }, cpuDelay);
@@ -1806,6 +3227,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     ) {
       if (!hasAnyLegalBlocker(cpuGameState, 'player1')) {
         const t = window.setTimeout(() => {
+          if (cpuActionBusyRef.current) return;
           const curr = cpuGameStateRef.current;
           if (
             curr &&
@@ -1818,7 +3240,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           ) {
             applyAndRecordCpuAction({ type: 'CONFIRM_BLOCKERS', playerId: 'player1' });
           }
-        }, phaseDelay);
+        }, Math.max(phaseDelay, spacingFloor));
         return () => window.clearTimeout(t);
       }
       return;
@@ -1827,6 +3249,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     // 5. CPU Active Turn (MAIN, ATTACKERS, DAMAGE, END hand-limit discard)
     if (cpuGameState.activePlayerId === 'player2') {
       const t = window.setTimeout(() => {
+        if (cpuActionBusyRef.current) return;
         const action = chooseCpuAction(cpuGameState, 'player2', activeDifficulty);
         if (action) applyAndRecordCpuAction(action);
       }, cpuDelay);
@@ -1843,12 +3266,57 @@ export const PlayView: React.FC<PlayViewProps> = ({
     applyAndRecordCpuAction,
   ]);
 
+  const confirmTargetedAction = useCallback(
+    (
+      targetIds: string[],
+      onExecute: () => void,
+      lockPreview?: {
+        cardId: CardId;
+        slotIndex?: number;
+        setInstanceId?: string;
+        energyCost: number | null;
+      },
+      customDelayMs?: number,
+      tappedSourceInstanceId?: string
+    ) => {
+      if (!gameState || targetLockBusyRef.current) return;
+      setTargeting(null);
+      const spawned = spawnTargetBrackets(gameState, targetIds);
+      if (!spawned) {
+        setResolvingLockCard(null);
+        setLocalPendingTappedId(null);
+        onExecute();
+        return;
+      }
+      targetLockBusyRef.current = true;
+      if (tappedSourceInstanceId) {
+        setLocalPendingTappedId(tappedSourceInstanceId);
+      }
+      if (lockPreview) {
+        setResolvingLockCard(lockPreview);
+      }
+      if (targetLockTimerRef.current !== null) {
+        window.clearTimeout(targetLockTimerRef.current);
+      }
+      const waitMs = customDelayMs ?? TARGET_LOCK_MS;
+      targetLockTimerRef.current = window.setTimeout(() => {
+        targetLockTimerRef.current = null;
+        targetLockBusyRef.current = false;
+        setResolvingLockCard(null);
+        setLocalPendingTappedId(null);
+        onExecute();
+      }, waitMs);
+    },
+    [gameState, spawnTargetBrackets]
+  );
+
   const handlePlayActionCard = (
     card: CardDefinition,
     slotIndex?: number,
     setInstanceId?: string
   ) => {
     if (!gameState) return;
+    if (targetLockBusyRef.current) return;
     const me = gameState.players[viewerId];
     const opp = gameState.players[opponentId];
     pendingActionSlotRef.current = slotIndex;
@@ -1906,24 +3374,49 @@ export const PlayView: React.FC<PlayViewProps> = ({
         validIds: strongAllies,
         source: { kind: 'play', cardId: '046', setInstanceId, slotIndex },
         onPick: (allyId) => {
-          setTargeting({
-            title: 'Black Flash (2/2): Select opponent character to damage',
-            validIds: legalOpp,
-            source: { kind: 'play', cardId: '046', setInstanceId, slotIndex },
-            onPick: (oppCharId) => {
-              setTargeting(null);
-              const chosenSlot = pendingActionSlotRef.current;
-              pendingActionSlotRef.current = undefined;
-              dispatch({
-                type: 'PLAY_ACTION_CARD',
-                playerId: viewerId,
-                cardId: '046',
-                targetIds: [allyId, oppCharId],
-                slotIndex: chosenSlot,
-                setInstanceId,
+          const previewCost = getActionCardCost(gameState, viewerId, card);
+          confirmTargetedAction(
+            [allyId],
+            () => {
+              setTargeting({
+                title: 'Black Flash (2/2): Select opponent character to damage',
+                validIds: legalOpp,
+                source: { kind: 'play', cardId: '046', setInstanceId, slotIndex },
+                onPick: (oppCharId) => {
+                  const chosenSlot = pendingActionSlotRef.current;
+                  pendingActionSlotRef.current = undefined;
+                  lastLocalResolvedSlotRef.current =
+                    chosenSlot ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS);
+                  confirmTargetedAction(
+                    [oppCharId],
+                    () => {
+                      dispatch({
+                        type: 'PLAY_ACTION_CARD',
+                        playerId: viewerId,
+                        cardId: '046',
+                        targetIds: [allyId, oppCharId],
+                        slotIndex: chosenSlot,
+                        setInstanceId,
+                      });
+                    },
+                    {
+                      cardId: '046',
+                      slotIndex: chosenSlot ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+                      setInstanceId,
+                      energyCost: previewCost,
+                    }
+                  );
+                },
               });
             },
-          });
+            {
+              cardId: '046',
+              slotIndex: slotIndex ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+              setInstanceId,
+              energyCost: previewCost,
+            },
+            220
+          );
         },
       });
       return;
@@ -2016,17 +3509,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
         validIds: single.ids,
         source: { kind: 'play', cardId: card.id, setInstanceId, slotIndex },
         onPick: (targetId) => {
-          setTargeting(null);
           const chosenSlot = pendingActionSlotRef.current;
           pendingActionSlotRef.current = undefined;
-          dispatch({
-            type: 'PLAY_ACTION_CARD',
-            playerId: viewerId,
-            cardId: card.id,
-            targetIds: card.id === '045' ? ['044', targetId] : [targetId],
-            slotIndex: chosenSlot,
-            setInstanceId,
-          });
+          const resolvedSlot = chosenSlot ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS);
+          const previewCost = getActionCardCost(gameState, viewerId, card);
+          lastLocalResolvedSlotRef.current = resolvedSlot;
+          confirmTargetedAction(
+            [targetId],
+            () => {
+              dispatch({
+                type: 'PLAY_ACTION_CARD',
+                playerId: viewerId,
+                cardId: card.id,
+                targetIds: card.id === '045' ? ['044', targetId] : [targetId],
+                slotIndex: chosenSlot,
+                setInstanceId,
+              });
+            },
+            {
+              cardId: card.id,
+              slotIndex: resolvedSlot,
+              setInstanceId,
+              energyCost: previewCost,
+            }
+          );
         },
       });
       return;
@@ -2034,6 +3540,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
     // Targetless Action cards (009, 028, 037, 038, 071, 079)
     pendingActionSlotRef.current = undefined;
+    lastLocalResolvedSlotRef.current = slotIndex ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS);
     dispatch({
       type: 'PLAY_ACTION_CARD',
       playerId: viewerId,
@@ -2071,13 +3578,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
           slotIndex: setCard.slotIndex,
         },
         onPick: (id) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_REACTION',
-            playerId: viewerId,
-            instanceId: setCard.instanceId,
-            targetIds: [id],
-          });
+          const previewCost = setCardDef?.cost ?? 0;
+          lastLocalResolvedSlotRef.current = setCard.slotIndex;
+          confirmTargetedAction(
+            [id],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_REACTION',
+                playerId: viewerId,
+                instanceId: setCard.instanceId,
+                targetIds: [id],
+              });
+            },
+            {
+              cardId: setCard.cardId,
+              slotIndex: setCard.slotIndex,
+              setInstanceId: setCard.instanceId,
+              energyCost: previewCost,
+            }
+          );
         },
       });
       return;
@@ -2098,13 +3617,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
           slotIndex: setCard.slotIndex,
         },
         onPick: (id) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_REACTION',
-            playerId: viewerId,
-            instanceId: setCard.instanceId,
-            targetIds: [id],
-          });
+          const previewCost = setCardDef?.cost ?? 0;
+          lastLocalResolvedSlotRef.current = setCard.slotIndex;
+          confirmTargetedAction(
+            [id],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_REACTION',
+                playerId: viewerId,
+                instanceId: setCard.instanceId,
+                targetIds: [id],
+              });
+            },
+            {
+              cardId: setCard.cardId,
+              slotIndex: setCard.slotIndex,
+              setInstanceId: setCard.instanceId,
+              energyCost: previewCost,
+            }
+          );
         },
       });
       return;
@@ -2125,16 +3656,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
         }
       }
       if (!bestPick) return;
-      dispatch({
-        type: 'ACTIVATE_REACTION',
-        playerId: viewerId,
-        instanceId: setCard.instanceId,
-        targetIds: [bestPick.blueMarvelId, bestPick.attackerInstanceId],
-      });
+      lastLocalResolvedSlotRef.current = setCard.slotIndex;
+      confirmTargetedAction(
+        [bestPick.blueMarvelId, bestPick.attackerInstanceId],
+        () => {
+          dispatch({
+            type: 'ACTIVATE_REACTION',
+            playerId: viewerId,
+            instanceId: setCard.instanceId,
+            targetIds: [bestPick!.blueMarvelId, bestPick!.attackerInstanceId],
+          });
+        },
+        {
+          cardId: setCard.cardId,
+          slotIndex: setCard.slotIndex,
+          setInstanceId: setCard.instanceId,
+          energyCost: setCardDef?.cost ?? 0,
+        }
+      );
       return;
     }
 
     // 020 Rewind Time / 073 Hosts of Hoggoth
+    lastLocalResolvedSlotRef.current = setCard.slotIndex;
     dispatch({
       type: 'ACTIVATE_REACTION',
       playerId: viewerId,
@@ -2202,14 +3746,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
           instanceId: char.instanceId,
         },
         onPick: (tid) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_ABILITY',
-            playerId: viewerId,
-            instanceId: char.instanceId,
-            abilityId: eff.id,
-            targetIds: [tid],
-          });
+          confirmTargetedAction(
+            [tid],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_ABILITY',
+                playerId: viewerId,
+                instanceId: char.instanceId,
+                abilityId: eff.id,
+                targetIds: [tid],
+              });
+            },
+            undefined,
+            undefined,
+            char.instanceId
+          );
         },
       });
       return;
@@ -2226,14 +3777,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
           instanceId: char.instanceId,
         },
         onPick: (tid) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_ABILITY',
-            playerId: viewerId,
-            instanceId: char.instanceId,
-            abilityId: eff.id,
-            targetIds: [tid],
-          });
+          confirmTargetedAction(
+            [tid],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_ABILITY',
+                playerId: viewerId,
+                instanceId: char.instanceId,
+                abilityId: eff.id,
+                targetIds: [tid],
+              });
+            },
+            undefined,
+            undefined,
+            char.instanceId
+          );
         },
       });
       return;
@@ -2273,14 +3831,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
           instanceId: char.instanceId,
         },
         onPick: (tid) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_ABILITY',
-            playerId: viewerId,
-            instanceId: char.instanceId,
-            abilityId: eff.id,
-            targetIds: [tid],
-          });
+          confirmTargetedAction(
+            [tid],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_ABILITY',
+                playerId: viewerId,
+                instanceId: char.instanceId,
+                abilityId: eff.id,
+                targetIds: [tid],
+              });
+            },
+            undefined,
+            undefined,
+            char.instanceId
+          );
         },
       });
       return;
@@ -2301,14 +3866,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
           instanceId: char.instanceId,
         },
         onPick: (tid) => {
-          setTargeting(null);
-          dispatch({
-            type: 'ACTIVATE_ABILITY',
-            playerId: viewerId,
-            instanceId: char.instanceId,
-            abilityId: eff.id,
-            targetIds: [tid],
-          });
+          confirmTargetedAction(
+            [tid],
+            () => {
+              dispatch({
+                type: 'ACTIVATE_ABILITY',
+                playerId: viewerId,
+                instanceId: char.instanceId,
+                abilityId: eff.id,
+                targetIds: [tid],
+              });
+            },
+            undefined,
+            undefined,
+            char.instanceId
+          );
         },
       });
       return;
@@ -2544,6 +4116,26 @@ export const PlayView: React.FC<PlayViewProps> = ({
   // =========================================================================
   const me = gameState.players[viewerId];
   const opp = gameState.players[opponentId];
+  // Synchronously hold pre-combat HP on the very first render where combat resolves,
+  // before useLayoutEffect runs, so CoreHealthZone never flashes the premature drop or a fake "+N" rebound.
+  const syncHealthHold: Partial<Record<PlayerId, number>> = {};
+  if (
+    prevAnimStateRef.current &&
+    prevAnimStateRef.current !== gameState &&
+    preferences.showAttackAnimations &&
+    preferences.reduceAnimations !== 'always'
+  ) {
+    const previewSteps = detectCombatSequences(prevAnimStateRef.current, gameState);
+    const directStep = previewSteps.find((s) => s.isDirect);
+    if (directStep) {
+      const defId = directStep.defenderId;
+      const prevHp = prevAnimStateRef.current.players[defId].coreHealth;
+      const nextHp = gameState.players[defId].coreHealth;
+      if (prevHp > nextHp) {
+        syncHealthHold[defId] = prevHp;
+      }
+    }
+  }
   const isPlayerTurn = gameState.activePlayerId === viewerId;
   const playerHasPriority = gameState.responseWindow?.priorityPlayerId === viewerId;
   const playerDefendingBlockers =
@@ -2766,6 +4358,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const modalBoardInstanceId =
     cardModalRequest && 'instanceId' in cardModalRequest ? cardModalRequest.instanceId : undefined;
 
+  const localPreviewTappedInstanceId: string | null =
+    preferences.showEnhancedAnimations && preferences.reduceAnimations !== 'always'
+      ? (targeting?.source?.kind === 'tap' || targeting?.source?.kind === 'snap') &&
+        targeting.source.instanceId
+        ? targeting.source.instanceId
+        : modalBoardInstanceId ?? localPendingTappedId ?? null
+      : null;
+
   const localSetChoiceInstanceId =
     targeting?.source?.kind === 'play' && targeting.source.setInstanceId
       ? targeting.source.setInstanceId
@@ -2792,6 +4392,36 @@ export const PlayView: React.FC<PlayViewProps> = ({
       : null;
   })();
 
+  const oppLinger = lingeringSetCards[opponentId];
+  const meLinger = lingeringSetCards[viewerId];
+
+  const pendingActionEnergyDeduction: number = (() => {
+    if (resolvingLockCard && resolvingLockCard.energyCost !== null) {
+      return resolvingLockCard.energyCost;
+    }
+    if (targeting?.source?.kind === 'play') {
+      const def = getCardById(targeting.source.cardId);
+      if (def) {
+        if (def.type === 'Action Card') {
+          return getActionCardCost(gameState, viewerId, def) ?? 0;
+        }
+        if (def.type === 'Reaction Card') {
+          return def.cost ?? 0;
+        }
+      }
+    }
+    if (cardModalRequest && !modalBoardInstanceId) {
+      const def = cardModalRequest.card;
+      if (def.type === 'Action Card') {
+        return getActionCardCost(gameState, viewerId, def) ?? 0;
+      }
+    }
+    return 0;
+  })();
+
+  const displayedMyEnergy = Math.max(0, me.coreEnergy - pendingActionEnergyDeduction);
+  const displayedOppEnergy = Math.max(0, opp.coreEnergy - (cpuActionLockCard?.energyCost ?? 0));
+
   const oppResolvingInfo: { slotIndex: number; cardId: CardId; label: string } | null =
     gameState.activeResolvingCard?.playerId === opponentId
       ? {
@@ -2801,13 +4431,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
           cardId: gameState.activeResolvingCard.cardId,
           label: 'Resolving',
         }
-      : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === opponentId
+      : cpuActionLockCard
         ? {
-            slotIndex: pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS),
-            cardId: pendingActionOrReactionCardId,
-            label: 'Thinking…',
+            slotIndex: cpuActionLockCard.slotIndex,
+            cardId: cpuActionLockCard.cardId,
+            label: 'Resolving',
           }
-        : null;
+        : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === opponentId
+          ? {
+              slotIndex: pickFreeSlotIndex(opp.setRow, MAX_SET_SLOTS),
+              cardId: pendingActionOrReactionCardId,
+              label: 'Thinking…',
+            }
+          : oppLinger
+            ? {
+                slotIndex: oppLinger.slotIndex,
+                cardId: oppLinger.cardId,
+                label: '',
+              }
+            : null;
 
   const meResolvingInfo: { slotIndex: number; cardId: CardId; label: string } | null =
     gameState.activeResolvingCard?.playerId === viewerId
@@ -2818,22 +4460,35 @@ export const PlayView: React.FC<PlayViewProps> = ({
           cardId: gameState.activeResolvingCard.cardId,
           label: 'Resolving',
         }
-      : localHandChoiceCardId
+      : resolvingLockCard && !resolvingLockCard.setInstanceId
         ? {
             slotIndex:
-              pendingActionSlotRef.current ??
-              targeting?.source?.slotIndex ??
-              pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
-            cardId: localHandChoiceCardId,
-            label: 'Choosing…',
+              resolvingLockCard.slotIndex ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+            cardId: resolvingLockCard.cardId,
+            label: 'Resolving',
           }
-        : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === viewerId
+        : localHandChoiceCardId
           ? {
-              slotIndex: pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
-              cardId: pendingActionOrReactionCardId,
+              slotIndex:
+                pendingActionSlotRef.current ??
+                targeting?.source?.slotIndex ??
+                pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+              cardId: localHandChoiceCardId,
               label: 'Choosing…',
             }
-          : null;
+          : pendingActionOrReactionCardId && gameState.pendingInteraction?.playerId === viewerId
+            ? {
+                slotIndex: pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS),
+                cardId: pendingActionOrReactionCardId,
+                label: 'Choosing…',
+              }
+            : meLinger
+              ? {
+                  slotIndex: meLinger.slotIndex,
+                  cardId: meLinger.cardId,
+                  label: '',
+                }
+              : null;
 
   const opponentIsThinking = Boolean(
     !gameState.winnerId &&
@@ -3201,6 +4856,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       <BattleAnimationLayer
         flights={cardFlights}
         formifyBursts={formifyBursts}
+        disintegrations={disintegrations}
+        targetBrackets={targetBrackets}
+        attackActors={attackActors}
+        attackImpacts={attackImpacts}
+        coreZaps={coreZaps}
         speed={preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed}
         cosmeticsByPlayer={cosmeticsByPlayer}
       />
@@ -3390,6 +5050,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
                   <button
                     type="button"
+                    onClick={handleToggleMusicMute}
+                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-xs font-medium text-sky-100 hover:bg-[#0a293d]"
+                  >
+                    <span className="flex items-center gap-2">
+                      {isMusicMutedState ? (
+                        <VolumeX className="h-4 w-4 text-rose-300" />
+                      ) : (
+                        <Volume2 className="h-4 w-4 text-sky-300" />
+                      )}
+                      Music
+                    </span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        isMusicMutedState
+                          ? 'bg-rose-500/20 text-rose-200'
+                          : 'bg-sky-500/25 text-sky-200'
+                      }`}
+                    >
+                      {isMusicMutedState ? 'MUTED' : 'ON'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       onToggleAutoZoom();
                       setMoreMenuOpen(false);
@@ -3560,6 +5244,25 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
             <button
               type="button"
+              onClick={handleToggleMusicMute}
+              className={`inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                isMusicMutedState
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                  : 'border-[#1f4b66] bg-[#041520]/80 text-sky-200/85 hover:bg-[#0c2d42] hover:text-white'
+              }`}
+              aria-label={isMusicMutedState ? 'Unmute music' : 'Mute music'}
+              title={isMusicMutedState ? 'Unmute music' : 'Mute music'}
+              aria-pressed={isMusicMutedState}
+            >
+              {isMusicMutedState ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleAutoZoom}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 autoZoomOnHover
@@ -3633,7 +5336,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       )}
 
       {/* Responsive Split: Vertical on Portrait/Desktop, Side-by-Side (Board Left, Hand Right) on Compact Landscape */}
-      <div
+      <motion.div
+        animate={screenShakeControls}
         className={`flex min-h-0 flex-1 overflow-hidden ${
           isCompactLandscape ? 'flex-row gap-1.5' : 'flex-col gap-1 sm:gap-1.5'
         }`}
@@ -3713,7 +5417,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   state={gameState}
                   ownerId={opponentId}
                   viewerId={viewerId}
-                  setCard={oppSetSlots[idx]}
+                  setCard={
+                    cpuActionLockCard?.setInstanceId &&
+                    oppSetSlots[idx]?.instanceId === cpuActionLockCard.setInstanceId
+                      ? undefined
+                      : oppSetSlots[idx]
+                  }
                   resolvingCardId={
                     oppResolvingInfo?.slotIndex === idx ? oppResolvingInfo.cardId : null
                   }
@@ -3730,12 +5439,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
               </div>
             ))}
             <div aria-hidden="true" />
-            <CoreHealthZone
-              value={opp.coreHealth}
-              max={STARTING_CORE_HEALTH}
-              tone="cpu"
-              label={opp.name}
-            />
+            <div data-zone-anchor={`${opponentId}:health`}>
+              <CoreHealthZone
+                value={syncHealthHold[opponentId] ?? displayHealthOverride[opponentId] ?? opp.coreHealth}
+                max={STARTING_CORE_HEALTH}
+                tone="cpu"
+                label={opp.name}
+              />
+            </div>
           </div>
 
           {/* Row 2: [Discard] [Char 1] [Char 2] [Char 3] [Char 4] [Core Energy] */}
@@ -3754,22 +5465,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
               />
             </div>
             {[0, 1, 2, 3].map((slotIdx) => {
-              const char = oppBoardSlots[slotIdx];
-              const isTarget = Boolean(char && targeting?.validIds.includes(char.instanceId));
-              const oppAttackEntry = char
-                ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
+              const realChar = oppBoardSlots[slotIdx];
+              const pendingEntry = !realChar
+                ? pendingCombatChars[`${opponentId}:${slotIdx}`]
                 : undefined;
-              const oppBlockingEntries = char
-                ? gameState.pendingAttack.filter((a) =>
-                    a.blockerInstanceIds.includes(char.instanceId)
-                  )
-                : [];
+              const char = realChar ?? pendingEntry?.char;
+              const isPendingStandIn = Boolean(!realChar && pendingEntry);
+              const isTarget = Boolean(
+                !isPendingStandIn && char && targeting?.validIds.includes(char.instanceId)
+              );
+              const oppAttackEntry =
+                !isPendingStandIn && char
+                  ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
+                  : undefined;
+              const oppBlockingEntries =
+                !isPendingStandIn && char
+                  ? gameState.pendingAttack.filter((a) =>
+                      a.blockerInstanceIds.includes(char.instanceId)
+                    )
+                  : [];
               const isAttackingOppChar = Boolean(oppAttackEntry);
               const oppUnblockable = Boolean(
-                char && isAttackingOppChar && isCharacterUnblockable(gameState, char)
+                !isPendingStandIn && char && isAttackingOppChar && isCharacterUnblockable(gameState, char)
               );
-              const canClickInBlock = Boolean(playerDefendingBlockers && isAttackingOppChar);
-              const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
+              const canClickInBlock = Boolean(
+                !isPendingStandIn && playerDefendingBlockers && isAttackingOppChar
+              );
+              const atkNum = !isPendingStandIn && char ? attackerNumberMap.get(char.instanceId) : undefined;
               const blkNums = oppBlockingEntries
                 .map((e) => attackerNumberMap.get(e.attackerInstanceId))
                 .filter((n): n is number => n !== undefined);
@@ -3778,13 +5500,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <div
                   key={`opp_char_${slotIdx}`}
                   data-zone-anchor={`${opponentId}:board:${slotIdx}`}
-                  className="mx-auto"
+                  className={`mx-auto ${char && hiddenCombatIds.has(char.instanceId) ? 'opacity-0' : ''}`}
                   style={{ width: `${charCardPx}px` }}
                 >
                   <PlayCharacterSlot
                     state={gameState}
                     ownerId={opponentId}
-                    char={char}
+                    char={
+                      char && char.instanceId === cpuPreviewTappedId
+                        ? { ...char, tapped: true }
+                        : char
+                    }
                     cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="cpu"
                     activeChoiceKind={char ? activeCharChoiceKindMap.get(char.instanceId) ?? null : null}
@@ -3851,12 +5577,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </div>
               );
             })}
-            <CoreEnergyZone
-              value={opp.coreEnergy}
-              max={MAX_CORE_ENERGY}
-              tone="cpu"
-              label={opp.name}
-            />
+            <div data-zone-anchor={`${opponentId}:energy`}>
+              <CoreEnergyZone
+                value={displayedOppEnergy}
+                max={MAX_CORE_ENERGY}
+                tone="cpu"
+                label={opp.name}
+              />
+            </div>
           </div>
         </div>
 
@@ -4018,7 +5746,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setTargeting(null)}
+                    onClick={() => {
+                      pendingActionSlotRef.current = undefined;
+                      setTargeting(null);
+                    }}
                     className={`rounded bg-slate-900/80 font-semibold text-slate-200 hover:text-white ${
                       isCompactMobile ? 'h-[20px] px-1.5 text-[10px] leading-none' : 'px-2 py-0.5 text-[11px]'
                     }`}
@@ -4132,13 +5863,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       validIds: me.board.map((c) => c.instanceId),
                       source: { kind: 'snap', cardId: '084' },
                       onPick: (tid) => {
-                        setTargeting(null);
-                        dispatch({
-                          type: 'ACTIVATE_ABILITY',
-                          playerId: viewerId,
-                          instanceId: 'fallen:084',
-                          abilityId: '084_come_home_safe',
-                          targetIds: [tid],
+                        confirmTargetedAction([tid], () => {
+                          dispatch({
+                            type: 'ACTIVATE_ABILITY',
+                            playerId: viewerId,
+                            instanceId: 'fallen:084',
+                            abilityId: '084_come_home_safe',
+                            targetIds: [tid],
+                          });
                         });
                       },
                     });
@@ -4245,13 +5977,23 @@ export const PlayView: React.FC<PlayViewProps> = ({
             className="grid items-center"
             style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
           >
-            <CoreEnergyZone value={me.coreEnergy} max={MAX_CORE_ENERGY} tone="player" label="You" />
+            <div data-zone-anchor={`${viewerId}:energy`}>
+              <CoreEnergyZone value={displayedMyEnergy} max={MAX_CORE_ENERGY} tone="player" label="You" />
+            </div>
             {[0, 1, 2, 3].map((slotIdx) => {
-              const char = meBoardSlots[slotIdx];
-              const isTarget = Boolean(char && targeting?.validIds.includes(char.instanceId));
+              const realChar = meBoardSlots[slotIdx];
+              const pendingEntry = !realChar
+                ? pendingCombatChars[`${viewerId}:${slotIdx}`]
+                : undefined;
+              const char = realChar ?? pendingEntry?.char;
+              const isPendingStandIn = Boolean(!realChar && pendingEntry);
+              const isTarget = Boolean(
+                !isPendingStandIn && char && targeting?.validIds.includes(char.instanceId)
+              );
 
               const canDeclareAttack = Boolean(
-                char &&
+                !isPendingStandIn &&
+                  char &&
                   isPlayerTurn &&
                   gameState.phase === 'COMBAT_DECLARE_ATTACKERS' &&
                   !gameState.responseWindow &&
@@ -4259,9 +6001,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   !char.tapped &&
                   !char.exhausted
               );
-              const myAttackEntry = char
-                ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
-                : undefined;
+              const myAttackEntry =
+                !isPendingStandIn && char
+                  ? gameState.pendingAttack.find((a) => a.attackerInstanceId === char.instanceId)
+                  : undefined;
               const isAlreadyAttacking = Boolean(myAttackEntry);
 
               const selectedAtkObj = selectedAttackerForBlock
@@ -4270,27 +6013,31 @@ export const PlayView: React.FC<PlayViewProps> = ({
               const attackerUnblockable = selectedAtkObj
                 ? isCharacterUnblockable(gameState, selectedAtkObj)
                 : false;
-              const blockedEntries = char
-                ? gameState.pendingAttack.filter((a) =>
-                    a.blockerInstanceIds.includes(char.instanceId)
-                  )
-                : [];
+              const blockedEntries =
+                !isPendingStandIn && char
+                  ? gameState.pendingAttack.filter((a) =>
+                      a.blockerInstanceIds.includes(char.instanceId)
+                    )
+                  : [];
               const isAlreadyBlocking = blockedEntries.length > 0;
               const isBlockingSelectedAttacker = Boolean(
                 selectedAttackerForBlock &&
                   blockedEntries.some((a) => a.attackerInstanceId === selectedAttackerForBlock)
               );
               const isEligibleBlocker = Boolean(
-                char &&
+                !isPendingStandIn &&
+                  char &&
                   playerDefendingBlockers &&
                   ((!char.tapped && !char.exhausted) || char.canBlockTappedOrExhaustedThisTurn)
               );
               const canAssignToSelectedAttacker = Boolean(
                 isEligibleBlocker && selectedAttackerForBlock && !attackerUnblockable
               );
-              const isPickedBlocker = Boolean(char && selectedBlockerToAssign === char.instanceId);
+              const isPickedBlocker = Boolean(
+                !isPendingStandIn && char && selectedBlockerToAssign === char.instanceId
+              );
 
-              const atkNum = char ? attackerNumberMap.get(char.instanceId) : undefined;
+              const atkNum = !isPendingStandIn && char ? attackerNumberMap.get(char.instanceId) : undefined;
               const blkNums = blockedEntries
                 .map((e) => attackerNumberMap.get(e.attackerInstanceId))
                 .filter((n): n is number => n !== undefined);
@@ -4299,7 +6046,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 : undefined;
 
               const canTapAbility = Boolean(
-                char &&
+                !isPendingStandIn &&
+                  char &&
                   !char.tapped &&
                   !char.exhausted &&
                   !areAbilitiesNegated(gameState, char) &&
@@ -4351,13 +6099,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <div
                   key={`me_char_${slotIdx}`}
                   data-zone-anchor={`${viewerId}:board:${slotIdx}`}
-                  className="mx-auto"
+                  className={`mx-auto ${char && hiddenCombatIds.has(char.instanceId) ? 'opacity-0' : ''}`}
                   style={{ width: `${charCardPx}px` }}
                 >
                   <PlayCharacterSlot
                     state={gameState}
                     ownerId={viewerId}
-                    char={char}
+                    char={
+                      char && char.instanceId === localPreviewTappedInstanceId
+                        ? { ...char, tapped: true }
+                        : char
+                    }
                     cosmetics={char ? cosmeticsByPlayer[char.ownerId] : undefined}
                     tone="player"
                     activeChoiceKind={char ? activeCharChoiceKindMap.get(char.instanceId) ?? null : null}
@@ -4487,12 +6239,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
             className="grid items-center"
             style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
           >
-            <CoreHealthZone
-              value={me.coreHealth}
-              max={STARTING_CORE_HEALTH}
-              tone="player"
-              label="You"
-            />
+            <div data-zone-anchor={`${viewerId}:health`}>
+              <CoreHealthZone
+                value={syncHealthHold[viewerId] ?? displayHealthOverride[viewerId] ?? me.coreHealth}
+                max={STARTING_CORE_HEALTH}
+                tone="player"
+                label="You"
+              />
+            </div>
             <div aria-hidden="true" />
             {[0, 1].map((idx) => (
               <div
@@ -4510,12 +6264,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     meResolvingInfo?.slotIndex === idx ? meResolvingInfo.cardId : null
                   }
                   resolvingLabel={
-                    meSetSlots[idx]?.instanceId === localSetChoiceInstanceId
-                      ? 'Choosing…'
-                      : meResolvingInfo?.label
+                    meSetSlots[idx]?.instanceId === resolvingLockCard?.setInstanceId
+                      ? 'Resolving'
+                      : meSetSlots[idx]?.instanceId === localSetChoiceInstanceId
+                        ? 'Choosing…'
+                        : meResolvingInfo?.label
                   }
                   isActiveChoice={Boolean(
-                    meSetSlots[idx] && meSetSlots[idx]?.instanceId === localSetChoiceInstanceId
+                    meSetSlots[idx] &&
+                      (meSetSlots[idx]?.instanceId === localSetChoiceInstanceId ||
+                        meSetSlots[idx]?.instanceId === resolvingLockCard?.setInstanceId)
                   )}
                   tone="player"
                   cosmetics={cosmeticsByPlayer[viewerId]}
@@ -5042,7 +6800,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         )}
       </section>
-      </div>
+      </motion.div>
       </div>
 
       {/* MODALS */}
@@ -5102,16 +6860,41 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 branchIndex: payload.branchIndex,
               });
             } else {
-              dispatch({
-                type: 'PLAY_ACTION_CARD',
-                playerId: viewerId,
-                cardId: req.card.id,
-                targetIds: payload.targetIds,
-                chosenCost: payload.chosenCost,
-                branchIndex: payload.branchIndex,
-                slotIndex: chosenSlot,
-                setInstanceId: req.setInstanceId,
-              });
+              const resolvedSlot = chosenSlot ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS);
+              lastLocalResolvedSlotRef.current = resolvedSlot;
+              const boardTargetIds = (payload.targetIds ?? []).filter(
+                (id) =>
+                  me.board.some((c) => c.instanceId === id) ||
+                  opp.board.some((c) => c.instanceId === id)
+              );
+              const modalActionCost = getActionCardCost(
+                gameState,
+                viewerId,
+                req.card,
+                payload.targetIds,
+                payload.chosenCost
+              );
+              const executePlay = () =>
+                dispatch({
+                  type: 'PLAY_ACTION_CARD',
+                  playerId: viewerId,
+                  cardId: req.card.id,
+                  targetIds: payload.targetIds,
+                  chosenCost: payload.chosenCost,
+                  branchIndex: payload.branchIndex,
+                  slotIndex: chosenSlot,
+                  setInstanceId: req.setInstanceId,
+                });
+              if (boardTargetIds.length > 0) {
+                confirmTargetedAction(boardTargetIds, executePlay, {
+                  cardId: req.card.id,
+                  slotIndex: resolvedSlot,
+                  setInstanceId: req.setInstanceId,
+                  energyCost: modalActionCost,
+                });
+              } else {
+                executePlay();
+              }
             }
           }}
         />
@@ -5131,13 +6914,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
               validIds: me.board.map((c) => c.instanceId),
               source: { kind: 'snap', cardId: '084' },
               onPick: (tid) => {
-                setTargeting(null);
-                dispatch({
-                  type: 'ACTIVATE_ABILITY',
-                  playerId: viewerId,
-                  instanceId: 'fallen:084',
-                  abilityId: '084_come_home_safe',
-                  targetIds: [tid],
+                confirmTargetedAction([tid], () => {
+                  dispatch({
+                    type: 'ACTIVATE_ABILITY',
+                    playerId: viewerId,
+                    instanceId: 'fallen:084',
+                    abilityId: '084_come_home_safe',
+                    targetIds: [tid],
+                  });
                 });
               },
             });
@@ -5161,7 +6945,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         state={gameState}
         viewerId={viewerId}
         opponentLeft={isOnlineMatch && peer.opponentLeft}
-        suppress={Boolean(victoryBanner)}
+        suppress={Boolean(victoryBanner) || victoryPending}
         playAgainLabel={
           isOnlineMatch
             ? peer.role === 'host'

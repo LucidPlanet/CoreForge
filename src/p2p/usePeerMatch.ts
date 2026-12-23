@@ -448,13 +448,19 @@ export function usePeerMatch(
     [applyAndRecordHostAction, finalizeHostReplayIfNeeded]
   );
 
-  // Notify peer if the browser tab/app is closed or refreshed mid-match
-  // (includes pagehide for iOS Safari / standalone PWAs where beforeunload may not fire)
+  // Notify peer only once the user actually leaves/unloads the page (pagehide).
+  // Do NOT send FORFEIT/PLAYER_LEFT on beforeunload (the user may cancel the confirmation
+  // dialog) or when event.persisted is true (page frozen into BFCache / suspended on mobile).
+  const isInActiveUnfinishedMatch =
+    status === 'in_match' && Boolean(matchState && !matchState.winnerId);
   useEffect(() => {
-    if (status !== 'in_match' || !matchState || matchState.winnerId) return;
-    const notifyLeave = () => {
+    if (!isInActiveUnfinishedMatch) return;
+    let leaveNotified = false;
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (event.persisted || leaveNotified) return;
       const conn = connRef.current;
       if (!conn || !conn.open) return;
+      leaveNotified = true;
       try {
         if (roleRef.current === 'host' && hostStateRef.current && !hostStateRef.current.winnerId) {
           const forfeited = applyAction(hostStateRef.current, {
@@ -472,18 +478,11 @@ export function usePeerMatch(
         // ignore during unload
       }
     };
-    const handlePageHide = (event: PageTransitionEvent) => {
-      if (!event.persisted) {
-        notifyLeave();
-      }
-    };
-    window.addEventListener('beforeunload', notifyLeave);
     window.addEventListener('pagehide', handlePageHide);
     return () => {
-      window.removeEventListener('beforeunload', notifyLeave);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [status, matchState]);
+  }, [isInActiveUnfinishedMatch]);
 
   // Update room timer preference before/during lobby (Host only)
   const setHostTurnTimer = useCallback(
