@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MotionConfig, motion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Check,
   CheckCheck,
   ChevronDown,
   ExternalLink,
   Layers,
+  Link2,
   Newspaper,
   Play,
   X,
@@ -60,6 +62,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [readNewsIds, setReadNewsIds] = useState<string[]>(() =>
     loadStoredNewsIds(NEWS_READ_STORAGE_KEY)
   );
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const [openDropdowns, setOpenDropdowns] = useState<Record<string, boolean>>({});
   const inspectedCard = inspectCardId ? getCardById(inspectCardId) ?? null : null;
   const selectedPost: NewsPost | null = selectedPostId
@@ -67,6 +71,93 @@ export const HomePage: React.FC<HomePageProps> = ({
     : null;
   const hasUnseenNews = NEWS_POSTS.some((p) => !seenNewsIds.includes(p.id));
   const hasUnreadNews = NEWS_POSTS.some((p) => !readNewsIds.includes(p.id));
+
+  const setNewsQueryParam = (postId: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (postId) {
+        url.searchParams.set('news', postId);
+      } else {
+        url.searchParams.delete('news');
+      }
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    } catch {
+      // Ignore history errors in restricted frames
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const paramId = new URLSearchParams(window.location.search).get('news')?.trim();
+      if (!paramId) return;
+      const target = NEWS_POSTS.find((p) => p.id === paramId);
+      if (!target) return;
+      setNewsOpen(true);
+      setSelectedPostId(target.id);
+      const allIds = NEWS_POSTS.map((p) => p.id);
+      setSeenNewsIds((prev) => {
+        const next = Array.from(new Set([...prev, ...allIds]));
+        saveStoredNewsIds(NEWS_SEEN_STORAGE_KEY, next);
+        return next;
+      });
+      setReadNewsIds((prev) => {
+        if (prev.includes(target.id)) return prev;
+        const next = [...prev, target.id];
+        saveStoredNewsIds(NEWS_READ_STORAGE_KEY, next);
+        return next;
+      });
+    } catch {
+      // Ignore URL parsing errors
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSharePost = async (postId: string) => {
+    const shareUrl = `https://playcore.here/?news=${encodeURIComponent(postId)}`;
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = shareUrl;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedPostId(postId);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedPostId(null);
+        copyTimerRef.current = null;
+      }, 2000);
+    }
+  };
 
   const markAllNewsSeen = () => {
     const allIds = NEWS_POSTS.map((p) => p.id);
@@ -112,6 +203,7 @@ export const HomePage: React.FC<HomePageProps> = ({
         setAboutOpen(false);
         setNewsOpen(false);
         setSelectedPostId(null);
+        setNewsQueryParam(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -121,6 +213,8 @@ export const HomePage: React.FC<HomePageProps> = ({
   const closeNewsModal = () => {
     setNewsOpen(false);
     setSelectedPostId(null);
+    setCopiedPostId(null);
+    setNewsQueryParam(null);
   };
 
   const renderNewsBanner = (post: NewsPost) => {
@@ -510,7 +604,11 @@ export const HomePage: React.FC<HomePageProps> = ({
                 {selectedPost ? (
                   <button
                     type="button"
-                    onClick={() => setSelectedPostId(null)}
+                    onClick={() => {
+                      setSelectedPostId(null);
+                      setCopiedPostId(null);
+                      setNewsQueryParam(null);
+                    }}
                     aria-label="Back to News"
                     className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-sky-200/80 transition-colors hover:bg-[#0f344a] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-400"
                   >
@@ -549,16 +647,39 @@ export const HomePage: React.FC<HomePageProps> = ({
             <div className="mt-4 overflow-y-auto pr-1">
               {selectedPost ? (
                 <article className="space-y-4">
-                  <div>
-                    <p className="font-mono text-xs font-medium text-sky-300/90">
-                      {selectedPost.date}
-                    </p>
-                    <h3 className="mt-1 text-xl font-bold text-white">
-                      {selectedPost.title}
-                    </h3>
-                    <p className="mt-0.5 text-xs font-medium text-sky-200/70">
-                      Author: {selectedPost.author}
-                    </p>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="font-mono text-xs font-medium text-sky-300/90">
+                        {selectedPost.date}
+                      </p>
+                      <h3 className="mt-1 text-xl font-bold text-white">
+                        {selectedPost.title}
+                      </h3>
+                      <p className="mt-0.5 text-xs font-medium text-sky-200/70">
+                        Author: {selectedPost.author}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleSharePost(selectedPost.id)}
+                      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                        copiedPostId === selectedPost.id
+                          ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                          : 'border-[#1f4b66] bg-[#061c2a] text-sky-200 hover:border-sky-400/70 hover:text-white'
+                      }`}
+                    >
+                      {copiedPostId === selectedPost.id ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          Link copied!
+                        </>
+                      ) : (
+                        <>
+                          <Link2 className="h-3.5 w-3.5" />
+                          Share link
+                        </>
+                      )}
+                    </button>
                   </div>
 
                   {renderNewsBanner(selectedPost)}
@@ -593,6 +714,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                         onClick={() => {
                           markPostAsRead(post.id);
                           setSelectedPostId(post.id);
+                          setNewsQueryParam(post.id);
                         }}
                         className="group block w-full overflow-hidden rounded-xl border border-[#14394f] bg-[#041520]/80 p-4 text-left transition-colors hover:border-sky-400/70 hover:bg-[#061c2a] focus-visible:outline-2 focus-visible:outline-sky-400"
                       >
