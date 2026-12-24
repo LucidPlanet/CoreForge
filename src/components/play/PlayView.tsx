@@ -1103,7 +1103,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }> = [];
 
       combatSteps.forEach((step) => {
-        const atkAnchor = `${step.attackerOwnerId}:board:${step.attackerSlotIndex}`;
+        const atkAnchor = `${step.attackerControllerId}:board:${step.attackerSlotIndex}`;
         const atkRect = measureAnchor(atkAnchor);
         if (!atkRect) return;
 
@@ -1166,7 +1166,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             instanceId: step.attackerInstanceId,
             cardId: step.attackerCardId,
             ownerId: step.attackerOwnerId,
-            rotated180: step.attackerOwnerId === opponentId,
+            rotated180: step.attackerControllerId === opponentId,
             startRect: atkRect,
             windupX: -ux * 14,
             windupY: -uy * 14,
@@ -1193,7 +1193,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         } else {
           const measuredBlockers = step.blockers
             .map((blk) => {
-              const blkAnchor = `${blk.ownerId}:board:${blk.slotIndex}`;
+              const blkAnchor = `${blk.controllerId}:board:${blk.slotIndex}`;
               const blkRect = measureAnchor(blkAnchor);
               return blkRect ? { blk, blkAnchor, blkRect } : null;
             })
@@ -1236,7 +1236,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             instanceId: step.attackerInstanceId,
             cardId: step.attackerCardId,
             ownerId: step.attackerOwnerId,
-            rotated180: step.attackerOwnerId === opponentId,
+            rotated180: step.attackerControllerId === opponentId,
             startRect: atkRect,
             windupX: -aux * 12,
             windupY: -auy * 12,
@@ -1281,7 +1281,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               instanceId: blk.instanceId,
               cardId: blk.cardId,
               ownerId: blk.ownerId,
-              rotated180: blk.ownerId === opponentId,
+              rotated180: blk.controllerId === opponentId,
               startRect: blkRect,
               windupX: -bux * 12,
               windupY: -buy * 12,
@@ -1309,30 +1309,37 @@ export const PlayView: React.FC<PlayViewProps> = ({
         }
 
         const actorInstanceIds = stepActors.map((a) => a.instanceId);
-        const actorMeta: Array<{ instanceId: string; ownerId: PlayerId; slotIndex: number }> = [
+        const actorMeta: Array<{
+          instanceId: string;
+          ownerId: PlayerId;
+          controllerId: PlayerId;
+          slotIndex: number;
+        }> = [
           {
             instanceId: step.attackerInstanceId,
             ownerId: step.attackerOwnerId,
+            controllerId: step.attackerControllerId,
             slotIndex: step.attackerSlotIndex,
           },
           ...step.blockers.map((blk) => ({
             instanceId: blk.instanceId,
             ownerId: blk.ownerId,
+            controllerId: blk.controllerId,
             slotIndex: blk.slotIndex,
           })),
         ];
         const stepPendingHoldKeys: string[] = [];
         if (stepStartMs > 0) {
-          actorMeta.forEach(({ instanceId, ownerId, slotIndex }) => {
-            const stillOnBoard = gameState.players[ownerId].board.some(
+          actorMeta.forEach(({ instanceId, ownerId, controllerId, slotIndex }) => {
+            const stillOnBoard = gameState.players[controllerId].board.some(
               (c) => c.instanceId === instanceId
             );
             if (!stillOnBoard) {
-              const prevChar = prev.players[ownerId].board.find(
+              const prevChar = prev.players[controllerId].board.find(
                 (c) => c.instanceId === instanceId
               );
               if (prevChar) {
-                const holdKey = `${ownerId}:${slotIndex}`;
+                const holdKey = `${controllerId}:${slotIndex}`;
                 pendingCombatCountsRef.current.set(
                   holdKey,
                   (pendingCombatCountsRef.current.get(holdKey) ?? 0) + 1
@@ -2722,11 +2729,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
         if (action.type === 'ACTIVATE_ABILITY') {
           if (cpuActionBusyRef.current) return;
           const srcChar = oppState.board.find((c) => c.instanceId === action.instanceId);
-          const nextPreview = srcChar && !srcChar.tapped ? applyAction(curr, action) : null;
+          const abilityEff = srcChar
+            ? getActiveEffects(curr, srcChar).find((e) => e.id === action.abilityId)
+            : undefined;
+          const nextPreview =
+            srcChar && !srcChar.tapped && abilityEff?.trigger !== 'TAP'
+              ? applyAction(curr, action)
+              : null;
           const nextSrc = nextPreview?.players.player2.board.find(
             (c) => c.instanceId === action.instanceId
           );
-          const shouldTapFirst = Boolean(srcChar && !srcChar.tapped && nextSrc?.tapped);
+          const shouldTapFirst = Boolean(
+            srcChar &&
+              !srcChar.tapped &&
+              (abilityEff?.trigger === 'TAP' || nextSrc?.tapped)
+          );
           const boardTargets = (action.targetIds ?? []).filter(isBoardTarget);
           if (shouldTapFirst || boardTargets.length > 0) {
             cpuActionBusyRef.current = true;

@@ -132,6 +132,7 @@ export interface DetectedCombatBlocker {
   instanceId: string;
   cardId: CardId;
   ownerId: PlayerId;
+  controllerId: PlayerId;
   slotIndex: number;
   defeated: boolean;
 }
@@ -140,6 +141,7 @@ export interface DetectedCombatStep {
   attackerInstanceId: string;
   attackerCardId: CardId;
   attackerOwnerId: PlayerId;
+  attackerControllerId: PlayerId;
   attackerSlotIndex: number;
   attackerDefeated: boolean;
   defenderId: PlayerId;
@@ -247,6 +249,7 @@ export function detectCombatSequences(
         instanceId: blk.instanceId,
         cardId: blk.cardId,
         ownerId: blk.ownerId,
+        controllerId: defenderId,
         slotIndex: defSlotIdx,
         defeated,
       });
@@ -273,6 +276,7 @@ export function detectCombatSequences(
       attackerInstanceId: attacker.instanceId,
       attackerCardId: attacker.cardId,
       attackerOwnerId: attacker.ownerId,
+      attackerControllerId: activeId,
       attackerSlotIndex: atkSlotIdx,
       attackerDefeated,
       defenderId,

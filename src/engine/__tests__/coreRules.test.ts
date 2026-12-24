@@ -22,6 +22,7 @@ import {
   applyDamageToCharacter,
   createBoardCharacterFromCard,
   getEffectiveDefense,
+  canActivateCharacterAbility,
   getEffectivePower,
   getRemainingDefense,
   performFormify,
@@ -4394,6 +4395,110 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(steps.length).toBeGreaterThanOrEqual(1);
     expect(steps.length).toBeLessThan(3);
     expect(steps[steps.length - 1].isDirect).toBe(true);
+  });
+
+  it('tracks current controllerId separately from ownerId when stolen characters attack or block', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 4412 });
+    const stolenAtk = createBoardCharacterFromCard(base, '014', 'player2', 'player1', {
+      slotIndex: 1,
+      tapped: true,
+    });
+    const stolenBlk = createBoardCharacterFromCard(
+      stolenAtk.state,
+      '015',
+      'player1',
+      'player2',
+      { slotIndex: 2 }
+    );
+    const prev: GameState = {
+      ...stolenBlk.state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DAMAGE',
+      pendingAttack: [
+        {
+          attackerInstanceId: stolenAtk.character.instanceId,
+          blockerInstanceIds: [stolenBlk.character.instanceId],
+          wasBlocked: true,
+        },
+      ],
+      players: {
+        ...stolenBlk.state.players,
+        player1: { ...stolenBlk.state.players.player1, board: [stolenAtk.character] },
+        player2: { ...stolenBlk.state.players.player2, board: [stolenBlk.character] },
+      },
+    };
+    const next: GameState = {
+      ...prev,
+      phase: 'MAIN',
+      pendingAttack: [],
+    };
+
+    const steps = detectCombatSequences(prev, next);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].attackerOwnerId).toBe('player2');
+    expect(steps[0].attackerControllerId).toBe('player1');
+    expect(steps[0].blockers[0].ownerId).toBe('player1');
+    expect(steps[0].blockers[0].controllerId).toBe('player2');
+  });
+
+  it('allows Mahito (043) copying Dante (081) to activate Style Switch and untap', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 4413 });
+    const mahito = createBoardCharacterFromCard(base, '043', 'player1', 'player1', {
+      slotIndex: 0,
+    });
+    const state: GameState = {
+      ...mahito.state,
+      activePlayerId: 'player1',
+      phase: 'MAIN',
+      players: {
+        ...mahito.state.players,
+        player1: {
+          ...mahito.state.players.player1,
+          board: [mahito.character],
+          discardPile: ['081'],
+        },
+      },
+    };
+
+    const copied = applyAction(state, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: mahito.character.instanceId,
+      abilityId: '043_soul_manipulation',
+      targetIds: ['081'],
+    });
+    const copiedMahito = copied.players.player1.board[0];
+    expect(copiedMahito.copiedFromCardId).toBe('081');
+
+    const readyMahitoState: GameState = {
+      ...copied,
+      players: {
+        ...copied.players,
+        player1: {
+          ...copied.players.player1,
+          board: [{ ...copiedMahito, tapped: false }],
+        },
+      },
+    };
+    expect(
+      canActivateCharacterAbility(
+        readyMahitoState,
+        'player1',
+        copiedMahito.instanceId,
+        '081_style_switch'
+      )
+    ).toBe(true);
+
+    const afterStyle = applyAction(readyMahitoState, {
+      type: 'ACTIVATE_ABILITY',
+      playerId: 'player1',
+      instanceId: copiedMahito.instanceId,
+      abilityId: '081_style_switch',
+      branchIndex: 2,
+    });
+    expect(afterStyle.players.player1.board[0].tapped).toBe(false);
+    expect(afterStyle.players.player1.board[0].unblockableUntilNextTurnOwnerId).toBe('player1');
   });
 
   it('defaults and sanitizes sfxVolume and musicVolume preferences and maps all SFX assets', () => {

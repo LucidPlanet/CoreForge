@@ -1362,6 +1362,21 @@ export const CardPlayOptionModal: React.FC<{
     }
   }, [formPairs]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onCancel]);
+
+  const isStyleSwitchModal =
+    request.card.id === '081' ||
+    (request.kind === 'MULTI_CHOICE' && request.abilityId === '081_style_switch');
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/80 p-4 backdrop-blur-sm"
@@ -1374,13 +1389,14 @@ export const CardPlayOptionModal: React.FC<{
         <div className="flex items-center justify-between border-b border-[#14394f] pb-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-              {request.card.id === '081' ? 'Style Switch' : 'Configure Card'}
+              {isStyleSwitchModal ? 'Style Switch' : 'Configure Card'}
             </p>
             <h3 className="text-lg font-bold text-white">{request.card.name}</h3>
           </div>
           <button
             type="button"
             onClick={onCancel}
+            aria-label="Close"
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-sky-200 hover:bg-[#0f344a]"
           >
             <X className="h-4 w-4" />
@@ -1539,7 +1555,7 @@ export const CardPlayOptionModal: React.FC<{
                 </>
               )}
 
-              {request.card.id === '081' && (
+              {isStyleSwitchModal && (
                 <>
                   <button
                     type="button"
