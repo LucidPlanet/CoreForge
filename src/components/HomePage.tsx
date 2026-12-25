@@ -922,8 +922,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   </button>
                   {openDropdowns['disclaimer-1'] && (
                     <div className="border-t border-[#14394f] px-4 py-3 text-xs leading-relaxed text-sky-100/85">
-                      Google AI Studio was used to create the website&apos;s code using Gemini 4 Hydrogen &amp; Neon.{' '}
-                      <strong className="font-bold text-white">No</strong> generative AI was used for the card game itself or it&apos;s assets. All data is stored and backed up locally, and online play is p2p through WebRTC, avoiding connecting to a cloud server. No personal data is collected or shared.
+                      Google AI Studio was used to help create the game engine and website&apos;s code using Gemini 4 Hydrogen, Gemini 4 Neon, and Gemini Helium. Zero generative AI was used for the card game itself, it&apos;s assets, as well as any art, music, or sound effects on the website. All data is stored and backed up locally, and online play is p2p through WebRTC, avoiding connecting to a cloud server. No personal data is collected or shared.
                     </div>
                   )}
                 </div>

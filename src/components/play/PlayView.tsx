@@ -14,6 +14,7 @@ import {
   ScrollText,
   Shield,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Swords,
   Timer,
@@ -80,6 +81,7 @@ import {
   PileInspectorModal,
   VictoryDefeatModal,
 } from '@/src/components/play/PlayModals';
+import { QuickPreferencesDrawer } from '@/src/components/play/QuickPreferencesDrawer';
 import {
   getCardById,
   getCardCostDisplay,
@@ -282,6 +284,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [cardModalRequest, setCardModalRequest] = useState<CardPlayModalRequest | null>(null);
   const [pileModal, setPileModal] = useState<{ title: string; ownerId: PlayerId } | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [quickPrefsOpen, setQuickPrefsOpen] = useState(false);
   const [guestRematchSent, setGuestRematchSent] = useState(false);
   const [eventFlash, setEventFlash] = useState<{ id: number; summary: string } | null>(null);
   const [tutorRevealBanner, setTutorRevealBanner] = useState<{
@@ -630,6 +633,36 @@ export const PlayView: React.FC<PlayViewProps> = ({
     };
   }, [moreMenuOpen]);
 
+  // Close Quick Preferences drawer with Escape when no higher-priority modal is open
+  useEffect(() => {
+    if (!quickPrefsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (
+        cardModalRequest ||
+        pileModal ||
+        zoomedCardState ||
+        peekCardState ||
+        confirmExitMatchOpen ||
+        moreMenuOpen
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setQuickPrefsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    quickPrefsOpen,
+    cardModalRequest,
+    pileModal,
+    zoomedCardState,
+    peekCardState,
+    confirmExitMatchOpen,
+    moreMenuOpen,
+  ]);
+
   useEffect(() => {
     if (!isMatchActive) return;
 
@@ -711,6 +744,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setCardModalRequest(null);
       setPileModal(null);
       setLogOpen(false);
+      setQuickPrefsOpen(false);
       setGuestRematchSent(false);
       setEventFlash(null);
       setTutorRevealBanner(null);
@@ -4973,6 +5007,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               type="button"
               onClick={() => {
                 setMoreMenuOpen(false);
+                setQuickPrefsOpen(false);
                 setLogOpen((v) => !v);
               }}
               aria-label={`Battle Log (${gameState.log.length} entries)`}
@@ -4994,6 +5029,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 type="button"
                 onClick={() => {
                   setLogOpen(false);
+                  setQuickPrefsOpen(false);
                   setMoreMenuOpen((v) => !v);
                 }}
                 aria-label="More match controls"
@@ -5087,6 +5123,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     >
                       {isMusicMutedState ? 'MUTED' : 'ON'}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setLogOpen(false);
+                      setQuickPrefsOpen((v) => !v);
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 text-left text-xs font-medium text-sky-100 hover:bg-[#0a293d]"
+                  >
+                    <SlidersHorizontal className="h-4 w-4 text-sky-300" />
+                    Quick Preferences
                   </button>
 
                   <button
@@ -5280,6 +5329,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                setLogOpen(false);
+                setQuickPrefsOpen((v) => !v);
+              }}
+              className={`inline-flex h-[28px] w-[28px] shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                quickPrefsOpen
+                  ? 'border-sky-400 bg-sky-500/20 text-sky-100'
+                  : 'border-[#1f4b66] bg-[#041520]/80 text-sky-200/85 hover:bg-[#0c2d42] hover:text-white'
+              }`}
+              aria-label="Quick Preferences"
+              title="Quick Preferences"
+              aria-pressed={quickPrefsOpen}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
               onClick={onToggleAutoZoom}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 autoZoomOnHover
@@ -5294,7 +5361,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setLogOpen((v) => !v)}
+              onClick={() => {
+                setQuickPrefsOpen(false);
+                setLogOpen((v) => !v);
+              }}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 logOpen
                   ? 'border-sky-400 bg-sky-500/20 text-sky-200'
@@ -5351,6 +5421,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Floating Quick Preferences Drawer */}
+      <AnimatePresence>
+        {quickPrefsOpen && (
+          <QuickPreferencesDrawer
+            preferences={preferences}
+            onUpdatePreferences={onUpdatePreferences}
+            onClose={() => setQuickPrefsOpen(false)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Responsive Split: Vertical on Portrait/Desktop, Side-by-Side (Board Left, Hand Right) on Compact Landscape */}
       <motion.div
