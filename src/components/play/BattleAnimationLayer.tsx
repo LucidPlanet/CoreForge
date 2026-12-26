@@ -1032,6 +1032,7 @@ interface BattleAnimationLayerProps {
   coreZaps?: ActiveCoreZap[];
   speed: CardMoveAnimationSpeed;
   cosmeticsByPlayer?: Record<PlayerId, CardCosmeticsSnapshot>;
+  performanceOptimization?: boolean;
 }
 
 const FORMIFY_RAY_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
@@ -1185,7 +1186,10 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
   coreZaps = [],
   speed,
   cosmeticsByPlayer,
+  performanceOptimization = false,
 }) => {
+  const isCompact = Boolean(performanceOptimization);
+
   if (
     speed === 'off' &&
     flights.length === 0 &&
@@ -2071,62 +2075,79 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
           });
 
           // Chain lightning arcs between consecutive zones across the defeated player's side
+          const bridgeStep = isCompact && sortedZones.length > 6 ? 2 : 1;
           const bridgeArcs: Array<{ id: string; pointsA: string; pointsB: string; delay: number }> = [];
-          for (let i = 0; i < sortedZones.length - 1; i += 1) {
+          for (let i = 0; i < sortedZones.length - bridgeStep; i += bridgeStep) {
             const za = sortedZones[i];
-            const zb = sortedZones[i + 1];
+            const zb = sortedZones[i + bridgeStep];
             const ax = za.left + za.width / 2;
             const ay = za.top + za.height / 2;
             const bx = zb.left + zb.width / 2;
             const by = zb.top + zb.height / 2;
+            const segs = isCompact ? 4 : 6;
             bridgeArcs.push({
               id: `bridge_${i}`,
-              pointsA: buildLightningPoints(ax, ay, bx, by, 6, 16, i * 3 + 1),
-              pointsB: buildLightningPoints(ax, ay, bx, by, 7, 22, i * 3 + 9),
+              pointsA: buildLightningPoints(ax, ay, bx, by, segs, 16, i * 3 + 1),
+              pointsB: isCompact ? '' : buildLightningPoints(ax, ay, bx, by, 7, 22, i * 3 + 9),
               delay: (i % 4) * 0.045,
             });
           }
 
           // Cross-side surge bolts converging onto the center of the defeated half
-          const surgeBolts: Array<{ id: string; points: string; thick: number }> = sortedZones
-            .filter((_, i) => i % 2 === 0 || sortedZones.length <= 6)
-            .map((z, idx) => ({
+          const surgeCandidates = isCompact
+            ? sortedZones.filter((_, i) => i % Math.max(1, Math.ceil(sortedZones.length / 4)) === 0)
+            : sortedZones.filter((_, i) => i % 2 === 0 || sortedZones.length <= 6);
+          const surgeBolts: Array<{ id: string; points: string; thick: number }> = surgeCandidates.map(
+            (z, idx) => ({
               id: `surge_${idx}`,
               points: buildLightningPoints(
                 z.left + z.width / 2,
                 z.top + z.height / 2,
                 sideCx,
                 sideCy,
-                6,
+                isCompact ? 4 : 6,
                 18,
                 idx * 5 + 11
               ),
               thick: idx % 2 === 0 ? 3.5 : 2.5,
-            }));
+            })
+          );
+
+          const sparkRays = isCompact
+            ? ZAP_SPARK_RAYS.filter((_, idx) => idx % 2 === 0)
+            : ZAP_SPARK_RAYS;
+
+          const vignetteW = zap.sideRect.width + 72;
+          const vignetteH = zap.sideRect.height + 48;
+          const flashW = zap.sideRect.width + 160;
+          const flashH = zap.sideRect.height + 140;
+          const horizonW = zap.sideRect.width + 96;
 
           return (
-            <div key={zap.id} className="pointer-events-none absolute inset-0 z-40">
-              {/* Atmospheric dark-electric vignette across the defeated half */}
-              <motion.div
-                style={{
-                  left: Math.max(0, zap.sideRect.left - 36),
-                  top: Math.max(0, zap.sideRect.top - 24),
-                  width: zap.sideRect.width + 72,
-                  height: zap.sideRect.height + 48,
-                  background:
-                    'radial-gradient(ellipse at center, rgba(14,165,233,0.34) 0%, rgba(2,132,199,0.22) 48%, transparent 82%)',
-                }}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: [0, 0.72, 0.38, 0.92, 1, 0] }}
-                exit={{ opacity: 0 }}
-                transition={{
-                  type: 'tween',
-                  duration: durSec,
-                  times: [0, 0.16, 0.34, 0.56, 0.68, 1],
-                  ease: 'easeOut',
-                }}
-                className="absolute rounded-3xl"
-              />
+            <div key={zap.id} className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
+              {/* Atmospheric dark-electric vignette centered on the defeated half */}
+              <div
+                style={{ left: sideCx, top: sideCy, width: vignetteW, height: vignetteH }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              >
+                <motion.div
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at center, rgba(14,165,233,0.34) 0%, rgba(2,132,199,0.22) 48%, transparent 82%)',
+                    willChange: 'opacity',
+                  }}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: [0, 0.72, 0.38, 0.92, 1, 0] }}
+                  exit={{ opacity: 0 }}
+                  transition={{
+                    type: 'tween',
+                    duration: durSec,
+                    times: [0, 0.16, 0.34, 0.56, 0.68, 1],
+                    ease: 'easeOut',
+                  }}
+                  className="h-full w-full rounded-3xl"
+                />
+              </div>
 
               {/* Every zone on the defeated player's side electrifies with flickering cyan/white glow */}
               {sortedZones.map((rect, zIdx) => {
@@ -2139,19 +2160,27 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                       top: rect.top - 3,
                       width: rect.width + 6,
                       height: rect.height + 6,
-                      boxShadow:
-                        '0 0 22px rgba(56,189,248,0.95), 0 0 8px rgba(224,242,254,0.9), inset 0 0 18px rgba(56,189,248,0.6)',
+                      boxShadow: isCompact
+                        ? '0 0 12px rgba(56,189,248,0.85)'
+                        : '0 0 22px rgba(56,189,248,0.95), 0 0 8px rgba(224,242,254,0.9), inset 0 0 18px rgba(56,189,248,0.6)',
+                      willChange: isCompact ? 'opacity' : 'transform, opacity',
                     }}
-                    initial={{ opacity: 0, scale: 0.98 }}
-                    animate={{
-                      opacity: [0, 1, 0.45, 1, 0.55, 1, 1, 0],
-                      scale: [0.98, 1.03, 1, 1.03, 1, 1.06, 1.09, 1],
-                    }}
+                    initial={isCompact ? { opacity: 0 } : { opacity: 0, scale: 0.98 }}
+                    animate={
+                      isCompact
+                        ? { opacity: [0, 1, 0.35, 1, 0.5, 1, 0] }
+                        : {
+                            opacity: [0, 1, 0.45, 1, 0.55, 1, 1, 0],
+                            scale: [0.98, 1.03, 1, 1.03, 1, 1.06, 1.09, 1],
+                          }
+                    }
                     transition={{
                       type: 'tween',
                       duration: durSec * 0.92,
                       delay: stagger,
-                      times: [0, 0.12, 0.24, 0.38, 0.5, 0.64, 0.74, 1],
+                      times: isCompact
+                        ? [0, 0.12, 0.28, 0.46, 0.6, 0.74, 1]
+                        : [0, 0.12, 0.24, 0.38, 0.5, 0.64, 0.74, 1],
                       ease: 'easeOut',
                     }}
                     className="absolute rounded-xl border-2 border-cyan-200 bg-sky-300/20"
@@ -2159,88 +2188,102 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                 );
               })}
 
-              {/* SVG Lightning Arcs: crackling zone outlines, zone-to-zone chains, and center convergence bolts */}
+              {/* SVG Lightning Arcs: lightweight layered glow strokes when Performance Optimization is on, SVG drop-shadow filter when off */}
               <svg
                 className="absolute inset-0 h-full w-full overflow-visible"
-                style={{ filter: 'drop-shadow(0 0 7px rgba(56,189,248,0.95)) drop-shadow(0 0 14px rgba(125,211,252,0.8))' }}
+                style={
+                  isCompact
+                    ? undefined
+                    : {
+                        filter:
+                          'drop-shadow(0 0 7px rgba(56,189,248,0.95)) drop-shadow(0 0 14px rgba(125,211,252,0.8))',
+                      }
+                }
               >
-                {/* Crackling border arcs around every zone */}
-                {sortedZones.map((rect, zIdx) => {
-                  const edges = buildZoneBorderArcPoints(rect, zIdx * 7 + 3);
-                  return edges.map((pts, eIdx) => (
-                    <motion.polyline
-                      key={`edge_${zIdx}_${eIdx}`}
-                      points={pts}
-                      fill="none"
-                      stroke={eIdx % 2 === 0 ? '#e0f2fe' : '#38bdf8'}
-                      strokeWidth={eIdx % 2 === 0 ? 2.2 : 1.7}
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                      initial={{ opacity: 0 }}
-                      animate={{
-                        opacity:
-                          (zIdx + eIdx) % 2 === 0
-                            ? [0, 1, 0.15, 0.95, 0.25, 1, 0]
-                            : [0, 0.2, 1, 0.3, 1, 0.95, 0],
-                      }}
-                      transition={{
-                        type: 'tween',
-                        duration: durSec * 0.88,
-                        delay: (zIdx % 4) * 0.02,
-                        times: [0, 0.14, 0.28, 0.44, 0.58, 0.7, 1],
-                      }}
-                    />
-                  ));
-                })}
+                {/* Crackling border arcs around every zone (desktop only to keep mobile silky smooth) */}
+                {!isCompact &&
+                  sortedZones.map((rect, zIdx) => {
+                    const edges = buildZoneBorderArcPoints(rect, zIdx * 7 + 3);
+                    return edges.map((pts, eIdx) => (
+                      <motion.polyline
+                        key={`edge_${zIdx}_${eIdx}`}
+                        points={pts}
+                        fill="none"
+                        stroke={eIdx % 2 === 0 ? '#e0f2fe' : '#38bdf8'}
+                        strokeWidth={eIdx % 2 === 0 ? 2.2 : 1.7}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                        initial={{ opacity: 0 }}
+                        animate={{
+                          opacity:
+                            (zIdx + eIdx) % 2 === 0
+                              ? [0, 1, 0.15, 0.95, 0.25, 1, 0]
+                              : [0, 0.2, 1, 0.3, 1, 0.95, 0],
+                        }}
+                        transition={{
+                          type: 'tween',
+                          duration: durSec * 0.88,
+                          delay: (zIdx % 4) * 0.02,
+                          times: [0, 0.14, 0.28, 0.44, 0.58, 0.7, 1],
+                        }}
+                      />
+                    ));
+                  })}
 
                 {/* Zone-to-zone bridge arcs */}
                 {bridgeArcs.map((arc) => (
-                  <g key={arc.id}>
-                    <motion.polyline
+                  <motion.g
+                    key={arc.id}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: [0, 1, 0.1, 0.95, 0.2, 1, 0] }}
+                    transition={{
+                      type: 'tween',
+                      duration: durSec * 0.82,
+                      delay: arc.delay,
+                      times: [0, 0.15, 0.32, 0.5, 0.64, 0.78, 1],
+                    }}
+                  >
+                    <polyline
+                      points={arc.pointsA}
+                      fill="none"
+                      stroke="rgba(56,189,248,0.4)"
+                      strokeWidth={isCompact ? 6 : 8}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                    <polyline
                       points={arc.pointsA}
                       fill="none"
                       stroke="#38bdf8"
-                      strokeWidth={3}
+                      strokeWidth={isCompact ? 2.6 : 3}
                       strokeLinejoin="round"
                       strokeLinecap="round"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: [0, 1, 0.1, 0.95, 0.2, 1, 0] }}
-                      transition={{
-                        type: 'tween',
-                        duration: durSec * 0.82,
-                        delay: arc.delay,
-                        times: [0, 0.15, 0.32, 0.5, 0.64, 0.78, 1],
-                      }}
                     />
-                    <motion.polyline
-                      points={arc.pointsB}
+                    <polyline
+                      points={arc.pointsA}
                       fill="none"
                       stroke="#f0f9ff"
-                      strokeWidth={1.6}
+                      strokeWidth={1.2}
                       strokeLinejoin="round"
                       strokeLinecap="round"
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: [0, 0.15, 1, 0.1, 1, 0] }}
-                      transition={{
-                        type: 'tween',
-                        duration: durSec * 0.78,
-                        delay: arc.delay + 0.04,
-                        times: [0, 0.22, 0.45, 0.62, 0.78, 1],
-                      }}
                     />
-                  </g>
+                    {arc.pointsB && (
+                      <polyline
+                        points={arc.pointsB}
+                        fill="none"
+                        stroke="#f0f9ff"
+                        strokeWidth={1.6}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </motion.g>
                 ))}
 
                 {/* High-voltage surge bolts firing into the zap climax */}
                 {surgeBolts.map((bolt) => (
-                  <motion.polyline
+                  <motion.g
                     key={bolt.id}
-                    points={bolt.points}
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeWidth={bolt.thick}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
                     initial={{ opacity: 0 }}
                     animate={{ opacity: [0, 0, 1, 1, 0] }}
                     transition={{
@@ -2250,61 +2293,82 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                       times: [0, 0.18, 0.36, 0.64, 1],
                       ease: 'easeOut',
                     }}
-                  />
+                  >
+                    <polyline
+                      points={bolt.points}
+                      fill="none"
+                      stroke="rgba(56,189,248,0.45)"
+                      strokeWidth={bolt.thick + 4.5}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                    <polyline
+                      points={bolt.points}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth={bolt.thick}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                    />
+                  </motion.g>
                 ))}
               </svg>
 
-              {/* Huge White-Cyan Zap Flash Covering the Defeated Side */}
-              <motion.div
-                style={{
-                  left: Math.max(0, zap.sideRect.left - 80),
-                  top: Math.max(0, zap.sideRect.top - 70),
-                  width: zap.sideRect.width + 160,
-                  height: zap.sideRect.height + 140,
-                  background:
-                    'radial-gradient(ellipse at center, rgba(255,255,255,0.98) 0%, rgba(224,242,254,0.94) 24%, rgba(56,189,248,0.68) 54%, rgba(14,165,233,0.18) 78%, transparent 100%)',
-                }}
-                initial={{ opacity: 0, scale: 0.72 }}
-                animate={{ opacity: [0, 0, 1, 0.82, 0], scale: [0.72, 0.85, 1.08, 1.18, 1.24] }}
-                transition={{
-                  type: 'tween',
-                  duration: durSec * 0.48,
-                  delay: durSec * 0.52,
-                  times: [0, 0.1, 0.28, 0.52, 1],
-                  ease: [0.16, 1, 0.3, 1],
-                }}
-                className="absolute rounded-full"
-              />
+              {/* Huge White-Cyan Zap Flash Centered on the Defeated Side */}
+              <div
+                style={{ left: sideCx, top: sideCy, width: flashW, height: flashH }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              >
+                <motion.div
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at center, rgba(255,255,255,0.98) 0%, rgba(224,242,254,0.94) 24%, rgba(56,189,248,0.68) 54%, rgba(14,165,233,0.18) 78%, transparent 100%)',
+                    willChange: 'transform, opacity',
+                  }}
+                  initial={{ opacity: 0, scale: 0.72 }}
+                  animate={{ opacity: [0, 0, 1, 0.82, 0], scale: [0.72, 0.85, 1.08, 1.18, 1.24] }}
+                  transition={{
+                    type: 'tween',
+                    duration: durSec * 0.48,
+                    delay: durSec * 0.52,
+                    times: [0, 0.1, 0.28, 0.52, 1],
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  className="h-full w-full rounded-full"
+                />
+              </div>
 
-              {/* Crisp Horizontal Zap Horizon Bar Across the Defeated Side */}
-              <motion.div
-                style={{
-                  top: sideCy - 22,
-                  left: Math.max(0, zap.sideRect.left - 48),
-                  width: zap.sideRect.width + 96,
-                  height: 44,
-                  background:
-                    'linear-gradient(90deg, transparent 0%, rgba(56,189,248,0.85) 20%, rgba(255,255,255,1) 50%, rgba(56,189,248,0.85) 80%, transparent 100%)',
-                  boxShadow: '0 0 42px rgba(56,189,248,0.95)',
-                }}
-                initial={{ opacity: 0, scaleY: 0.1, scaleX: 0.6 }}
-                animate={{ opacity: [0, 1, 0.7, 0], scaleY: [0.1, 1.4, 0.45, 0.08], scaleX: [0.6, 1.08, 1.14, 1.2] }}
-                transition={{
-                  type: 'tween',
-                  duration: durSec * 0.36,
-                  delay: durSec * 0.56,
-                  times: [0, 0.22, 0.55, 1],
-                  ease: 'easeOut',
-                }}
-                className="absolute rounded-full"
-              />
+              {/* Crisp Horizontal Zap Horizon Bar Centered on the Defeated Side */}
+              <div
+                style={{ left: sideCx, top: sideCy, width: horizonW, height: 44 }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+              >
+                <motion.div
+                  style={{
+                    background:
+                      'linear-gradient(90deg, transparent 0%, rgba(56,189,248,0.85) 20%, rgba(255,255,255,1) 50%, rgba(56,189,248,0.85) 80%, transparent 100%)',
+                    boxShadow: isCompact ? '0 0 18px rgba(56,189,248,0.85)' : '0 0 42px rgba(56,189,248,0.95)',
+                    willChange: 'transform, opacity',
+                  }}
+                  initial={{ opacity: 0, scaleY: 0.1, scaleX: 0.6 }}
+                  animate={{ opacity: [0, 1, 0.7, 0], scaleY: [0.1, 1.4, 0.45, 0.08], scaleX: [0.6, 1.08, 1.14, 1.2] }}
+                  transition={{
+                    type: 'tween',
+                    duration: durSec * 0.36,
+                    delay: durSec * 0.56,
+                    times: [0, 0.22, 0.55, 1],
+                    ease: 'easeOut',
+                  }}
+                  className="h-full w-full rounded-full"
+                />
+              </div>
 
               {/* Outward Electric Sparks Bursting on the Zap Flash */}
               <div
                 style={{ left: sideCx, top: sideCy }}
                 className="absolute -translate-x-1/2 -translate-y-1/2"
               >
-                {ZAP_SPARK_RAYS.map((sp) => {
+                {sparkRays.map((sp) => {
                   const rad = (sp.angle * Math.PI) / 180;
                   return (
                     <motion.span
@@ -2313,7 +2377,8 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
                         width: sp.w,
                         height: sp.h,
                         background: 'linear-gradient(90deg, #38bdf8, #ffffff)',
-                        boxShadow: '0 0 12px rgba(125,211,252,0.95)',
+                        boxShadow: isCompact ? undefined : '0 0 12px rgba(125,211,252,0.95)',
+                        willChange: 'transform, opacity',
                       }}
                       initial={{ x: 0, y: 0, rotate: sp.angle, scaleX: 0.5, opacity: 0 }}
                       animate={{
@@ -2338,6 +2403,7 @@ export const BattleAnimationLayer: React.FC<BattleAnimationLayerProps> = ({
 
               {/* Subtle Full-Board White Flash Peak */}
               <motion.div
+                style={{ willChange: 'opacity' }}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: [0, 0.58, 0] }}
                 transition={{
@@ -2376,9 +2442,12 @@ const VICTORY_SPARKS = [
 export const VictoryDefeatBannerOverlay: React.FC<{
   outcome: 'victory' | 'defeat';
   subtitle: string;
+  performanceOptimization?: boolean;
   onSkip: () => void;
-}> = ({ outcome, subtitle, onSkip }) => {
+}> = ({ outcome, subtitle, performanceOptimization = false, onSkip }) => {
   const isVictory = outcome === 'victory';
+  const perfOpt = Boolean(performanceOptimization);
+  const sparks = perfOpt ? VICTORY_SPARKS.filter((_, i) => i % 2 === 0) : VICTORY_SPARKS;
 
   return (
     <motion.div
@@ -2387,30 +2456,48 @@ export const VictoryDefeatBannerOverlay: React.FC<{
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.24 }}
-      className="fixed inset-0 z-45 flex cursor-pointer items-center justify-center overflow-hidden bg-[#020c14]/70 backdrop-blur-[3px]"
+      transition={{ duration: perfOpt ? 0.22 : 0.24 }}
+      className={`fixed inset-0 z-45 flex cursor-pointer items-center justify-center overflow-hidden ${
+        perfOpt ? 'bg-[#020c14]/84' : 'bg-[#020c14]/70 backdrop-blur-[3px]'
+      }`}
       aria-live="assertive"
       title="Click to continue"
     >
       {/* Radial Backdrop Glow */}
-      <motion.div
-        initial={{ scale: 0.6, opacity: 0 }}
-        animate={{ scale: 1.25, opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ type: 'tween', duration: 0.75, ease: 'easeOut' }}
-        className={`pointer-events-none absolute h-[480px] w-[480px] rounded-full blur-3xl ${
-          isVictory
-            ? 'bg-gradient-to-tr from-sky-500/30 via-emerald-400/25 to-amber-300/30'
-            : 'bg-gradient-to-tr from-rose-700/35 via-rose-500/25 to-slate-900/20'
-        }`}
-      />
+      {perfOpt ? (
+        <motion.div
+          style={{
+            background: isVictory
+              ? 'radial-gradient(circle, rgba(56,189,248,0.34) 0%, rgba(52,211,153,0.18) 38%, rgba(251,191,36,0.14) 56%, transparent 74%)'
+              : 'radial-gradient(circle, rgba(225,29,72,0.38) 0%, rgba(244,63,94,0.2) 42%, transparent 74%)',
+            willChange: 'transform, opacity',
+          }}
+          initial={{ scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1.2, opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ type: 'tween', duration: 0.68, ease: 'easeOut' }}
+          className="pointer-events-none absolute h-[420px] w-[420px] sm:h-[620px] sm:w-[620px] rounded-full transform-gpu"
+        />
+      ) : (
+        <motion.div
+          initial={{ scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1.25, opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ type: 'tween', duration: 0.75, ease: 'easeOut' }}
+          className={`pointer-events-none absolute h-[480px] w-[480px] rounded-full blur-3xl ${
+            isVictory
+              ? 'bg-gradient-to-tr from-sky-500/30 via-emerald-400/25 to-amber-300/30'
+              : 'bg-gradient-to-tr from-rose-700/35 via-rose-500/25 to-slate-900/20'
+          }`}
+        />
+      )}
 
       {/* Celebratory Rising Sparks (Victory) / Falling Embers (Defeat) */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        {VICTORY_SPARKS.map((sp, i) => (
+        {sparks.map((sp, i) => (
           <motion.span
             key={i}
-            style={{ left: sp.left, top: isVictory ? '64%' : '32%' }}
+            style={{ left: sp.left, top: isVictory ? '64%' : '32%', willChange: 'transform, opacity' }}
             initial={{ y: 0, x: 0, opacity: 0, scale: 0.5 }}
             animate={{
               y: isVictory ? [0, -sp.height * 0.6, -sp.height] : [0, sp.height * 0.55, sp.height],
@@ -2420,16 +2507,22 @@ export const VictoryDefeatBannerOverlay: React.FC<{
             }}
             transition={{
               type: 'tween',
-              duration: 1.25,
+              duration: perfOpt ? 1.15 : 1.25,
               delay: sp.delay,
               ease: 'easeOut',
             }}
             className={`absolute h-2 w-2 rounded-full ${
               isVictory
                 ? i % 2 === 0
-                  ? 'bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.95)]'
-                  : 'bg-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.95)]'
-                : 'bg-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.9)]'
+                  ? perfOpt
+                    ? 'bg-amber-300'
+                    : 'bg-amber-300 shadow-[0_0_12px_rgba(251,191,36,0.95)]'
+                  : perfOpt
+                    ? 'bg-sky-300'
+                    : 'bg-sky-300 shadow-[0_0_12px_rgba(56,189,248,0.95)]'
+                : perfOpt
+                  ? 'bg-rose-400'
+                  : 'bg-rose-400 shadow-[0_0_12px_rgba(244,63,94,0.9)]'
             }`}
           />
         ))}
@@ -2438,33 +2531,51 @@ export const VictoryDefeatBannerOverlay: React.FC<{
       {/* Expanding Energy Horizon Bar + Content Wrapper (auto-sized so text/icon never clip) */}
       <div className="relative flex w-full items-center justify-center py-6 sm:py-8">
         <motion.div
+          style={{ willChange: 'transform, opacity' }}
           initial={{ scaleX: 0, opacity: 0 }}
           animate={{ scaleX: 1, opacity: 1 }}
           exit={{ scaleX: 1.12, opacity: 0 }}
-          transition={{ type: 'tween', duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-          className={`pointer-events-none absolute inset-0 border-y ${
+          transition={{ type: 'tween', duration: perfOpt ? 0.38 : 0.42, ease: [0.22, 1, 0.36, 1] }}
+          className={`pointer-events-none absolute inset-0 border-y transform-gpu ${
             isVictory
-              ? 'border-amber-300/55 bg-gradient-to-r from-transparent via-[#072940]/92 to-transparent shadow-[0_0_60px_rgba(56,189,248,0.35)]'
-              : 'border-rose-500/55 bg-gradient-to-r from-transparent via-[#280814]/92 to-transparent shadow-[0_0_60px_rgba(244,63,94,0.35)]'
+              ? perfOpt
+                ? 'border-amber-300/55 bg-gradient-to-r from-transparent via-[#072940]/92 to-transparent shadow-[0_0_24px_rgba(56,189,248,0.28)]'
+                : 'border-amber-300/55 bg-gradient-to-r from-transparent via-[#072940]/92 to-transparent shadow-[0_0_60px_rgba(56,189,248,0.35)]'
+              : perfOpt
+                ? 'border-rose-500/55 bg-gradient-to-r from-transparent via-[#280814]/92 to-transparent shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+                : 'border-rose-500/55 bg-gradient-to-r from-transparent via-[#280814]/92 to-transparent shadow-[0_0_60px_rgba(244,63,94,0.35)]'
           }`}
         />
 
-        {/* Main Crest + Firlest Title */}
+        {/* Main Crest + Title */}
         <motion.div
-          initial={{ scale: 0.62, opacity: 0, y: isVictory ? 20 : -18 }}
+          style={{ willChange: 'transform, opacity' }}
+          initial={{ scale: perfOpt ? 0.72 : 0.62, opacity: 0, y: isVictory ? 18 : -16 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
-          exit={{ scale: 1.12, opacity: 0 }}
-          transition={{ type: 'spring', stiffness: 360, damping: 24 }}
-          className="relative z-10 flex max-w-full flex-col items-center px-6 text-center"
+          exit={{ scale: perfOpt ? 1.08 : 1.12, opacity: 0 }}
+          transition={
+            perfOpt
+              ? { type: 'tween', duration: 0.34, ease: [0.22, 1, 0.36, 1] }
+              : { type: 'spring', stiffness: 360, damping: 24 }
+          }
+          className="relative z-10 flex max-w-full flex-col items-center px-6 text-center transform-gpu"
         >
           <motion.div
-            initial={{ scale: 0.5, rotate: isVictory ? -18 : 14, opacity: 0 }}
+            initial={{ scale: perfOpt ? 0.55 : 0.5, rotate: isVictory ? -16 : 12, opacity: 0 }}
             animate={{ scale: 1, rotate: 0, opacity: 1 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 22, delay: 0.06 }}
-            className={`mb-2.5 flex h-12 w-12 shrink-0 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 ${
+            transition={
+              perfOpt
+                ? { type: 'tween', duration: 0.32, delay: 0.05, ease: [0.22, 1, 0.36, 1] }
+                : { type: 'spring', stiffness: 420, damping: 22, delay: 0.06 }
+            }
+            className={`mb-2.5 flex h-12 w-12 shrink-0 sm:h-16 sm:w-16 items-center justify-center rounded-full border-2 transform-gpu ${
               isVictory
-                ? 'border-amber-300/80 bg-gradient-to-b from-amber-400/25 to-sky-500/25 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.55)]'
-                : 'border-rose-400/75 bg-rose-500/20 text-rose-300 shadow-[0_0_28px_rgba(244,63,94,0.5)]'
+                ? perfOpt
+                  ? 'border-amber-300/80 bg-gradient-to-b from-amber-400/25 to-sky-500/25 text-amber-200'
+                  : 'border-amber-300/80 bg-gradient-to-b from-amber-400/25 to-sky-500/25 text-amber-200 shadow-[0_0_28px_rgba(251,191,36,0.55)]'
+                : perfOpt
+                  ? 'border-rose-400/75 bg-rose-500/20 text-rose-300'
+                  : 'border-rose-400/75 bg-rose-500/20 text-rose-300 shadow-[0_0_28px_rgba(244,63,94,0.5)]'
             }`}
           >
             {isVictory ? (
@@ -2477,8 +2588,12 @@ export const VictoryDefeatBannerOverlay: React.FC<{
           <span
             className={`font-logo text-4xl sm:text-6xl md:text-7xl leading-tight font-bold uppercase tracking-[0.14em] ${
               isVictory
-                ? 'bg-gradient-to-b from-amber-100 via-white to-sky-300 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(56,189,248,0.65)]'
-                : 'bg-gradient-to-b from-rose-200 via-rose-400 to-rose-700 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(244,63,94,0.65)]'
+                ? perfOpt
+                  ? 'bg-gradient-to-b from-amber-100 via-white to-sky-300 bg-clip-text text-transparent'
+                  : 'bg-gradient-to-b from-amber-100 via-white to-sky-300 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(56,189,248,0.65)]'
+                : perfOpt
+                  ? 'bg-gradient-to-b from-rose-200 via-rose-400 to-rose-700 bg-clip-text text-transparent'
+                  : 'bg-gradient-to-b from-rose-200 via-rose-400 to-rose-700 bg-clip-text text-transparent drop-shadow-[0_6px_26px_rgba(244,63,94,0.65)]'
             }`}
           >
             {isVictory ? 'Victory!' : 'Defeat'}
@@ -2487,8 +2602,8 @@ export const VictoryDefeatBannerOverlay: React.FC<{
           <motion.span
             initial={{ scaleX: 0 }}
             animate={{ scaleX: 1 }}
-            transition={{ type: 'tween', duration: 0.36, delay: 0.14 }}
-            className={`mt-2 h-0.5 w-48 sm:w-72 max-w-full rounded-full ${
+            transition={{ type: 'tween', duration: 0.34, delay: 0.12 }}
+            className={`mt-2 h-0.5 w-48 sm:w-72 max-w-full rounded-full transform-gpu ${
               isVictory
                 ? 'bg-gradient-to-r from-transparent via-amber-300 to-transparent'
                 : 'bg-gradient-to-r from-transparent via-rose-500 to-transparent'
@@ -2498,7 +2613,7 @@ export const VictoryDefeatBannerOverlay: React.FC<{
           <motion.p
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ type: 'tween', duration: 0.3, delay: 0.22 }}
+            transition={{ type: 'tween', duration: 0.28, delay: 0.18 }}
             className={`mt-2 max-w-xl break-words text-xs sm:text-sm font-semibold tracking-wide ${
               isVictory ? 'text-sky-100' : 'text-rose-200/90'
             }`}

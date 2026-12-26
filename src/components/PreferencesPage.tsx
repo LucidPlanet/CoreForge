@@ -438,6 +438,15 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               </div>
             </div>
 
+            <ToggleRow
+              label="Performance Optimization"
+              description="Simplifies end-of-match lightning, victory/defeat blurs, heavy shadows, and foil animations for smoother framerates. On by default for mobile devices."
+              checked={preferences.performanceOptimization}
+              onChange={(performanceOptimization) =>
+                onUpdatePreferences({ performanceOptimization })
+              }
+            />
+
             <div className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0">
                 <label htmlFor="pref-home-logo" className="text-sm font-semibold text-white">

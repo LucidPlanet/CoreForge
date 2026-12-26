@@ -136,6 +136,9 @@ export default function App() {
     persistPreferences(preferences);
     setSfxSettings(preferences.soundEffectsEnabled, preferences.sfxVolume);
     setMusicVolume(preferences.musicVolume);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.perfOpt = preferences.performanceOptimization ? 'true' : 'false';
+    }
   }, [preferences]);
 
   useEffect(() => {

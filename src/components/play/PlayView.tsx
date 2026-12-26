@@ -4914,6 +4914,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         coreZaps={coreZaps}
         speed={preferences.reduceAnimations === 'always' ? 'off' : preferences.cardMoveSpeed}
         cosmeticsByPlayer={cosmeticsByPlayer}
+        performanceOptimization={preferences.performanceOptimization}
       />
 
       <AnimatePresence>
@@ -7034,6 +7035,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <VictoryDefeatBannerOverlay
             outcome={victoryBanner.outcome}
             subtitle={victoryBanner.subtitle}
+            performanceOptimization={preferences.performanceOptimization}
             onSkip={() => setVictoryBanner(null)}
           />
         )}
@@ -7044,6 +7046,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         viewerId={viewerId}
         opponentLeft={isOnlineMatch && peer.opponentLeft}
         suppress={Boolean(victoryBanner) || victoryPending}
+        performanceOptimization={preferences.performanceOptimization}
         playAgainLabel={
           isOnlineMatch
             ? peer.role === 'host'

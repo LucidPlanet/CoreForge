@@ -158,6 +158,7 @@ export interface UserPreferences {
   screenShakeEnabled: boolean;
   tutorRevealDurationMs: TutorRevealDurationMs;
   autoZoomDelayMs: 150 | 260 | 450;
+  performanceOptimization: boolean;
   homeLogo: HomeLogoStyle;
 
   // Battle Screen Sizing
@@ -190,6 +191,13 @@ const PREFS_STORAGE_KEY = 'core_forge_preferences_v1';
 const LEGACY_AUTO_ZOOM_KEY = 'core_forge_auto_zoom_v1';
 const LEGACY_HIDE_STARTERS_KEY = 'core_forge_hide_starter_decks_v1';
 
+export function detectIsMobileDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(max-width: 767px), (pointer: coarse)').matches;
+}
+
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   reduceAnimations: 'system',
   cardMoveSpeed: 'normal',
@@ -202,6 +210,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   screenShakeEnabled: true,
   tutorRevealDurationMs: 1800,
   autoZoomDelayMs: 260,
+  performanceOptimization: detectIsMobileDevice(),
   homeLogo: 'core-forge',
   battleScale: { ...DEFAULT_BATTLE_SCALE },
   altArtCards: {},
@@ -393,6 +402,10 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
         : DEFAULT_USER_PREFERENCES.screenShakeEnabled,
     tutorRevealDurationMs,
     autoZoomDelayMs,
+    performanceOptimization:
+      typeof obj.performanceOptimization === 'boolean'
+        ? obj.performanceOptimization
+        : DEFAULT_USER_PREFERENCES.performanceOptimization,
     homeLogo,
     battleScale: sanitizeBattleScale(obj.battleScale),
     altArtCards: sanitizeAltArtCards(obj.altArtCards),

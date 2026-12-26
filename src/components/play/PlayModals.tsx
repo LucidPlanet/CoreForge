@@ -1724,6 +1724,7 @@ export const VictoryDefeatModal: React.FC<{
   viewerId?: PlayerId;
   opponentLeft?: boolean;
   suppress?: boolean;
+  performanceOptimization?: boolean;
   playAgainLabel?: string;
   exitLabel?: string;
   onPlayAgain?: () => void;
@@ -1735,6 +1736,7 @@ export const VictoryDefeatModal: React.FC<{
   viewerId = 'player1',
   opponentLeft = false,
   suppress = false,
+  performanceOptimization = false,
   playAgainLabel = 'Play Again',
   exitLabel = 'Change Decks',
   onPlayAgain,
@@ -1743,6 +1745,7 @@ export const VictoryDefeatModal: React.FC<{
   onExportReplay,
 }) => {
   const [replayExported, setReplayExported] = useState(false);
+  const perfOpt = Boolean(performanceOptimization);
   const show = Boolean(state.winnerId && !suppress);
   const oppId = getOpponentId(viewerId);
   const me = state.players[viewerId];
@@ -1758,20 +1761,31 @@ export const VictoryDefeatModal: React.FC<{
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.24 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/82 p-4 backdrop-blur-sm"
+          transition={{ duration: perfOpt ? 0.2 : 0.24 }}
+          className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+            perfOpt ? 'bg-[#031018]/88' : 'bg-[#031018]/82 backdrop-blur-sm'
+          }`}
           role="dialog"
           aria-modal="true"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.88, y: 18 }}
+            style={{ willChange: 'transform, opacity' }}
+            initial={{ opacity: 0, scale: perfOpt ? 0.92 : 0.88, y: perfOpt ? 14 : 18 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.94, y: 10 }}
-            transition={{ type: 'spring', stiffness: 360, damping: 26 }}
-            className={`relative w-full max-w-md overflow-hidden rounded-xl border p-6 text-center shadow-2xl ${
+            exit={{ opacity: 0, scale: perfOpt ? 0.96 : 0.94, y: perfOpt ? 8 : 10 }}
+            transition={
+              perfOpt
+                ? { type: 'tween', duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+                : { type: 'spring', stiffness: 360, damping: 26 }
+            }
+            className={`relative w-full max-w-md overflow-hidden rounded-xl border p-6 text-center transform-gpu ${
               playerWon
-                ? 'border-amber-300/45 bg-gradient-to-b from-[#0a2b40] via-[#072030] to-[#051724] shadow-[0_0_50px_rgba(56,189,248,0.25)]'
-                : 'border-rose-500/45 bg-gradient-to-b from-[#250b16] via-[#130a14] to-[#08121c] shadow-[0_0_50px_rgba(244,63,94,0.22)]'
+                ? perfOpt
+                  ? 'border-amber-300/45 bg-gradient-to-b from-[#0a2b40] via-[#072030] to-[#051724] shadow-xl'
+                  : 'border-amber-300/45 bg-gradient-to-b from-[#0a2b40] via-[#072030] to-[#051724] shadow-2xl shadow-[0_0_50px_rgba(56,189,248,0.25)]'
+                : perfOpt
+                  ? 'border-rose-500/45 bg-gradient-to-b from-[#250b16] via-[#130a14] to-[#08121c] shadow-xl'
+                  : 'border-rose-500/45 bg-gradient-to-b from-[#250b16] via-[#130a14] to-[#08121c] shadow-2xl shadow-[0_0_50px_rgba(244,63,94,0.22)]'
             }`}
           >
             {/* Top accent sheen */}
@@ -1785,13 +1799,21 @@ export const VictoryDefeatModal: React.FC<{
             />
 
             <motion.div
-              initial={{ scale: 0.5, rotate: playerWon ? -14 : 12, opacity: 0 }}
+              initial={{ scale: perfOpt ? 0.6 : 0.5, rotate: playerWon ? -12 : 10, opacity: 0 }}
               animate={{ scale: 1, rotate: 0, opacity: 1 }}
-              transition={{ type: 'spring', stiffness: 420, damping: 22, delay: 0.08 }}
-              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 ${
+              transition={
+                perfOpt
+                  ? { type: 'tween', duration: 0.24, delay: 0.05, ease: [0.22, 1, 0.36, 1] }
+                  : { type: 'spring', stiffness: 420, damping: 22, delay: 0.08 }
+              }
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full border-2 transform-gpu ${
                 playerWon
-                  ? 'border-amber-300/70 bg-gradient-to-b from-amber-400/20 to-emerald-500/20 text-amber-200 shadow-[0_0_24px_rgba(251,191,36,0.35)]'
-                  : 'border-rose-400/60 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]'
+                  ? perfOpt
+                    ? 'border-amber-300/70 bg-gradient-to-b from-amber-400/20 to-emerald-500/20 text-amber-200'
+                    : 'border-amber-300/70 bg-gradient-to-b from-amber-400/20 to-emerald-500/20 text-amber-200 shadow-[0_0_24px_rgba(251,191,36,0.35)]'
+                  : perfOpt
+                    ? 'border-rose-400/60 bg-rose-500/20 text-rose-300'
+                    : 'border-rose-400/60 bg-rose-500/20 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.3)]'
               }`}
             >
               {playerWon ? <Crown className="h-7 w-7" /> : <Swords className="h-7 w-7" />}

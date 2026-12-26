@@ -116,6 +116,7 @@
   pointer-events: none;
   border-radius: inherit;
   overflow: hidden;
+  contain: paint;
 }
 
 /* Silver: brushed platinum metallic sheen tinted by card artwork */
@@ -385,6 +386,28 @@
   background-repeat: no-repeat;
   mix-blend-mode: screen;
   animation: cfFoilRadiantGlints 2s ease-in-out infinite;
+}
+
+:root[data-perf-opt="true"] .cf-foil-silver {
+  animation-duration: 9s;
+}
+:root[data-perf-opt="true"] .cf-foil-holographic {
+  animation-duration: 10s;
+}
+:root[data-perf-opt="true"] .cf-foil-prismatic::after {
+  animation-duration: 9s;
+}
+:root[data-perf-opt="true"] .cf-foil-radiant {
+  /* Drop per-frame box-shadow repaint animation while keeping the shimmering sweep */
+  animation: cfFoilRadiantShimmer 7.5s ease-in-out infinite;
+}
+:root[data-perf-opt="true"] .cf-foil-radiant::before {
+  /* Keep starburst rays static to avoid constant masked color-dodge rotation repaints */
+  animation: none;
+  transform: scale(1.4);
+}
+:root[data-perf-opt="true"] .cf-foil-radiant::after {
+  animation: cfFoilTwinkle 3.6s ease-in-out infinite;
 }
 
 /* Quick Tap / Snap Border Glimmer & Sparkles */

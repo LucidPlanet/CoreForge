@@ -699,6 +699,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   : preferences.cardMoveSpeed
             }
             cosmeticsByPlayer={cosmeticsByPlayer}
+            performanceOptimization={preferences.performanceOptimization}
           />
 
           {/* Top Bar: Opponent Status/Hand + Replay Action Controls */}
