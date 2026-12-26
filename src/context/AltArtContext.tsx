@@ -20,6 +20,7 @@ interface AltArtContextValue {
   isFoilUnlocked: (foil: FoilType) => boolean;
   getCardFoil: (cardId: CardId) => FoilType | null;
   setCardFoil: (cardId: CardId, foil: FoilType | null) => void;
+  clearAllFoils: () => void;
   foilUsageCounts: Record<FoilType, number>;
   remainingFoilCounts: Record<FoilType, number>;
   canApplyFoil: (cardId: CardId, foil: FoilType) => boolean;
@@ -43,6 +44,7 @@ const defaultContext: AltArtContextValue = {
   isFoilUnlocked: () => false,
   getCardFoil: () => null,
   setCardFoil: () => {},
+  clearAllFoils: () => {},
   foilUsageCounts: DEFAULT_FOIL_USAGE,
   remainingFoilCounts: { ...FOIL_QUOTAS },
   canApplyFoil: () => false,
@@ -127,6 +129,12 @@ export const AltArtProvider: React.FC<{
     });
   };
 
+  const clearAllFoils = () => {
+    if (!onChangeFoilCards) return;
+    if (Object.keys(foilCards).length === 0) return;
+    onChangeFoilCards({});
+  };
+
   const localCosmetics = useMemo<CardCosmeticsSnapshot>(() => {
     const unlockedFoils: Record<CardId, FoilType> = {};
     for (const [cardId, foil] of Object.entries(foilCards)) {
@@ -158,6 +166,7 @@ export const AltArtProvider: React.FC<{
         isFoilUnlocked,
         getCardFoil,
         setCardFoil,
+        clearAllFoils,
         foilUsageCounts,
         remainingFoilCounts,
         canApplyFoil,

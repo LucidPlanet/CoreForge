@@ -9,6 +9,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { CardVisual, ClassIcon } from '@/src/components/CardVisual';
@@ -49,8 +50,10 @@ export const CardsPage: React.FC = () => {
     setAltArt,
     totalWins,
     isFoilUnlocked,
+    foilCards,
     getCardFoil,
     setCardFoil,
+    clearAllFoils,
     remainingFoilCounts,
     canApplyFoil,
   } = useAltArt();
@@ -175,6 +178,7 @@ export const CardsPage: React.FC = () => {
   const selectedIsAltArt = selectedCard ? selectedHasAltArt && isAltArtEnabled(selectedCard.id) : false;
   const selectedFoil = selectedCard ? getCardFoil(selectedCard.id) : null;
   const selectedIsChar = selectedCard ? isCharacterCard(selectedCard) : false;
+  const hasAppliedFoils = Object.keys(foilCards).length > 0;
 
   return (
     <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
@@ -188,39 +192,51 @@ export const CardsPage: React.FC = () => {
         </div>
 
         {/* Foil Allowance Strip */}
-        <div
-          aria-label="Available foil inventory"
-          className="grid grid-cols-2 gap-2 sm:grid-cols-4"
-        >
-          {FOIL_TIERS.map((tier) => {
-            const unlocked = isFoilUnlocked(tier.id);
-            const remaining = remainingFoilCounts[tier.id];
-            return (
-              <div
-                key={tier.id}
-                className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 ${
-                  unlocked
-                    ? 'border-[#1a435c] bg-[#072030]'
-                    : 'border-[#143548] bg-[#051825] opacity-75'
-                }`}
-              >
-                <span className="relative h-7 w-5 shrink-0 overflow-hidden rounded border border-white/20 bg-[#0c3148]">
-                  <span aria-hidden="true" className={`cf-foil-layer cf-foil-${tier.id}`} />
-                </span>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-xs font-semibold text-white whitespace-nowrap">
-                    <span>{tier.label}</span>
-                    {!unlocked && <Lock className="h-3 w-3 text-sky-300/60" aria-hidden="true" />}
-                  </div>
-                  <div className="font-mono text-[11px] text-sky-300/85 tabular-nums whitespace-nowrap">
-                    {unlocked
-                      ? `${remaining}/${tier.quota} left`
-                      : `Unlock: ${tier.unlockWins}W (${totalWins}/${tier.unlockWins})`}
+        <div className="flex items-stretch gap-2">
+          <div
+            aria-label="Available foil inventory"
+            className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4"
+          >
+            {FOIL_TIERS.map((tier) => {
+              const unlocked = isFoilUnlocked(tier.id);
+              const remaining = remainingFoilCounts[tier.id];
+              return (
+                <div
+                  key={tier.id}
+                  className={`flex items-center gap-2.5 rounded-lg border px-3 py-2 ${
+                    unlocked
+                      ? 'border-[#1a435c] bg-[#072030]'
+                      : 'border-[#143548] bg-[#051825] opacity-75'
+                  }`}
+                >
+                  <span className="relative h-7 w-5 shrink-0 overflow-hidden rounded border border-white/20 bg-[#0c3148]">
+                    <span aria-hidden="true" className={`cf-foil-layer cf-foil-${tier.id}`} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 text-xs font-semibold text-white whitespace-nowrap">
+                      <span>{tier.label}</span>
+                      {!unlocked && <Lock className="h-3 w-3 text-sky-300/60" aria-hidden="true" />}
+                    </div>
+                    <div className="font-mono text-[11px] text-sky-300/85 tabular-nums whitespace-nowrap">
+                      {unlocked
+                        ? `${remaining}/${tier.quota} left`
+                        : `Unlock: ${tier.unlockWins}W (${totalWins}/${tier.unlockWins})`}
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={clearAllFoils}
+            disabled={!hasAppliedFoils}
+            title="Clear all foils"
+            aria-label="Clear all foils"
+            className="inline-flex w-10 shrink-0 items-center justify-center rounded-lg border border-[#1a435c] bg-[#072030] text-sky-200/80 transition-colors hover:border-rose-400/70 hover:bg-rose-500/10 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-[#1a435c] disabled:hover:bg-[#072030] disabled:hover:text-sky-200/80"
+          >
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
