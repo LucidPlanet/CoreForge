@@ -205,10 +205,19 @@ export function detectCombatSequences(
   next: GameState
 ): DetectedCombatStep[] {
   if (prev.pendingAttack.length === 0) return [];
+  const anyPairResolved = prev.pendingAttack.some(
+    (pair) =>
+      !pair.damageResolved &&
+      (Boolean(next.winnerId) ||
+        next.pendingAttack.length === 0 ||
+        next.pendingAttack.some(
+          (np) => np.attackerInstanceId === pair.attackerInstanceId && np.damageResolved
+        ))
+  );
   const resolvedStraightThrough =
     prev.phase === 'COMBAT_DECLARE_BLOCKERS' &&
     next.phase !== 'COMBAT_DECLARE_BLOCKERS' &&
-    next.phase !== 'COMBAT_DAMAGE';
+    (next.phase !== 'COMBAT_DAMAGE' || anyPairResolved);
   if (prev.phase !== 'COMBAT_DAMAGE' && !resolvedStraightThrough) {
     return [];
   }

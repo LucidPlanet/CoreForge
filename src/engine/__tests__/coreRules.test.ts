@@ -4397,6 +4397,53 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
     expect(steps[steps.length - 1].isDirect).toBe(true);
   });
 
+  it('detects lethal direct attack animations when CONFIRM_BLOCKERS resolves straight to winnerId', () => {
+    let state = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 913 });
+    const a1 = createBoardCharacterFromCard(state, '067', 'player1', 'player1', {
+      slotIndex: 0,
+      tapped: true,
+    });
+    state = a1.state;
+    const a2 = createBoardCharacterFromCard(state, '067', 'player1', 'player1', {
+      slotIndex: 1,
+      tapped: true,
+    });
+    state = a2.state;
+
+    const prev: GameState = {
+      ...state,
+      turnNumber: 4,
+      activePlayerId: 'player1',
+      phase: 'COMBAT_DECLARE_BLOCKERS',
+      pendingAttack: [
+        { attackerInstanceId: a1.character.instanceId, blockerInstanceIds: [], wasBlocked: false },
+        { attackerInstanceId: a2.character.instanceId, blockerInstanceIds: [], wasBlocked: false },
+      ],
+      players: {
+        ...state.players,
+        player1: { ...state.players.player1, board: [a1.character, a2.character] },
+        player2: { ...state.players.player2, coreHealth: 3, board: [], hand: [], setRow: [] },
+      },
+    };
+
+    const next = applyAction(prev, { type: 'CONFIRM_BLOCKERS', playerId: 'player2' });
+    expect(next.winnerId).toBe('player1');
+    expect(next.phase).toBe('COMBAT_DAMAGE');
+
+    const steps = detectCombatSequences(prev, next);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].attackerInstanceId).toBe(a1.character.instanceId);
+    expect(steps[0].isDirect).toBe(true);
+
+    // Non-resolved transition entering COMBAT_DAMAGE for a response window must still emit no combat steps
+    const pausedForResponse: GameState = {
+      ...prev,
+      phase: 'COMBAT_DAMAGE',
+      pendingAttack: prev.pendingAttack.map((p) => ({ ...p, damageResolved: false })),
+    };
+    expect(detectCombatSequences(prev, pausedForResponse)).toEqual([]);
+  });
+
   it('tracks current controllerId separately from ownerId when stolen characters attack or block', () => {
     const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 4412 });
     const stolenAtk = createBoardCharacterFromCard(base, '014', 'player2', 'player1', {
