@@ -511,3 +511,78 @@ export function getFormifyDurationMs(speed: CardMoveAnimationSpeed): number {
   if (speed === 'fast') return 680;
   return 1150;
 }
+
+export interface CpuMatchSetupChoices {
+  selectedPlayerDeckId?: string;
+  cpuDeckTab?: 'preset' | 'saved';
+  selectedCpuDeckId?: string;
+  cpuDifficulty?: CpuDifficulty;
+  firstPlayer?: 'player1' | 'player2' | 'random';
+  turnTimerEnabled?: boolean;
+  turnTimerSeconds?: number;
+  testMode?: boolean;
+}
+
+const CPU_SETUP_STORAGE_KEY = 'core_forge_cpu_setup_v1';
+
+export function sanitizeCpuMatchSetup(raw: unknown): CpuMatchSetupChoices {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: CpuMatchSetupChoices = {};
+
+  if (typeof obj.selectedPlayerDeckId === 'string') {
+    out.selectedPlayerDeckId = obj.selectedPlayerDeckId;
+  }
+  if (obj.cpuDeckTab === 'preset' || obj.cpuDeckTab === 'saved') {
+    out.cpuDeckTab = obj.cpuDeckTab;
+  }
+  if (typeof obj.selectedCpuDeckId === 'string') {
+    out.selectedCpuDeckId = obj.selectedCpuDeckId;
+  }
+  if (
+    obj.cpuDifficulty === 'easy' ||
+    obj.cpuDifficulty === 'medium' ||
+    obj.cpuDifficulty === 'hard'
+  ) {
+    out.cpuDifficulty = obj.cpuDifficulty;
+  }
+  if (
+    obj.firstPlayer === 'player1' ||
+    obj.firstPlayer === 'player2' ||
+    obj.firstPlayer === 'random'
+  ) {
+    out.firstPlayer = obj.firstPlayer;
+  }
+  if (typeof obj.turnTimerEnabled === 'boolean') {
+    out.turnTimerEnabled = obj.turnTimerEnabled;
+  }
+  if (typeof obj.turnTimerSeconds === 'number' && Number.isFinite(obj.turnTimerSeconds)) {
+    out.turnTimerSeconds = sanitizeTurnTimerSeconds(obj.turnTimerSeconds);
+  }
+  if (typeof obj.testMode === 'boolean') {
+    out.testMode = obj.testMode;
+  }
+  return out;
+}
+
+export function loadCpuMatchSetup(): CpuMatchSetupChoices {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(CPU_SETUP_STORAGE_KEY);
+    if (!raw) return {};
+    return sanitizeCpuMatchSetup(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+export function persistCpuMatchSetup(patch: Partial<CpuMatchSetupChoices>): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const current = loadCpuMatchSetup();
+    const merged = sanitizeCpuMatchSetup({ ...current, ...patch });
+    window.localStorage.setItem(CPU_SETUP_STORAGE_KEY, JSON.stringify(merged));
+  } catch {
+    // Ignore storage errors
+  }
+}

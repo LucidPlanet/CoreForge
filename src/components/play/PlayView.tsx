@@ -143,6 +143,8 @@ import {
   formatTurnTimer,
   getCpuDelayMs,
   getPhaseStepDelayMs,
+  loadCpuMatchSetup,
+  persistCpuMatchSetup,
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
 import { ReplayImportModal } from '@/src/components/play/ReplayViewer';
@@ -239,7 +241,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
   );
 
   // CPU match state
-  const [cpuTestMode, setCpuTestMode] = useState(false);
+  const [cpuTestMode, setCpuTestMode] = useState<boolean>(
+    () => Boolean(loadCpuMatchSetup().testMode)
+  );
   const [cpuMatchConfig, setCpuMatchConfig] = useState<{
     playerDeck: Deck;
     cpuDeck: Deck;
@@ -4134,7 +4138,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
             defaultTurnTimerEnabled={preferences.defaultTurnTimerEnabled}
             defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
             testMode={cpuTestMode}
-            onToggleTestMode={() => setCpuTestMode((prev) => !prev)}
+            onToggleTestMode={() =>
+              setCpuTestMode((prev) => {
+                const next = !prev;
+                persistCpuMatchSetup({ testMode: next });
+                return next;
+              })
+            }
             onStartMatch={startCpuMatch}
             onHoverCard={handleHoverCard}
           />

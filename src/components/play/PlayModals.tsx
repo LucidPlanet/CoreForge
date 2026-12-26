@@ -42,6 +42,8 @@ import {
   MIN_TURN_TIMER_SECONDS,
   TURN_TIMER_STEP_SECONDS,
   formatTurnTimer,
+  loadCpuMatchSetup,
+  persistCpuMatchSetup,
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
 
@@ -106,28 +108,74 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
     [validSaved, hideStarterDecks]
   );
 
+  const initialSavedSetup = useMemo(() => loadCpuMatchSetup(), []);
+
   const [selectedPlayerDeckId, setSelectedPlayerDeckId] = useState<string>(
-    () => playerChoices[0]?.deck.id ?? ''
+    () => initialSavedSetup.selectedPlayerDeckId ?? playerChoices[0]?.deck.id ?? ''
   );
-  const [cpuDeckTab, setCpuDeckTab] = useState<'preset' | 'saved'>('preset');
-  const [selectedCpuDeckId, setSelectedCpuDeckId] = useState<string>(PRESET_DECKS[1].id);
-  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(defaultCpuDifficulty);
-  const [firstPlayer, setFirstPlayer] = useState<'player1' | 'player2' | 'random'>('player1');
-  const [turnTimerEnabled, setTurnTimerEnabled] = useState<boolean>(defaultTurnTimerEnabled);
+  const [cpuDeckTab, setCpuDeckTab] = useState<'preset' | 'saved'>(
+    () => initialSavedSetup.cpuDeckTab ?? 'preset'
+  );
+  const [selectedCpuDeckId, setSelectedCpuDeckId] = useState<string>(
+    () => initialSavedSetup.selectedCpuDeckId ?? PRESET_DECKS[1].id
+  );
+  const [cpuDifficulty, setCpuDifficulty] = useState<CpuDifficulty>(
+    () => initialSavedSetup.cpuDifficulty ?? defaultCpuDifficulty
+  );
+  const [firstPlayer, setFirstPlayer] = useState<'player1' | 'player2' | 'random'>(
+    () => initialSavedSetup.firstPlayer ?? 'player1'
+  );
+  const [turnTimerEnabled, setTurnTimerEnabled] = useState<boolean>(
+    () => initialSavedSetup.turnTimerEnabled ?? defaultTurnTimerEnabled
+  );
   const [turnTimerSeconds, setTurnTimerSeconds] = useState<number>(() =>
-    sanitizeTurnTimerSeconds(defaultTurnTimerSeconds)
+    sanitizeTurnTimerSeconds(initialSavedSetup.turnTimerSeconds ?? defaultTurnTimerSeconds)
   );
 
+  // Persist every selection change so choices remain next time Play vs. CPU is opened
   useEffect(() => {
-    setCpuDifficulty(defaultCpuDifficulty);
+    persistCpuMatchSetup({
+      selectedPlayerDeckId,
+      cpuDeckTab,
+      selectedCpuDeckId,
+      cpuDifficulty,
+      firstPlayer,
+      turnTimerEnabled,
+      turnTimerSeconds,
+    });
+  }, [
+    selectedPlayerDeckId,
+    cpuDeckTab,
+    selectedCpuDeckId,
+    cpuDifficulty,
+    firstPlayer,
+    turnTimerEnabled,
+    turnTimerSeconds,
+  ]);
+
+  // Only follow preference defaults when the user actively changes them after mount
+  const prevDefaultDifficultyRef = React.useRef(defaultCpuDifficulty);
+  useEffect(() => {
+    if (prevDefaultDifficultyRef.current !== defaultCpuDifficulty) {
+      prevDefaultDifficultyRef.current = defaultCpuDifficulty;
+      setCpuDifficulty(defaultCpuDifficulty);
+    }
   }, [defaultCpuDifficulty]);
 
+  const prevDefaultTimerEnabledRef = React.useRef(defaultTurnTimerEnabled);
   useEffect(() => {
-    setTurnTimerEnabled(defaultTurnTimerEnabled);
+    if (prevDefaultTimerEnabledRef.current !== defaultTurnTimerEnabled) {
+      prevDefaultTimerEnabledRef.current = defaultTurnTimerEnabled;
+      setTurnTimerEnabled(defaultTurnTimerEnabled);
+    }
   }, [defaultTurnTimerEnabled]);
 
+  const prevDefaultTimerSecondsRef = React.useRef(defaultTurnTimerSeconds);
   useEffect(() => {
-    setTurnTimerSeconds(sanitizeTurnTimerSeconds(defaultTurnTimerSeconds));
+    if (prevDefaultTimerSecondsRef.current !== defaultTurnTimerSeconds) {
+      prevDefaultTimerSecondsRef.current = defaultTurnTimerSeconds;
+      setTurnTimerSeconds(sanitizeTurnTimerSeconds(defaultTurnTimerSeconds));
+    }
   }, [defaultTurnTimerSeconds]);
 
   const cpuDeckList = cpuDeckTab === 'preset' ? PRESET_DECKS : validSaved;
