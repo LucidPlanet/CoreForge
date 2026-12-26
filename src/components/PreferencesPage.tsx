@@ -33,6 +33,7 @@ import {
   DEFAULT_BATTLE_SCALE,
   DEFAULT_USER_PREFERENCES,
   DeckbuilderGridDensity,
+  HomeLogoStyle,
   MAX_ATTACK_ANIM_SPEED,
   MAX_PLAYER_NAME_LENGTH,
   MIN_ATTACK_ANIM_SPEED,
@@ -435,6 +436,28 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <div className="min-w-0">
+                <label htmlFor="pref-home-logo" className="text-sm font-semibold text-white">
+                  Home Logo
+                </label>
+                <p className="mt-0.5 text-xs text-sky-200/70">
+                  Choose which logo appears on the home page.
+                </p>
+              </div>
+              <select
+                id="pref-home-logo"
+                value={preferences.homeLogo}
+                onChange={(e) =>
+                  onUpdatePreferences({ homeLogo: e.target.value as HomeLogoStyle })
+                }
+                className="shrink-0 cursor-pointer rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-white outline-none transition-colors hover:border-sky-400 focus:border-sky-400"
+              >
+                <option value="core-forge">Core Forge (Default)</option>
+                <option value="original">Original</option>
+              </select>
             </div>
           </div>
         </section>

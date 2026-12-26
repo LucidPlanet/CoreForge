@@ -6,6 +6,7 @@ export type CardMoveAnimationSpeed = 'off' | 'normal' | 'fast';
 export type TutorRevealDurationMs = 1200 | 1800 | 2800 | 4000;
 export type CpuSpeedPreset = 'fast' | 'normal' | 'relaxed';
 export type DeckbuilderGridDensity = 'comfortable' | 'compact';
+export type HomeLogoStyle = 'core-forge' | 'original';
 export type FoilType = 'silver' | 'holographic' | 'prismatic' | 'radiant';
 
 export interface FoilTierMeta {
@@ -157,6 +158,7 @@ export interface UserPreferences {
   screenShakeEnabled: boolean;
   tutorRevealDurationMs: TutorRevealDurationMs;
   autoZoomDelayMs: 150 | 260 | 450;
+  homeLogo: HomeLogoStyle;
 
   // Battle Screen Sizing
   battleScale: BattleScalePreferences;
@@ -200,6 +202,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   screenShakeEnabled: true,
   tutorRevealDurationMs: 1800,
   autoZoomDelayMs: 260,
+  homeLogo: 'core-forge',
   battleScale: { ...DEFAULT_BATTLE_SCALE },
   altArtCards: {},
   foilCards: {},
@@ -330,6 +333,11 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       ? obj.autoZoomDelayMs
       : DEFAULT_USER_PREFERENCES.autoZoomDelayMs;
 
+  const homeLogo: HomeLogoStyle =
+    obj.homeLogo === 'original' || obj.homeLogo === 'core-forge'
+      ? obj.homeLogo
+      : DEFAULT_USER_PREFERENCES.homeLogo;
+
   const defaultCpuDifficulty: CpuDifficulty =
     obj.defaultCpuDifficulty === 'easy' ||
     obj.defaultCpuDifficulty === 'medium' ||
@@ -385,6 +393,7 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
         : DEFAULT_USER_PREFERENCES.screenShakeEnabled,
     tutorRevealDurationMs,
     autoZoomDelayMs,
+    homeLogo,
     battleScale: sanitizeBattleScale(obj.battleScale),
     altArtCards: sanitizeAltArtCards(obj.altArtCards),
     foilCards: sanitizeFoilCards(obj.foilCards),

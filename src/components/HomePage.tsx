@@ -27,9 +27,11 @@ import {
   saveStoredNewsIds,
 } from '@/src/data/news';
 import { CardId } from '@/src/engine/types';
+import { HomeLogoStyle } from '@/src/utils/preferencesStorage';
 
 interface HomePageProps {
   savedDeckCount: number;
+  homeLogo?: HomeLogoStyle;
   onPlayNow: () => void;
   onPlayCpu: () => void;
   onPlayOnline: () => void;
@@ -46,6 +48,7 @@ const FEATURED_CARD_CONFIG: { id: CardId; tilt: string; offset: string }[] = [
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({
+  homeLogo = 'core-forge',
   onPlayNow,
   onPlayCpu,
   onPlayOnline,
@@ -281,7 +284,13 @@ export const HomePage: React.FC<HomePageProps> = ({
             className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left"
           >
             <h1 className="inline-block">
-              <div className="relative inline-block">
+              <div
+                className={`relative inline-block ${
+                  homeLogo === 'original'
+                    ? ''
+                    : 'translate-x-2 sm:translate-x-3 lg:translate-x-4'
+                }`}
+              >
                 <motion.div
                   aria-hidden="true"
                   animate={{
@@ -297,14 +306,25 @@ export const HomePage: React.FC<HomePageProps> = ({
                   }}
                   className="pointer-events-none absolute -inset-x-6 inset-y-1 rounded-full bg-radial from-sky-400/24 via-cyan-300/10 to-transparent blur-2xl"
                 />
-                <img
-                  src="/assets/aistudio/CoreLogo_0dad5085.webp"
-                  alt="Core"
-                  decoding="async"
-                  fetchPriority="high"
-                  referrerPolicy="no-referrer"
-                  className="relative z-10 h-20 w-auto object-contain sm:h-28 lg:h-32 select-none drop-shadow-[0_10px_28px_rgba(2,10,18,0.65)]"
-                />
+                {homeLogo === 'original' ? (
+                  <img
+                    src="/assets/aistudio/CoreLogo_0dad5085.webp"
+                    alt="Core"
+                    decoding="async"
+                    fetchPriority="high"
+                    referrerPolicy="no-referrer"
+                    className="relative z-10 h-20 w-auto object-contain sm:h-28 lg:h-32 select-none drop-shadow-[0_10px_28px_rgba(2,10,18,0.65)]"
+                  />
+                ) : (
+                  <img
+                    src="/assets/aistudio/coreforge_cropped_265e8fd9.webp"
+                    alt="Core Forge"
+                    decoding="async"
+                    fetchPriority="high"
+                    referrerPolicy="no-referrer"
+                    className="relative z-10 h-36 w-auto max-w-full object-contain sm:h-48 lg:h-56 select-none drop-shadow-[0_10px_24px_rgba(2,10,18,0.55)]"
+                  />
+                )}
               </div>
             </h1>
             <p className="mt-3 max-w-md text-sm leading-relaxed text-sky-100/85 sm:mt-5 sm:max-w-xl sm:text-lg">

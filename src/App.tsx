@@ -638,6 +638,7 @@ export default function App() {
         ) : activePage === 'home' ? (
           <HomePage
             savedDeckCount={savedDecks.length}
+            homeLogo={preferences.homeLogo}
             onPlayNow={() => navigateTo('play')}
             onPlayCpu={() => navigateTo('play', 'cpu')}
             onPlayOnline={() => navigateTo('play', 'online')}
