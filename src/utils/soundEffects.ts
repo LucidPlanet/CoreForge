@@ -52,7 +52,7 @@ export const SFX_ASSET_PATHS: Record<SampleSfxKind, readonly string[]> = {
 };
 
 export const MUSIC_ASSET_PATHS = {
-  cross_over: '/assets/aistudio/cross_over_6c1bbcc1.mp3',
+  cross_over: '/assets/aistudio/cross_over_2_85c42517.mp3',
 } as const;
 
 export type MusicTrackKind = keyof typeof MUSIC_ASSET_PATHS;

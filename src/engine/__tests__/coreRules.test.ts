@@ -4590,7 +4590,7 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       '/assets/aistudio/defeat_4d2e25ef.mp3',
     ]);
     expect(MUSIC_ASSET_PATHS.cross_over).toBe(
-      '/assets/aistudio/cross_over_6c1bbcc1.mp3'
+      '/assets/aistudio/cross_over_2_85c42517.mp3'
     );
     expect(MUSIC_VOLUME_MULTIPLIERS.cross_over).toBe(0.5);
     expect(BATTLE_MUSIC_START_DELAY_MS).toBe(2250);
