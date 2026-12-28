@@ -33,6 +33,7 @@ jobs:
           VITE_TURN_URLS: ${{ secrets.VITE_TURN_URLS }}
           VITE_TURN_USERNAME: ${{ secrets.VITE_TURN_USERNAME }}
           VITE_TURN_CREDENTIAL: ${{ secrets.VITE_TURN_CREDENTIAL }}
+          VITE_DISCORD_PROXY_URL: ${{ vars.VITE_DISCORD_PROXY_URL }}
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

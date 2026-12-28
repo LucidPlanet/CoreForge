@@ -24,7 +24,6 @@ const BATTLE_SCALE_SLIDERS: {
   min: number;
   max: number;
 }[] = [
-  { key: 'boardScale', label: 'Overall Playmat Width', min: 75, max: 130 },
   { key: 'handCardScale', label: 'Hand Card Size', min: 80, max: 150 },
   { key: 'characterScale', label: 'Character Zones', min: 75, max: 135 },
   { key: 'actionZoneScale', label: 'Action / Reaction Zones', min: 75, max: 135 },
@@ -79,9 +78,9 @@ export const QuickPreferencesDrawer: React.FC<QuickPreferencesDrawerProps> = ({
   onUpdatePreferences,
   onClose,
 }) => {
-  const isDefaultBattleScale = (
-    Object.keys(DEFAULT_BATTLE_SCALE) as (keyof BattleScalePreferences)[]
-  ).every((k) => preferences.battleScale[k] === DEFAULT_BATTLE_SCALE[k]);
+  const isDefaultBattleScale = BATTLE_SCALE_SLIDERS.every(
+    ({ key }) => preferences.battleScale[key] === DEFAULT_BATTLE_SCALE[key]
+  );
 
   const attackSpeedDisabled =
     !preferences.showAttackAnimations || preferences.reduceAnimations === 'always';
@@ -265,18 +264,14 @@ export const QuickPreferencesDrawer: React.FC<QuickPreferencesDrawerProps> = ({
               ))}
             </div>
           </div>
-        </section>
 
-        {/* Interface */}
-        <section className="space-y-3 py-3">
-          <h3 className="text-[11px] font-bold uppercase tracking-wider text-sky-300/90">
-            Interface
-          </h3>
           <CompactToggle
-            id="qp-auto-zoom"
-            label="Auto-Zoom Cards on Hover"
-            checked={preferences.autoZoomOnHover}
-            onChange={(next) => onUpdatePreferences({ autoZoomOnHover: next })}
+            id="qp-auto-discord"
+            label="Auto-Send Results to Discord (Host)"
+            checked={preferences.autoSendMatchResultToDiscord}
+            onChange={(next) =>
+              onUpdatePreferences({ autoSendMatchResultToDiscord: next })
+            }
           />
         </section>
 

@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Crown,
   Dices,
-  Eye,
   HelpCircle,
   Layers,
   RotateCcw,
@@ -62,8 +61,6 @@ interface DeckbuilderWorkspaceProps {
   onOpenImportExport: () => void;
   onOpenRulesModal: () => void;
   onSaveDeck: () => void;
-  autoZoomOnHover: boolean;
-  onToggleAutoZoom: () => void;
   defaultLegalOnly?: boolean;
   gridDensity?: DeckbuilderGridDensity;
 }
@@ -76,8 +73,6 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
   onOpenImportExport,
   onOpenRulesModal,
   onSaveDeck,
-  autoZoomOnHover,
-  onToggleAutoZoom,
   defaultLegalOnly = false,
   gridDensity = 'comfortable',
 }) => {
@@ -418,20 +413,6 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
               Legal for Leader
             </button>
 
-            <button
-              type="button"
-              onClick={onToggleAutoZoom}
-              title="When on, hovering a card automatically opens a large zoomed preview"
-              className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                autoZoomOnHover
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-[#1d4862] bg-[#041520] text-sky-100/80 hover:border-sky-400/50'
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              Auto-Zoom: {autoZoomOnHover ? 'On' : 'Off'}
-            </button>
-
             {hasActiveFilters && (
               <button
                 type="button"
@@ -530,8 +511,7 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
             Showing {filteredCards.length} of {BUILDABLE_CARDS.length} cards
           </span>
           <span>
-            Left-click: +1 · Right-click: −1 ·{' '}
-            {autoZoomOnHover ? 'Hover to auto-zoom' : 'Hover + Q: Zoom'}
+            Left-click: +1 · Right-click: −1 · Hover + Q: Zoom
           </span>
         </div>
 
@@ -1028,42 +1008,6 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
             <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
           )}
         </button>
-      )}
-
-      {/* Auto-Zoom Preference Floating Preview (shown only when Auto-Zoom is enabled) */}
-      {autoZoomOnHover && hoveredCard && !zoomCard && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed bottom-5 left-5 z-40 hidden w-[360px] rounded-xl border border-[#255573] bg-[#061b29]/95 p-4 shadow-2xl backdrop-blur-md lg:flex lg:gap-4"
-        >
-          <div className="w-40 shrink-0">
-            <CardVisual card={hoveredCard} size="lg" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-mono text-[11px] text-sky-300 tabular-nums">
-              #{hoveredCard.id} · Cost {getCardCostDisplay(hoveredCard)}
-              {hoveredCard.generates !== undefined ? ` · Gen +${hoveredCard.generates}` : ''}
-            </div>
-            <div className="mt-0.5 text-base font-bold text-white leading-tight">
-              {hoveredCard.name}
-            </div>
-            <div className="mt-0.5 text-[11px] text-sky-200/75">
-              {hoveredCard.series} · {hoveredCard.type}
-              {hoveredCard.class ? ` · ${hoveredCard.class}` : ''}
-            </div>
-            {hoveredCard.abilities.length > 0 && (
-              <div className="mt-2 space-y-1 font-card text-xs leading-snug text-slate-100">
-                {hoveredCard.abilities.map((a, idx) => (
-                  <p key={idx}>
-                    {a.name ? <span className="font-bold italic">{a.name}</span> : null}
-                    {a.triggerLabel ? ` (${a.triggerLabel}): ` : a.name ? ': ' : ''}
-                    {a.text}
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
       )}
 
       {/* Subtle Action Feedback Toast (e.g., max 2 copies / pick leader first) */}

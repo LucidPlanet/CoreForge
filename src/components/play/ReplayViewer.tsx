@@ -639,7 +639,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
   const maxUByHeight = availArenaH / totalRowUnits;
   const fitU = Math.max(22, Math.min(maxUByWidth, maxUByHeight));
   const baseTargetU = Math.min(fitU, 124);
-  const unitW = Math.max(22, Math.min(fitU, baseTargetU * (battleScale.boardScale / 100)));
+  const unitW = Math.max(22, Math.min(fitU, baseTargetU));
 
   const sideColPx = Math.floor(unitW * sideRel);
   const midColPx = Math.floor(unitW * midRel);

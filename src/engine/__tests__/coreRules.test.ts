@@ -80,6 +80,13 @@ import {
 } from '@/src/utils/replayStorage';
 import { computeDeckExportMetrics } from '@/src/utils/deckImageExport';
 import { createEmptyStats, recordMatchResult } from '@/src/utils/statsStorage';
+import {
+  DISCORD_EMBED_COLOR_SKY,
+  buildDiscordMatchResultEmbed,
+  formatMatchDuration,
+  isValidDiscordWebhookUrl,
+  validateMatchResultPayload,
+} from '@/src/utils/discordWebhook';
 
 function advanceToMain(state: GameState): GameState {
   let s = state;
@@ -4731,5 +4738,88 @@ describe('Combat, Blocking, Exhausting vs Tapping, and Card Rules', () => {
       increased: false,
       decreased: false,
     });
+  });
+
+  it('validates and builds safe sky-blue Discord match result embeds with leader names', () => {
+    expect(formatMatchDuration(763)).toBe('12:43');
+    expect(formatMatchDuration(3661)).toBe('1:01:01');
+    expect(formatMatchDuration(-5)).toBe('0:00');
+
+    expect(
+      isValidDiscordWebhookUrl('https://discord.com/api/webhooks/123456789/abc_DEF-123')
+    ).toBe(true);
+    expect(
+      isValidDiscordWebhookUrl('http://discord.com/api/webhooks/123456789/abc_DEF-123')
+    ).toBe(false);
+    expect(
+      isValidDiscordWebhookUrl('https://evil.example/api/webhooks/123456789/abc')
+    ).toBe(false);
+
+    expect(validateMatchResultPayload(null)).toBeNull();
+    expect(
+      validateMatchResultPayload({
+        matchId: 'match_1',
+        winnerName: 'Alice',
+        loserName: 'Bob',
+        playerOneName: 'Alice',
+        playerOneLeader: 'Gojo',
+        playerTwoName: 'Bob',
+        playerTwoLeader: 'Dante',
+        durationSeconds: 763,
+        turns: 0,
+      })
+    ).toBeNull();
+
+    const validated = validateMatchResultPayload({
+      matchId: 'match_42!@#',
+      winnerName: '@everyone *Alice*',
+      loserName: 'Bob_2',
+      playerOneName: '@everyone *Alice*',
+      playerOneLeader: 'Gojo Satoru',
+      playerTwoName: 'Bob_2',
+      playerTwoLeader: 'Dante',
+      durationSeconds: 763,
+      turns: 18,
+    });
+    expect(validated).not.toBeNull();
+    expect(validated?.matchId).toBe('match_42');
+
+    const embedBody = buildDiscordMatchResultEmbed(validated!);
+    expect(embedBody.allowed_mentions).toEqual({ parse: [] });
+    expect(embedBody.embeds).toHaveLength(1);
+    const embed = embedBody.embeds[0];
+    expect(embed.color).toBe(DISCORD_EMBED_COLOR_SKY);
+    expect(embed.author.name).toBe('Core');
+    expect(embed.title).toBe('MATCH RESULTS');
+    expect(embed.description).toContain('\\@everyone \\*Alice\\*');
+    expect(embed.description).toContain('Bob\\_2');
+    expect(embed.fields).toEqual([
+      {
+        name: 'PLAYER ONE',
+        value: '\\@everyone \\*Alice\\*\nLeader: Gojo Satoru',
+        inline: true,
+      },
+      {
+        name: 'PLAYER TWO',
+        value: 'Bob\\_2\nLeader: Dante',
+        inline: true,
+      },
+      {
+        name: 'DURATION',
+        value: '12:43',
+        inline: true,
+      },
+      {
+        name: 'TURNS',
+        value: '18',
+        inline: true,
+      },
+    ]);
+
+    expect(sanitizePreferences({}).autoSendMatchResultToDiscord).toBe(false);
+    expect(
+      sanitizePreferences({ autoSendMatchResultToDiscord: true })
+        .autoSendMatchResultToDiscord
+    ).toBe(true);
   });
 });

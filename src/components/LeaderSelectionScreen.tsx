@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Crown,
-  Eye,
   HelpCircle,
   RotateCcw,
   Search,
@@ -14,7 +13,6 @@ import { CardZoomModal } from '@/src/components/CardZoomModal';
 import {
   ALL_CLASSES,
   BUILDABLE_CARDS,
-  getCardCostDisplay,
   isCharacterCard,
 } from '@/src/data/cardCatalog';
 import {
@@ -38,8 +36,6 @@ interface LeaderSelectionScreenProps {
   onCancel?: () => void;
   onOpenImportExport: () => void;
   onOpenRulesModal: () => void;
-  autoZoomOnHover: boolean;
-  onToggleAutoZoom: () => void;
 }
 
 export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
@@ -50,8 +46,6 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
   onCancel,
   onOpenImportExport,
   onOpenRulesModal,
-  autoZoomOnHover,
-  onToggleAutoZoom,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [seriesFilter, setSeriesFilter] = useState<SeriesName | 'ALL'>('ALL');
@@ -232,20 +226,6 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={onToggleAutoZoom}
-              title="When on, hovering a card automatically opens a large zoomed preview"
-              className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                autoZoomOnHover
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-[#1d4862] bg-[#041520] text-sky-100/80 hover:border-sky-400/50'
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              Auto-Zoom: {autoZoomOnHover ? 'On' : 'Off'}
-            </button>
-
             {hasActiveFilters && (
               <button
                 type="button"
@@ -297,8 +277,7 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
           Showing {filteredLeaders.length} of {CHARACTER_CARDS.length} potential leaders
         </span>
         <span>
-          Click a character to lead your deck ·{' '}
-          {autoZoomOnHover ? 'Hover to auto-zoom' : 'Hover + Q: Zoom'}
+          Click a character to lead your deck · Hover + Q: Zoom
         </span>
       </div>
 
@@ -374,42 +353,6 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
               </article>
             );
           })}
-        </div>
-      )}
-
-      {/* Auto-Zoom Preference Floating Preview */}
-      {autoZoomOnHover && hoveredCard && !zoomCard && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed bottom-5 left-5 z-40 hidden w-[360px] rounded-xl border border-[#255573] bg-[#061b29]/95 p-4 shadow-2xl backdrop-blur-md lg:flex lg:gap-4"
-        >
-          <div className="w-40 shrink-0">
-            <CardVisual card={hoveredCard} size="lg" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="font-mono text-[11px] text-sky-300 tabular-nums">
-              #{hoveredCard.id} · Cost {getCardCostDisplay(hoveredCard)}
-              {hoveredCard.generates !== undefined ? ` · Gen +${hoveredCard.generates}` : ''}
-            </div>
-            <div className="mt-0.5 text-base font-bold text-white leading-tight">
-              {hoveredCard.name}
-            </div>
-            <div className="mt-0.5 text-[11px] text-sky-200/75">
-              {hoveredCard.series} · {hoveredCard.type}
-              {hoveredCard.class ? ` · ${hoveredCard.class}` : ''}
-            </div>
-            {hoveredCard.abilities.length > 0 && (
-              <div className="mt-2 space-y-1 font-card text-xs leading-snug text-slate-100">
-                {hoveredCard.abilities.map((a, idx) => (
-                  <p key={idx}>
-                    {a.name ? <span className="font-bold italic">{a.name}</span> : null}
-                    {a.triggerLabel ? ` (${a.triggerLabel}): ` : a.name ? ': ' : ''}
-                    {a.text}
-                  </p>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Copy,
   Database,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -56,6 +58,7 @@ interface PreferencesPageProps {
   savedDecks: Deck[];
   stats: PlayerStats;
   onImportBackup: (payload: CoreForgeBackupPayload, mode: 'merge' | 'replace') => void;
+  onClearAllData: () => void;
 }
 
 interface ToggleRowProps {
@@ -109,6 +112,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
   savedDecks,
   stats,
   onImportBackup,
+  onClearAllData,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedExport, setCopiedExport] = useState(false);
@@ -116,6 +120,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
   const [importText, setImportText] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   const updateBattleScale = (patch: Partial<BattleScalePreferences>) => {
@@ -127,8 +132,15 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
     });
   };
 
-  const isDefaultBattleScale =
-    JSON.stringify(preferences.battleScale) === JSON.stringify(DEFAULT_BATTLE_SCALE);
+  const isDefaultBattleScale = (
+    [
+      'handCardScale',
+      'characterScale',
+      'actionZoneScale',
+      'sideZonesScale',
+      'hudScale',
+    ] as (keyof BattleScalePreferences)[]
+  ).every((k) => preferences.battleScale[k] === DEFAULT_BATTLE_SCALE[k]);
 
   const serializedBackup = useMemo(
     () => serializeAllAppData(preferences, savedDecks, stats),
@@ -397,37 +409,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
                     onClick={() => onUpdatePreferences({ tutorRevealDurationMs: opt.ms })}
                     className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
                       preferences.tutorRevealDurationMs === opt.ms
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'text-sky-200/75 hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-              <div>
-                <div className="text-sm font-semibold text-white">Auto-Zoom Hover Delay</div>
-                <p className="mt-0.5 text-xs text-sky-200/70">
-                  How long to hover before opening the magnified card view.
-                </p>
-              </div>
-              <div className="inline-flex rounded-lg border border-[#1f4b66] bg-[#041520] p-0.5 text-xs tabular-nums">
-                {(
-                  [
-                    { ms: 150, label: 'Fast' },
-                    { ms: 260, label: 'Normal' },
-                    { ms: 450, label: 'Slow' },
-                  ] as { ms: 150 | 260 | 450; label: string }[]
-                ).map((opt) => (
-                  <button
-                    key={opt.ms}
-                    type="button"
-                    onClick={() => onUpdatePreferences({ autoZoomDelayMs: opt.ms })}
-                    className={`rounded-md px-2.5 py-1 font-semibold transition-colors ${
-                      preferences.autoZoomDelayMs === opt.ms
                         ? 'bg-sky-500 text-slate-950'
                         : 'text-sky-200/75 hover:text-white'
                     }`}
@@ -741,6 +722,15 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
               checked={preferences.excludeCpuFromStats}
               onChange={(next) => onUpdatePreferences({ excludeCpuFromStats: next })}
             />
+
+            <ToggleRow
+              label="Auto-Send Match Results to Discord"
+              description="Automatically post the match result embed to Discord when an online match you host finishes. Off by default."
+              checked={preferences.autoSendMatchResultToDiscord}
+              onChange={(next) =>
+                onUpdatePreferences({ autoSendMatchResultToDiscord: next })
+              }
+            />
           </div>
         </section>
 
@@ -767,12 +757,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {(
               [
-                {
-                  key: 'boardScale',
-                  label: 'Overall Playmat Width',
-                  min: 75,
-                  max: 130,
-                },
                 {
                   key: 'handCardScale',
                   label: 'Hand Card Size',
@@ -861,12 +845,6 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
 
           <div className="grid grid-cols-1 gap-x-8 divide-y divide-[#14394f]/75 md:grid-cols-2 md:divide-y-0">
             <div className="divide-y divide-[#14394f]/75">
-              <ToggleRow
-                label="Auto-Zoom Cards on Hover"
-                description="Automatically enlarge hovered cards across Deckbuilder and Battlefield views."
-                checked={preferences.autoZoomOnHover}
-                onChange={(next) => onUpdatePreferences({ autoZoomOnHover: next })}
-              />
               <ToggleRow
                 label="Hide Starter Decks"
                 description="Hide built-in starter decks in CPU Match Setup and Online Lobby pickers."
@@ -1090,7 +1068,7 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
         </section>
       </div>
 
-      <div className="mt-6 border-t border-[#14394f] pt-4 text-center">
+      <div className="mt-6 flex flex-col items-center gap-3 border-t border-[#14394f] pt-4 text-center">
         <button
           type="button"
           onClick={() => setVersionModalOpen(true)}
@@ -1107,7 +1085,73 @@ export const PreferencesPage: React.FC<PreferencesPageProps> = ({
             {APP_VERSION_NOTES}
           </span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setConfirmClearOpen(true)}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-950/35 px-4 text-xs font-semibold text-rose-200 transition-colors hover:border-rose-400 hover:bg-rose-900/50 hover:text-white focus-visible:outline-2 focus-visible:outline-rose-400"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Clear All Data
+        </button>
       </div>
+
+      {confirmClearOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#031018]/85 p-4 backdrop-blur-sm"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="clear-data-title"
+          aria-describedby="clear-data-desc"
+          onClick={() => setConfirmClearOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setConfirmClearOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-xl border border-rose-500/45 bg-[#072030] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-rose-500/40 bg-rose-950/50 text-rose-300">
+                <AlertTriangle className="h-4.5 w-4.5" />
+              </div>
+              <div>
+                <h3 id="clear-data-title" className="text-sm font-bold text-white">
+                  Clear all local data?
+                </h3>
+                <p id="clear-data-desc" className="mt-1 text-xs leading-relaxed text-sky-100/80">
+                  This permanently deletes all saved decks, folders, match history, replays, foils, alt art selections, and preferences from this device. This cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setConfirmClearOpen(false)}
+                className="inline-flex h-9 items-center rounded-lg border border-[#255573] bg-[#041520] px-3.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmClearOpen(false);
+                  setImportText('');
+                  setImportFeedback(null);
+                  onClearAllData();
+                }}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 text-xs font-bold text-white transition-colors hover:bg-rose-500"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Yes, Clear Everything
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <VersionHistoryModal
         isOpen={versionModalOpen}

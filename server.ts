@@ -4,6 +4,11 @@ import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
+import {
+  buildDiscordMatchResultEmbed,
+  isValidDiscordWebhookUrl,
+  validateMatchResultPayload,
+} from './src/utils/discordWebhook.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -14,6 +19,11 @@ const ALLOWED_ICE_PREFIXES = ['turn:', 'turns:', 'stun:', 'stuns:'];
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
 const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+const DISCORD_RATE_LIMIT_MAX_REQUESTS = 6;
+const discordRateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+const RECENT_MATCH_TTL_MS = 10 * 60_000;
+const recentMatchIds = new Map<string, number>();
 
 function isRateLimited(clientKey: string): boolean {
   const now = Date.now();
@@ -32,6 +42,68 @@ function isRateLimited(clientKey: string): boolean {
   }
   entry.count += 1;
   return false;
+}
+
+function isDiscordRateLimited(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = discordRateLimitBuckets.get(clientKey);
+  if (!entry || now >= entry.resetAt) {
+    if (discordRateLimitBuckets.size > 5_000) {
+      for (const [k, v] of discordRateLimitBuckets) {
+        if (now >= v.resetAt) discordRateLimitBuckets.delete(k);
+      }
+    }
+    discordRateLimitBuckets.set(clientKey, {
+      count: 1,
+      resetAt: now + RATE_LIMIT_WINDOW_MS,
+    });
+    return false;
+  }
+  if (entry.count >= DISCORD_RATE_LIMIT_MAX_REQUESTS) {
+    return true;
+  }
+  entry.count += 1;
+  return false;
+}
+
+function wasMatchRecentlyPosted(matchId: string): boolean {
+  const now = Date.now();
+  const seenAt = recentMatchIds.get(matchId);
+  if (seenAt !== undefined && now - seenAt < RECENT_MATCH_TTL_MS) {
+    return true;
+  }
+  if (recentMatchIds.size > 2_000) {
+    for (const [k, ts] of recentMatchIds) {
+      if (now - ts >= RECENT_MATCH_TTL_MS) recentMatchIds.delete(k);
+    }
+  }
+  return false;
+}
+
+function isSameOriginOrAllowed(req: express.Request): boolean {
+  const originHeader = req.get('origin');
+  if (!originHeader) {
+    // Allow direct same-origin server/curl checks only if no cross-site origin header is sent.
+    return true;
+  }
+  let originHost = '';
+  try {
+    originHost = new URL(originHeader).host.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim().toLowerCase();
+  const hostHeader = (req.get('host') || '').toLowerCase();
+  if (originHost && (originHost === forwardedHost || originHost === hostHeader)) {
+    return true;
+  }
+
+  const extraOrigins = stripOuterQuotes(process.env.DISCORD_ALLOWED_ORIGINS || '')
+    .split(/[,;\s]+/)
+    .map((o) => o.trim().toLowerCase())
+    .filter(Boolean);
+  return extraOrigins.includes(originHeader.toLowerCase());
 }
 
 function stripOuterQuotes(value: string): string {
@@ -96,6 +168,66 @@ async function startServer() {
       hasTurn: iceServers.length > 0,
       iceServers,
     });
+  });
+
+  app.post('/api/discord/match-result', express.json({ limit: '16kb' }), async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    if (!isSameOriginOrAllowed(req)) {
+      res.status(403).json({ error: 'Origin not allowed.' });
+      return;
+    }
+
+    const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isDiscordRateLimited(clientKey)) {
+      res.status(429).json({ error: 'Too many Discord posts. Please wait a moment.' });
+      return;
+    }
+
+    const payload = validateMatchResultPayload(req.body);
+    if (!payload) {
+      res.status(400).json({ error: 'Invalid match result data.' });
+      return;
+    }
+
+    const webhookUrl = stripOuterQuotes(process.env.DISCORD_WEBHOOK_URL || '');
+    if (!webhookUrl) {
+      res.status(503).json({ error: 'Discord webhook is not configured on this server yet.' });
+      return;
+    }
+    if (!isValidDiscordWebhookUrl(webhookUrl)) {
+      res.status(500).json({ error: 'Configured Discord webhook URL is invalid.' });
+      return;
+    }
+
+    if (wasMatchRecentlyPosted(payload.matchId)) {
+      res.json({ ok: true, duplicate: true });
+      return;
+    }
+
+    try {
+      const embedBody = buildDiscordMatchResultEmbed(payload);
+      const discordRes = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(embedBody),
+      });
+
+      if (!discordRes.ok) {
+        if (discordRes.status === 429) {
+          res.status(429).json({ error: 'Discord is rate-limiting posts right now. Try again shortly.' });
+          return;
+        }
+        res.status(502).json({ error: 'Discord rejected the match result webhook request.' });
+        return;
+      }
+
+      recentMatchIds.set(payload.matchId, Date.now());
+      res.json({ ok: true });
+    } catch {
+      res.status(502).json({ error: 'Failed to reach Discord. Please try again.' });
+    }
   });
 
   app.all('/api/*', (_req, res) => {

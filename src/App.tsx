@@ -193,6 +193,36 @@ export default function App() {
     showNotice('Preferences reset to defaults');
   }, [showNotice]);
 
+  const handleClearAllData = useCallback(() => {
+    try {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith('core_forge_')) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => window.localStorage.removeItem(key));
+    } catch {
+      // Ignore storage access errors
+    }
+
+    setSavedDecks([]);
+    setDeckFolders([]);
+    setActiveDeck(createEmptyDeck('Starter Deck'));
+    setLeaderSelectOpen(true);
+    setStats(createEmptyStats());
+    setSavedReplays([]);
+    setActiveReplay(null);
+    setPreferences({
+      ...DEFAULT_USER_PREFERENCES,
+      battleScale: { ...DEFAULT_USER_PREFERENCES.battleScale },
+      altArtCards: {},
+      foilCards: {},
+    });
+    showNotice('All local data cleared');
+  }, [showNotice]);
+
   const handleRecordMatchResult = useCallback((result: MatchResultPayload) => {
     setStats((prev) => recordMatchResult(prev, result));
   }, []);
@@ -686,6 +716,7 @@ export default function App() {
             savedDecks={savedDecks}
             stats={stats}
             onImportBackup={handleImportBackup}
+            onClearAllData={handleClearAllData}
           />
         ) : activePage === 'rules' ? (
           <RulebookPage onBackToDeckbuilder={() => setActivePage('deckbuilder')} />
@@ -708,10 +739,6 @@ export default function App() {
             }
             onOpenImportExport={() => setImportExportOpen(true)}
             onOpenRulesModal={() => setRulesModalOpen(true)}
-            autoZoomOnHover={preferences.autoZoomOnHover}
-            onToggleAutoZoom={() =>
-              handleUpdatePreferences({ autoZoomOnHover: !preferences.autoZoomOnHover })
-            }
           />
         ) : (
           <DeckbuilderWorkspace
@@ -722,10 +749,6 @@ export default function App() {
             onOpenImportExport={() => setImportExportOpen(true)}
             onOpenRulesModal={() => setRulesModalOpen(true)}
             onSaveDeck={handleSaveDeck}
-            autoZoomOnHover={preferences.autoZoomOnHover}
-            onToggleAutoZoom={() =>
-              handleUpdatePreferences({ autoZoomOnHover: !preferences.autoZoomOnHover })
-            }
             defaultLegalOnly={preferences.defaultLegalOnly}
             gridDensity={preferences.gridDensity}
           />

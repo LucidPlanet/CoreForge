@@ -179,6 +179,7 @@ export interface UserPreferences {
   cpuSpeed: CpuSpeedPreset;
   autoStepSetupDraw: boolean;
   excludeCpuFromStats: boolean;
+  autoSendMatchResultToDiscord: boolean;
 
   // Deckbuilder
   autoZoomOnHover: boolean;
@@ -225,6 +226,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   cpuSpeed: 'normal',
   autoStepSetupDraw: true,
   excludeCpuFromStats: false,
+  autoSendMatchResultToDiscord: false,
   autoZoomOnHover: false,
   hideStarterDecks: false,
   defaultLegalOnly: false,
@@ -435,10 +437,11 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
       typeof obj.excludeCpuFromStats === 'boolean'
         ? obj.excludeCpuFromStats
         : DEFAULT_USER_PREFERENCES.excludeCpuFromStats,
-    autoZoomOnHover:
-      typeof obj.autoZoomOnHover === 'boolean'
-        ? obj.autoZoomOnHover
-        : DEFAULT_USER_PREFERENCES.autoZoomOnHover,
+    autoSendMatchResultToDiscord:
+      typeof obj.autoSendMatchResultToDiscord === 'boolean'
+        ? obj.autoSendMatchResultToDiscord
+        : DEFAULT_USER_PREFERENCES.autoSendMatchResultToDiscord,
+    autoZoomOnHover: false,
     hideStarterDecks:
       typeof obj.hideStarterDecks === 'boolean'
         ? obj.hideStarterDecks
@@ -458,14 +461,13 @@ export function loadPreferences(): UserPreferences {
       return sanitizePreferences(JSON.parse(raw));
     }
     // Migrate legacy flags if first time loading unified preferences
-    const legacyAutoZoom = window.localStorage.getItem(LEGACY_AUTO_ZOOM_KEY) === 'true';
     const legacyHideStarters = window.localStorage.getItem(LEGACY_HIDE_STARTERS_KEY) === 'true';
     return {
       ...DEFAULT_USER_PREFERENCES,
       battleScale: { ...DEFAULT_BATTLE_SCALE },
       altArtCards: {},
       foilCards: {},
-      autoZoomOnHover: legacyAutoZoom,
+      autoZoomOnHover: false,
       hideStarterDecks: legacyHideStarters,
     };
   } catch {
@@ -481,7 +483,7 @@ export function loadPreferences(): UserPreferences {
 export function persistPreferences(prefs: UserPreferences): void {
   try {
     window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-    window.localStorage.setItem(LEGACY_AUTO_ZOOM_KEY, String(prefs.autoZoomOnHover));
+    window.localStorage.setItem(LEGACY_AUTO_ZOOM_KEY, 'false');
     window.localStorage.setItem(LEGACY_HIDE_STARTERS_KEY, String(prefs.hideStarterDecks));
   } catch {
     // Ignore storage errors

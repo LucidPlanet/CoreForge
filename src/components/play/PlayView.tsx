@@ -163,6 +163,10 @@ import {
   setMusicMuted,
   stopBattleMusic,
 } from '@/src/utils/soundEffects';
+import {
+  MatchResultWebhookPayload,
+  postMatchResultToDiscord,
+} from '@/src/utils/discordWebhook';
 import { MatchHistoryEntry } from '@/src/utils/statsStorage';
 
 export type PlayMode = 'cpu' | 'online';
@@ -360,6 +364,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     charactersDefeated: 0,
     recorded: false,
   });
+  const discordSnapshotRef = useRef<MatchResultWebhookPayload | null>(null);
+  const discordAutoSentMatchIdRef = useRef<string | null>(null);
+  const [discordPostState, setDiscordPostState] = useState<{
+    matchId: string | null;
+    status: 'idle' | 'sending' | 'sent' | 'error';
+    error: string | null;
+  }>({ matchId: null, status: 'idle', error: null });
 
   // Q / Auto-Zoom & Sticky Left Card Info Panel state
   const [hoveredCard, setHoveredCard] = useState<{
@@ -376,7 +387,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
     instanceId?: string;
     placement: 'top' | 'bottom';
   } | null>(null);
-  const hoverTimerRef = useRef<number | null>(null);
   const [cardInfoCollapsed, setCardInfoCollapsed] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 900 : false
   );
@@ -561,9 +571,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
       ? { player1: localCosmetics, player2: oppCosmetics }
       : { player1: oppCosmetics, player2: localCosmetics };
   }, [viewerId, localCosmetics, isOnlineMatch, peer.opponentCosmetics]);
-  const autoZoomOnHover = preferences.autoZoomOnHover;
-  const onToggleAutoZoom = () =>
-    onUpdatePreferences({ autoZoomOnHover: !preferences.autoZoomOnHover });
 
   const isMatchActive = Boolean(gameState);
   const isMatchInProgress = Boolean(gameState && !gameState.winnerId);
@@ -820,6 +827,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
         charactersDefeated: 0,
         recorded: false,
       };
+      discordSnapshotRef.current = null;
+      discordAutoSentMatchIdRef.current = null;
+      setDiscordPostState({ matchId: null, status: 'idle', error: null });
     } else if (!gameState.winnerId) {
       setGuestRematchSent(false);
       if (!matchSessionRef.current.id || matchSessionRef.current.recorded) {
@@ -831,6 +841,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
           charactersDefeated: 0,
           recorded: false,
         };
+        discordSnapshotRef.current = null;
+        discordAutoSentMatchIdRef.current = null;
+        setDiscordPostState({ matchId: null, status: 'idle', error: null });
       }
       if (
         matchSessionRef.current.id &&
@@ -2316,6 +2329,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
       });
     }
 
+    const p1 = gameState.players.player1;
+    const p2 = gameState.players.player2;
+    const winnerPlayer = gameState.players[gameState.winnerId];
+    const loserPlayer = gameState.players[getOpponentId(gameState.winnerId)];
+    if (isOnlineMatch && peer.role === 'host') {
+      const p1LeaderName =
+        (p1.leaderId ? getCardById(p1.leaderId)?.name : undefined) ?? 'Unknown';
+      const p2LeaderName =
+        (p2.leaderId ? getCardById(p2.leaderId)?.name : undefined) ?? 'Unknown';
+      discordSnapshotRef.current = {
+        matchId,
+        winnerName: winnerPlayer.name,
+        loserName: loserPlayer.name,
+        playerOneName: p1.name,
+        playerOneLeader: p1LeaderName,
+        playerTwoName: p2.name,
+        playerTwoLeader: p2LeaderName,
+        durationSeconds,
+        turns: gameState.turnNumber,
+      };
+      setDiscordPostState({ matchId, status: 'idle', error: null });
+    }
+
     if (!isOnlineMatch && cpuReplayRef.current && !cpuReplayRef.current.finalized) {
       cpuReplayRef.current.finalized = true;
       const replay = buildReplayFromSession({
@@ -2338,6 +2374,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     viewerId,
     opponentId,
     isOnlineMatch,
+    peer.role,
     peer.localDeckInfo,
     peer.opponentInfo,
     cpuMatchConfig,
@@ -2345,6 +2382,59 @@ export const PlayView: React.FC<PlayViewProps> = ({
     onSaveReplay,
     preferences.soundEffectsEnabled,
     preferences.excludeCpuFromStats,
+  ]);
+
+  const sendMatchResultToDiscord = useCallback(async () => {
+    if (!isOnlineMatch || peer.role !== 'host') return;
+    const snapshot = discordSnapshotRef.current;
+    if (!snapshot) return;
+    setDiscordPostState((prev) => {
+      if (
+        prev.matchId === snapshot.matchId &&
+        (prev.status === 'sending' || prev.status === 'sent')
+      ) {
+        return prev;
+      }
+      return { matchId: snapshot.matchId, status: 'sending', error: null };
+    });
+
+    const outcome = await postMatchResultToDiscord(snapshot);
+    setDiscordPostState((prev) => {
+      if (discordSnapshotRef.current?.matchId !== snapshot.matchId) {
+        return prev;
+      }
+      if (outcome.ok) {
+        return { matchId: snapshot.matchId, status: 'sent', error: null };
+      }
+      return {
+        matchId: snapshot.matchId,
+        status: 'error',
+        error: outcome.error || 'Could not post match result to Discord.',
+      };
+    });
+  }, [isOnlineMatch, peer.role]);
+
+  useEffect(() => {
+    if (
+      !isOnlineMatch ||
+      peer.role !== 'host' ||
+      !preferences.autoSendMatchResultToDiscord ||
+      !gameState?.winnerId
+    ) {
+      return;
+    }
+    const snapshot = discordSnapshotRef.current;
+    if (!snapshot) return;
+    if (discordAutoSentMatchIdRef.current === snapshot.matchId) return;
+    discordAutoSentMatchIdRef.current = snapshot.matchId;
+    void sendMatchResultToDiscord();
+  }, [
+    isOnlineMatch,
+    peer.role,
+    preferences.autoSendMatchResultToDiscord,
+    gameState?.winnerId,
+    discordPostState.matchId,
+    sendMatchResultToDiscord,
   ]);
 
   // Persist completed online match replay once received/built (align ID with MatchHistoryEntry if available)
@@ -2367,29 +2457,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (safeId && getCardById(safeId)) {
         setInspectedPanelCard({ cardId: safeId, ownerId, instanceId, source: 'Hovered' });
       }
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
-      if (
-        autoZoomOnHover &&
-        safeId &&
-        !cardModalRequest &&
-        !pileModal &&
-        !gameState?.pendingInteraction
-      ) {
-        hoverTimerRef.current = window.setTimeout(() => {
-          setZoomedCardState({ cardId: safeId, ownerId });
-        }, preferences.autoZoomDelayMs);
-      }
     },
-    [
-      autoZoomOnHover,
-      preferences.autoZoomDelayMs,
-      cardModalRequest,
-      pileModal,
-      gameState?.pendingInteraction,
-    ]
+    []
   );
 
   const handleStartPeek = useCallback(
@@ -2400,10 +2469,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
       instanceId?: string
     ) => {
       if (cardId === HIDDEN_CARD_ID || !getCardById(cardId)) return;
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
       peekActiveRef.current = true;
       setInspectedPanelCard({ cardId, ownerId, instanceId, source: 'Peeked' });
       setPeekCardState({ cardId, ownerId, instanceId, placement });
@@ -4738,10 +4803,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const maxUByHeight = availArenaH / totalRowUnits;
   const fitU = Math.max(22, Math.min(maxUByWidth, maxUByHeight));
   const baseTargetU = Math.min(fitU, 128);
-  const unitW = Math.max(
-    22,
-    Math.min(fitU, baseTargetU * (battleScale.boardScale / 100))
-  );
+  const unitW = Math.max(22, Math.min(fitU, baseTargetU));
 
   const sideColPx = Math.floor(unitW * sideRel);
   const midColPx = Math.floor(unitW * midRel);
@@ -5149,29 +5211,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     Quick Preferences
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onToggleAutoZoom();
-                      setMoreMenuOpen(false);
-                    }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-xs font-medium text-sky-100 hover:bg-[#0a293d]"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ZoomIn className="h-4 w-4 text-sky-300" />
-                      Tap/Hover Zoom
-                    </span>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        autoZoomOnHover
-                          ? 'bg-sky-500/25 text-sky-200'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {autoZoomOnHover ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
-
                   <div className="my-1 border-t border-[#14394f]" />
 
                   <button
@@ -5354,20 +5393,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
               aria-pressed={quickPrefsOpen}
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleAutoZoom}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                autoZoomOnHover
-                  ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-                  : 'border-[#1f4b66] text-sky-200/80 hover:text-white'
-              }`}
-              title="Toggle automatic hover card zoom (or press Q anytime)"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
-              {autoZoomOnHover ? 'Auto-Zoom On' : 'Q to Zoom'}
             </button>
 
             <button
@@ -7126,6 +7151,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 }
               : undefined;
           })()
+        }
+        discordPostStatus={discordPostState.status}
+        discordPostError={discordPostState.error}
+        onSendToDiscord={
+          isOnlineMatch && peer.role === 'host'
+            ? () => {
+                void sendMatchResultToDiscord();
+              }
+            : undefined
         }
       />
 
