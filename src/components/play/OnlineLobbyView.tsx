@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   Coins,
   Copy,
-  Crown,
+  Cpu,
   Eye,
   EyeOff,
   Globe,
@@ -34,6 +35,15 @@ import {
   formatTurnTimer,
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
+import {
+  CustomRulesPanel,
+  CustomRulesSummaryCard,
+} from '@/src/components/play/CustomRulesPanel';
+import {
+  CustomMatchRules,
+  loadSavedCustomRules,
+  persistSavedCustomRules,
+} from '@/src/engine/customRules';
 
 type PeerMatchHandle = ReturnType<typeof usePeerMatch>;
 
@@ -46,6 +56,9 @@ interface OnlineLobbyViewProps {
   hideStarterDecks: boolean;
   onToggleHideStarterDecks: () => void;
   defaultTurnTimerSeconds: number;
+  customMode?: boolean;
+  onBackToModes?: () => void;
+  onSwitchToCpu?: () => void;
   onHoverCard?: (cardId: CardId | null) => void;
 }
 
@@ -58,6 +71,9 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   hideStarterDecks,
   onToggleHideStarterDecks,
   defaultTurnTimerSeconds,
+  customMode = false,
+  onBackToModes,
+  onSwitchToCpu,
   onHoverCard,
 }) => {
   const [tab, setTab] = useState<'host' | 'join'>(() =>
@@ -77,6 +93,17 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
   const [lastEnabledTimerSeconds, setLastEnabledTimerSeconds] = useState<number>(() =>
     sanitizeTurnTimerSeconds(peer.roomTurnTimerSeconds ?? defaultTurnTimerSeconds)
   );
+  const [hostCustomRules, setHostCustomRulesState] = useState<CustomMatchRules>(() =>
+    peer.roomCustomRules ?? loadSavedCustomRules()
+  );
+
+  const handleHostCustomRulesChange = (next: CustomMatchRules) => {
+    setHostCustomRulesState(next);
+    persistSavedCustomRules(next);
+    if (customMode) {
+      peer.setHostCustomRules(next);
+    }
+  };
 
   useEffect(() => {
     if (peer.roomTurnTimerSeconds) {
@@ -191,7 +218,12 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
       setNamePromptIntent('host');
       return;
     }
-    peer.createRoom(trimmedName, selectedDeck, peer.roomTurnTimerSeconds);
+    peer.createRoom(
+      trimmedName,
+      selectedDeck,
+      peer.roomTurnTimerSeconds,
+      customMode ? hostCustomRules : null
+    );
   };
 
   const handleJoinRoomClick = () => {
@@ -208,18 +240,60 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
       setNamePromptIntent('start');
       return;
     }
-    peer.startOnlineMatch(firstPlayerChoice, peer.roomTurnTimerSeconds);
+    peer.startOnlineMatch(
+      firstPlayerChoice,
+      peer.roomTurnTimerSeconds,
+      customMode ? hostCustomRules : peer.roomCustomRules
+    );
   };
+
+  const showHostCustomRulesEditor =
+    customMode &&
+    peer.role !== 'guest' &&
+    tab === 'host';
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      {customMode && (onBackToModes || onSwitchToCpu) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {onBackToModes && (
+            <button
+              type="button"
+              onClick={() => {
+                if (isLockedInSession) peer.leaveRoom();
+                onBackToModes();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Other Modes
+            </button>
+          )}
+          {onSwitchToCpu && (
+            <button
+              type="button"
+              onClick={() => {
+                if (isLockedInSession) peer.leaveRoom();
+                onSwitchToCpu();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+            >
+              <Cpu className="h-3.5 w-3.5 text-sky-400" />
+              Switch to vs. CPU
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="mb-6 flex flex-col gap-3 border-b border-[#14394f] pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Play Online (P2P)
+            {customMode ? 'Custom Match · Online (P2P)' : 'Play Online (P2P)'}
           </h1>
           <p className="mt-1 text-sm text-sky-100/75">
-            Host or join a live room with a 6-character code.
+            {customMode
+              ? 'Host determines the custom rules.'
+              : 'Host or join a live room with a 6-character code.'}
           </p>
         </div>
 
@@ -238,8 +312,7 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
         {/* Left: Deck Selector */}
         <section className="flex flex-col rounded-xl border border-[#14394f] bg-[#072030] p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <h2 className="flex items-center gap-2 text-base font-bold text-white">
-              <Crown className="h-4 w-4 text-sky-400" />
+            <h2 className="text-base font-bold text-white">
               Your Online Deck
             </h2>
 
@@ -792,6 +865,10 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
                       </span>
                     </div>
 
+                    {peer.roomCustomRules && (
+                      <CustomRulesSummaryCard rules={peer.roomCustomRules} />
+                    )}
+
                     <div className="flex items-center gap-2.5 text-xs text-sky-200/80">
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
                       <span>Waiting for the host to start the match…</span>
@@ -803,6 +880,17 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
           </div>
         </section>
       </div>
+
+      {showHostCustomRulesEditor && (
+        <div className="mt-6">
+          <CustomRulesPanel
+            rules={hostCustomRules}
+            onChange={handleHostCustomRulesChange}
+            title="Host Custom Rules"
+            subtitle="Custom matches cannot be sent to Discord."
+          />
+        </div>
+      )}
 
       <PlayerNameModal
         isOpen={namePromptIntent !== null}
@@ -824,11 +912,20 @@ export const OnlineLobbyView: React.FC<OnlineLobbyViewProps> = ({
           setNamePromptIntent(null);
           onSavePlayerName(cleanName);
           if (pending === 'host' && selectedDeck) {
-            peer.createRoom(cleanName, selectedDeck, peer.roomTurnTimerSeconds);
+            peer.createRoom(
+              cleanName,
+              selectedDeck,
+              peer.roomTurnTimerSeconds,
+              customMode ? hostCustomRules : null
+            );
           } else if (pending === 'join' && selectedDeck && joinCodeInput.length >= 4) {
             peer.joinRoom(joinCodeInput, cleanName, selectedDeck);
           } else if (pending === 'start') {
-            peer.startOnlineMatch(firstPlayerChoice, peer.roomTurnTimerSeconds);
+            peer.startOnlineMatch(
+              firstPlayerChoice,
+              peer.roomTurnTimerSeconds,
+              customMode ? hostCustomRules : peer.roomCustomRules
+            );
           }
         }}
       />

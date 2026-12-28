@@ -1,0 +1,46 @@
+﻿Core Tutorial Script
+Setup
+* Player: 10 Core Health, 2 Energy. Opening hand: Toji Fushiguro, Ruby Rose, The Fang of Leviathan, Formify.
+* Opponent: 8 Core Health, 5 Energy.
+* Player draws: Turn 1, Yuji Itadori. Turn 3, Ruby Rose (Silver Eyed). Turns 5 and 7, any card.
+* Lock: Only the highlighted action is allowed, except at the two choice points. Deckbuilding rules are ignored here.
+Turn 1 (Player): Energy and characters
+Tutorial: “Welcome to Core! The goal of the game is to reduce your opponent’s Core Health to 0.”
+Setup: 2 + 1 = 3 Energy. Draw.
+Tutorial: “Toji has 4 Power, 4 Defense and generates 2 Core Energy each of your turns. He costs 3 Core Energy, play him in a character zone!”
+Player: Play Toji Fushiguro (cost 3). Energy 2.
+Turn 2 (Opponent)
+Energy 3. Plays Rachel Amber (cost 2). Energy 1.
+Turn 3 (Player): Attacking and blocking
+Setup: 0 + 1 + 2 = 3 Energy. Draw.
+Tutorial: “See that? You generated 1 Core Energy like normal, but Toji paid you 2 more.”
+Tutorial: “Play Ruby Rose from your hand, then attack with Toji!”
+Player: Play Ruby Rose (cost 2), then attack with Toji. Energy 1.
+Opponent: Blocks with Rachel. She is defeated, and Toji drops to 3 Defense. Opponent stays at 8 health.
+Tutorial: “Because Rachel only has 2 defense, she was defeated by Toji. Because she blocked Toji’s attack, however, your opponent didn’t take any damage to their Core Health.”
+Turn 4 (Opponent): Exhausted characters
+Energy 5. Plays Jaune Arc (cost 2) and attacks. Energy 3. Ruby’s Sniper Form deals 1 damage to Jaune first, leaving him at 2 Defense.
+Tutorial: “Toji attacked, so he is exhausted and can’t block. He’s also still hurt. Block with Ruby, or take the hit?”
+Choice 1
+* Block: Ruby would be defeated. “You’ll want her next turn. Try again.” Rewind.
+* No block: Player drops to 8. “Good. Health can be spent to keep the right character, or your generation tempo.”
+Turn 5 (Player): Tap abilities, lasting damage and Reactions
+Setup: 1 + 1 + 2 + 1 = 5 Energy. Draw. Your characters untap and Defense resets.
+Tutorial: “Jaune is still at 2 Defense. His side doesn’t reset until his Setup. Use Ruby Rose’s Tap ability and defeat him!”
+Player: Tap Ruby (Scythe Form) to deal 2 damage to Jaune. He is defeated. 
+Tutorial: “Good! The field is clear, attack with Toji.” Opponent drops to 4.
+Tutorial: “Tapping uses a character up until your next turn. Now set The Fang of Leviathan face-down. It’s a Reaction, so you can use it on your Opponent’s turn.”
+Player: Set Rewritten. Energy stays 5.
+Turn 6 (Opponent): Using a Reaction
+Energy 4. Plays Toji Fushiguro (cost 3) and Light Yagami (cost 1). Attacks with Toji. Energy 0.
+Tutorial: “Ruby is tapped and Toji is exhausted. You have no blockers, but you do have a plan.”
+Player: Activate The Fang of Leviathan (cost 3). The Opponent’s Toji is tapped, disabled. Energy 2. You stay at 8.
+Turn 7 (Player): Formify, Snap and the win
+Setup: 2 + 1 + 2 + 1 = 6 Energy. Draw.
+Tutorial: “Some characters have stronger Forms. Use the card Formify to play Ruby Rose (Silver Eyed).”
+Player: Play Formify (cost 4, matching the Form) to place Ruby Rose (Silver Eyed) on Ruby. Energy 2.
+Tutorial: “Your Opponent is at 4, and Light is ready to block. Find the win.”
+Choice 2
+* Solution: Snap Silver Eyes. Light loses 2 Power, hits 0 and is defeated. Attack with Toji for 4. You win.
+* Attack with both: Light blocks Toji, Ruby deals 3, and the Opponent survives at 1. Rewind with the hint: “Read Ruby’s new ability.”
+Tutorial: “Snap works like Tap, but at any time, even on your Opponent’s turn. You won! Good job.”

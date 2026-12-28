@@ -9,7 +9,7 @@ import type { CardCosmeticsSnapshot } from '@/src/utils/preferencesStorage';
 
 interface MeterProps {
   value: number;
-  max: number;
+  max: number | null;
   tone: 'player' | 'cpu';
   label: string;
 }
@@ -228,7 +228,7 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
       }
       transition={{ type: 'tween', duration: isLoss ? 0.22 : 0.28 }}
       className={`@container relative flex aspect-[5/7] w-full flex-col items-center justify-between overflow-visible rounded-lg border-2 p-1 @[64px]:p-1.5 @[76px]:p-2 shadow-inner ${borderClass}`}
-      aria-label={`${label} Core Energy ${value} of ${max}`}
+      aria-label={`${label} Core Energy ${value}${max !== null ? ` of ${max}` : ''}`}
     >
       <span className="font-sans text-[7px] @[64px]:text-[8.5px] @[82px]:text-[10px] @[104px]:text-[11px] font-bold tracking-wider uppercase text-slate-200/90 text-center leading-none">
         <span className="@[62px]:hidden">ENG</span>
@@ -300,7 +300,7 @@ export const CoreEnergyZone: React.FC<MeterProps> = ({ value, max, tone, label }
         >
           {value}
           <span className="hidden @[60px]:inline text-[9px] @[68px]:text-xs @[90px]:text-sm font-medium text-slate-400">
-            /{max}
+            /{max === null ? '∞' : max}
           </span>
         </motion.div>
 

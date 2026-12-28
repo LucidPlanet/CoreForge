@@ -1,4 +1,5 @@
 import { getCardById } from '@/src/data/cardCatalog';
+import { CustomMatchRules, sanitizeCustomRules } from '@/src/engine/customRules';
 import { applyAction, createGameState } from '@/src/engine/reducer';
 import {
   CardId,
@@ -27,6 +28,7 @@ export interface ReplayMatchSetup {
   startingPlayerId: PlayerId;
   seed: number;
   turnTimerSeconds: number | null;
+  customRules?: CustomMatchRules;
   playerCosmetics?: Record<PlayerId, CardCosmeticsSnapshot>;
 }
 
@@ -205,6 +207,7 @@ export function buildReplayTimeline(replay: CoreForgeReplay): ReplayStep[] {
     startingPlayerId: replay.setup.startingPlayerId,
     seed: replay.setup.seed,
     turnTimerSeconds: replay.setup.turnTimerSeconds,
+    ...(replay.setup.customRules ? { customRules: replay.setup.customRules } : {}),
   });
 
   const steps: ReplayStep[] = [
@@ -416,6 +419,9 @@ export function parseAndValidateReplay(
         typeof setup.turnTimerSeconds === 'number' && setup.turnTimerSeconds > 0
           ? Math.round(setup.turnTimerSeconds)
           : null,
+      ...(setup.customRules && typeof setup.customRules === 'object'
+        ? { customRules: sanitizeCustomRules(setup.customRules) }
+        : {}),
       playerCosmetics:
         setup.playerCosmetics && typeof setup.playerCosmetics === 'object'
           ? {

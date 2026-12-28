@@ -931,7 +931,8 @@ export function dealCoreDamage(
 export function gainCoreEnergy(state: GameState, playerId: PlayerId, amount: number): GameState {
   if (amount <= 0) return state;
   const p = state.players[playerId];
-  const nextEnergy = Math.min(MAX_CORE_ENERGY, p.coreEnergy + amount);
+  const cap = state.customRules ? state.customRules.energyCap : MAX_CORE_ENERGY;
+  const nextEnergy = cap === null ? p.coreEnergy + amount : Math.min(cap, p.coreEnergy + amount);
   return {
     ...state,
     players: {

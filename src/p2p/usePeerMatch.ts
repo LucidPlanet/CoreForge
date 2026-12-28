@@ -2,7 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Peer, { DataConnection } from 'peerjs';
 import { validateDeck } from '@/src/engine/deckValidation';
 import {
-  HAND_LIMIT_THRESHOLD,
+  CustomMatchRules,
+  isHandWithinLimit,
+  sanitizeCustomRules,
+} from '@/src/engine/customRules';
+import {
   applyAction,
   createGameState,
   hasAnyLegalBlocker,
@@ -92,6 +96,7 @@ type PeerMessage =
       hostLeaderId: CardId | null;
       hostCosmetics?: CardCosmeticsSnapshot;
       turnTimerSeconds: number | null;
+      customRules?: CustomMatchRules | null;
     }
   | { type: 'COSMETICS_SYNC'; cosmetics: CardCosmeticsSnapshot }
   | { type: 'CHOOSING_STATE'; choosing: PeerChoosingSignal | null }
@@ -163,6 +168,7 @@ export function usePeerMatch(
     defaultTurnTimerEnabled ? safeDefaultSeconds : null
   );
   const [remainingTurnSeconds, setRemainingTurnSeconds] = useState<number | null>(null);
+  const [roomCustomRules, setRoomCustomRules] = useState<CustomMatchRules | null>(null);
 
   // Authoritative state for Host, sanitized mirror state for Guest
   const [matchState, setMatchState] = useState<GameState | null>(null);
@@ -185,6 +191,7 @@ export function usePeerMatch(
   const roomTurnTimerRef = useRef<number | null>(
     defaultTurnTimerEnabled ? safeDefaultSeconds : null
   );
+  const roomCustomRulesRef = useRef<CustomMatchRules | null>(null);
   const hostRemainingSecondsRef = useRef<number | null>(null);
   const lastTurnKeyRef = useRef<string>('');
   const hostReplaySetupRef = useRef<ReplayMatchSetup | null>(null);
@@ -528,11 +535,34 @@ export function usePeerMatch(
             hostLeaderId: hostDeckRef.current?.leaderId ?? null,
             hostCosmetics: hostCosmeticsRef.current,
             turnTimerSeconds: normalized,
+            customRules: roomCustomRulesRef.current,
           });
         }
       }
     },
     [role, status, sendToPeer, syncHostStateToBoth, syncTimerToBoth]
+  );
+
+  // Update room custom rules before/during lobby (Host only, synced live to Guest)
+  const setHostCustomRules = useCallback(
+    (rules: CustomMatchRules | null) => {
+      const normalized = rules ? sanitizeCustomRules(rules) : null;
+      roomCustomRulesRef.current = normalized;
+      setRoomCustomRules(normalized);
+
+      if (role === 'host' && status === 'connected_lobby') {
+        sendToPeer({
+          type: 'LOBBY_INFO',
+          hostName: hostNameRef.current,
+          hostDeckName: hostDeckRef.current?.name ?? 'Host Deck',
+          hostLeaderId: hostDeckRef.current?.leaderId ?? null,
+          hostCosmetics: hostCosmeticsRef.current,
+          turnTimerSeconds: roomTurnTimerRef.current,
+          customRules: normalized,
+        });
+      }
+    },
+    [role, status, sendToPeer]
   );
 
   // Host automatically steps SETUP, DRAW, non-discard END, and un-blockable BLOCK phases (same cadence as vs CPU)
@@ -544,7 +574,7 @@ export function usePeerMatch(
 
     const activePlayer = matchState.players[matchState.activePlayerId];
     const shouldAutoEnd =
-      matchState.phase === 'END' && activePlayer.hand.length <= HAND_LIMIT_THRESHOLD;
+      matchState.phase === 'END' && isHandWithinLimit(activePlayer.hand.length, matchState);
     const defenderId: PlayerId = matchState.activePlayerId === 'player1' ? 'player2' : 'player1';
     const shouldAutoSkipBlock =
       matchState.phase === 'COMBAT_DECLARE_BLOCKERS' &&
@@ -561,7 +591,7 @@ export function usePeerMatch(
         const curr = hostStateRef.current;
         if (!curr || curr.winnerId || curr.pendingInteraction || curr.responseWindow) return;
         const currActive = curr.players[curr.activePlayerId];
-        const currAutoEnd = curr.phase === 'END' && currActive.hand.length <= HAND_LIMIT_THRESHOLD;
+        const currAutoEnd = curr.phase === 'END' && isHandWithinLimit(currActive.hand.length, curr);
         const currDefenderId: PlayerId = curr.activePlayerId === 'player1' ? 'player2' : 'player1';
         const currAutoSkipBlock =
           curr.phase === 'COMBAT_DECLARE_BLOCKERS' &&
@@ -627,7 +657,7 @@ export function usePeerMatch(
       // Don't drain clock during automatic Setup/Draw/End transition
       const currAutoEnd =
         curr.phase === 'END' &&
-        curr.players[curr.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD;
+        isHandWithinLimit(curr.players[curr.activePlayerId].hand.length, curr);
       if (
         (curr.phase === 'SETUP' || curr.phase === 'DRAW' || currAutoEnd) &&
         !curr.pendingInteraction &&
@@ -990,6 +1020,7 @@ export function usePeerMatch(
               hostLeaderId: hostDeckRef.current?.leaderId ?? null,
               hostCosmetics: hostCosmeticsRef.current,
               turnTimerSeconds: roomTurnTimerRef.current,
+              customRules: roomCustomRulesRef.current,
             });
           } else if (msg.type === 'COSMETICS_SYNC') {
             const nextGuestCosmetics = sanitizeCardCosmeticsSnapshot(msg.cosmetics);
@@ -1046,6 +1077,9 @@ export function usePeerMatch(
             });
             setRoomTurnTimerSeconds(msg.turnTimerSeconds);
             roomTurnTimerRef.current = msg.turnTimerSeconds;
+            const syncedRules = msg.customRules ? sanitizeCustomRules(msg.customRules) : null;
+            roomCustomRulesRef.current = syncedRules;
+            setRoomCustomRules(syncedRules);
             if (statusRef.current !== 'in_match') {
               setStatus('connected_lobby');
             }
@@ -1270,7 +1304,12 @@ export function usePeerMatch(
   );
 
   const createRoom = useCallback(
-    (hostName: string, hostDeck: Deck, initialTimerSeconds?: number | null) => {
+    (
+      hostName: string,
+      hostDeck: Deck,
+      initialTimerSeconds?: number | null,
+      initialCustomRules?: CustomMatchRules | null
+    ) => {
       const check = validateDeck(hostDeck);
       if (!check.isValid) {
         setErrorCode('P2P-DECK');
@@ -1287,6 +1326,11 @@ export function usePeerMatch(
       if (initialTimerSeconds !== undefined) {
         roomTurnTimerRef.current = initialTimerSeconds;
         setRoomTurnTimerSeconds(initialTimerSeconds);
+      }
+      if (initialCustomRules !== undefined) {
+        const cleanRules = initialCustomRules ? sanitizeCustomRules(initialCustomRules) : null;
+        roomCustomRulesRef.current = cleanRules;
+        setRoomCustomRules(cleanRules);
       }
 
       setLocalDeckInfo({
@@ -1504,7 +1548,8 @@ export function usePeerMatch(
   const startOnlineMatch = useCallback(
     (
       firstChoice: 'player1' | 'player2' | 'random' = lastFirstChoiceRef.current,
-      timerSecondsOverride?: number | null
+      timerSecondsOverride?: number | null,
+      customRulesOverride?: CustomMatchRules | null
     ) => {
       if (role !== 'host' || !hostDeckRef.current || !guestDeckRef.current) return;
       lastFirstChoiceRef.current = firstChoice;
@@ -1512,6 +1557,15 @@ export function usePeerMatch(
         timerSecondsOverride !== undefined ? timerSecondsOverride : roomTurnTimerRef.current;
       roomTurnTimerRef.current = timerSeconds;
       setRoomTurnTimerSeconds(timerSeconds);
+
+      const effectiveCustomRules =
+        customRulesOverride !== undefined
+          ? customRulesOverride
+            ? sanitizeCustomRules(customRulesOverride)
+            : null
+          : roomCustomRulesRef.current;
+      roomCustomRulesRef.current = effectiveCustomRules;
+      setRoomCustomRules(effectiveCustomRules);
 
       const startingPlayerId: PlayerId =
         firstChoice === 'random' ? (Math.random() < 0.5 ? 'player1' : 'player2') : firstChoice;
@@ -1529,6 +1583,7 @@ export function usePeerMatch(
         startingPlayerId,
         seed,
         turnTimerSeconds: timerSeconds,
+        ...(effectiveCustomRules ? { customRules: effectiveCustomRules } : {}),
         playerCosmetics: {
           player1: p1Cosmetics,
           player2: p2Cosmetics,
@@ -1547,6 +1602,7 @@ export function usePeerMatch(
         startingPlayerId: setup.startingPlayerId,
         seed: setup.seed,
         turnTimerSeconds: setup.turnTimerSeconds,
+        ...(effectiveCustomRules ? { customRules: effectiveCustomRules } : {}),
       });
 
       lastTurnKeyRef.current = `${initial.turnNumber}_${initial.activePlayerId}_${timerSeconds ?? 'off'}`;
@@ -1666,6 +1722,8 @@ export function usePeerMatch(
     setMatchState(null);
     setMatchStatePacket(null);
     setRemainingTurnSeconds(null);
+    roomCustomRulesRef.current = null;
+    setRoomCustomRules(null);
     setRematchRequestedByGuest(false);
     setOpponentLeft(false);
     setOpponentChoosing(null);
@@ -1691,7 +1749,9 @@ export function usePeerMatch(
     opponentChoosing,
     roomTurnTimerSeconds,
     remainingTurnSeconds,
+    roomCustomRules,
     setHostTurnTimer,
+    setHostCustomRules,
     createRoom,
     joinRoom,
     startOnlineMatch,

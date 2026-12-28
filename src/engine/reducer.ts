@@ -39,6 +39,12 @@ import {
   shuffleWithRng,
 } from '@/src/engine/effects';
 import {
+  CustomMatchRules,
+  getEffectiveRules,
+  getHandDiscardTarget,
+  sanitizeCustomRules,
+} from '@/src/engine/customRules';
+import {
   BattleDefeatTriggerEntry,
   BoardCharacter,
   CardDefinition,
@@ -60,6 +66,7 @@ export const STARTING_HAND_SIZE = 4;
 export const HAND_LIMIT_THRESHOLD = 7;
 export const HAND_DISCARD_TARGET = 6;
 export { MAX_CORE_ENERGY, getOpponentId };
+export type { CustomMatchRules };
 
 const PHASE_ORDER: TurnPhase[] = [
   'SETUP',
@@ -112,11 +119,22 @@ export function createGameState(
     startingPlayerId?: PlayerId;
     seed?: number;
     turnTimerSeconds?: number | null;
+    customRules?: CustomMatchRules;
   }
 ): GameState {
   const seed = (options?.seed ?? 133742) >>> 0;
   const p1Raw = expandDeckEntries(player1Deck);
   const p2Raw = expandDeckEntries(player2Deck);
+  const customRules = options?.customRules
+    ? sanitizeCustomRules(options.customRules)
+    : undefined;
+  const startHealth = customRules ? customRules.startingCoreHealth : STARTING_CORE_HEALTH;
+  const rawStartEnergy = customRules ? customRules.startingEnergy : STARTING_CORE_ENERGY;
+  const startEnergy =
+    customRules && customRules.energyCap !== null
+      ? Math.min(rawStartEnergy, customRules.energyCap)
+      : rawStartEnergy;
+  const openingHandSize = customRules ? customRules.openingHandSize : STARTING_HAND_SIZE;
 
   const initialPlayer = (
     id: PlayerId,
@@ -127,8 +145,8 @@ export function createGameState(
     id,
     name,
     leaderId,
-    coreHealth: STARTING_CORE_HEALTH,
-    coreEnergy: STARTING_CORE_ENERGY,
+    coreHealth: startHealth,
+    coreEnergy: startEnergy,
     deck: deckCards,
     hand: [],
     board: [],
@@ -143,12 +161,21 @@ export function createGameState(
     pendingUndyneSearchCount: 0,
   });
 
+  const startLog = customRules
+    ? `Custom Match started — ${startHealth} Core Health, ${startEnergy} starting Core Energy${
+        customRules.energyCap === null ? ' (unlimited cap)' : ` (cap ${customRules.energyCap})`
+      }, ${openingHandSize} card${openingHandSize === 1 ? '' : 's'} drawn${
+        customRules.allowTurnOneCombat ? ', Turn 1 Combat on' : ''
+      }.`
+    : 'Match started — 20 Core Health, 2 starting Core Energy, 4 cards drawn.';
+
   let state: GameState = {
     turnNumber: 1,
     activePlayerId: options?.startingPlayerId ?? 'player1',
     phase: 'SETUP',
     winnerId: null,
     turnTimerSeconds: options?.turnTimerSeconds ?? null,
+    ...(customRules ? { customRules } : {}),
     rngState: seed || 1,
     nextInstanceCounter: 0,
     players: {
@@ -172,7 +199,7 @@ export function createGameState(
     pendingInteraction: null,
     lastEvent: null,
     lastTutorReveal: null,
-    log: ['Match started — 20 Core Health, 2 starting Core Energy, 4 cards drawn.'],
+    log: [startLog],
   };
 
   const s1 = shuffleWithRng(state.players.player1.deck, state);
@@ -192,8 +219,10 @@ export function createGameState(
     },
   };
 
-  state = drawCards(state, 'player1', STARTING_HAND_SIZE);
-  state = drawCards(state, 'player2', STARTING_HAND_SIZE);
+  if (openingHandSize > 0) {
+    state = drawCards(state, 'player1', openingHandSize);
+    state = drawCards(state, 'player2', openingHandSize);
+  }
 
   return state;
 }
@@ -216,9 +245,13 @@ function recordTutorReveal(
   };
 }
 
-export function getNextPhase(current: TurnPhase, turnNumber: number): TurnPhase {
+export function getNextPhase(
+  current: TurnPhase,
+  turnNumber: number,
+  allowTurnOneCombat = false
+): TurnPhase {
   // Rulebook p.3: "There is no Combat, Block, or Damage step on the first turn."
-  if (turnNumber === 1 && current === 'MAIN') {
+  if (turnNumber === 1 && current === 'MAIN' && !allowTurnOneCombat) {
     return 'END';
   }
   const idx = PHASE_ORDER.indexOf(current);
@@ -672,12 +705,17 @@ function executeSetupStep(state: GameState): GameState {
         : c.untargetableUntilNextTurnOwnerId,
   }));
 
-  // 3. Calculate Core Energy gain (+1 automatic + sum of printed energy from characters controlled)
-  let energyGain = 1;
+  // 3. Calculate Core Energy gain (base energy per turn + sum of printed energy from characters controlled)
+  const rules = getEffectiveRules(next);
+  let energyGain = rules.baseEnergyPerTurn;
   for (const c of nextBoard) {
     energyGain += getEffectiveGenerations(next, c);
   }
-  const nextEnergy = Math.min(MAX_CORE_ENERGY, player.coreEnergy + energyGain);
+  const nextEnergy =
+    rules.energyCap === null
+      ? player.coreEnergy + energyGain
+      : Math.min(rules.energyCap, player.coreEnergy + energyGain);
+  const capLabel = rules.energyCap === null ? '∞' : `${rules.energyCap}`;
 
   // Unlock opponent hand cards locked until activeId's next turn (025 Shinigami Eyes)
   const unlockedOppHandIds = opp.lockedHandCardIds.filter(() => false);
@@ -713,12 +751,12 @@ function executeSetupStep(state: GameState): GameState {
       type: 'GAIN_ENERGY',
       playerId: activeId,
       amount: nextEnergy - player.coreEnergy,
-      summary: `${player.name} gains +${energyGain} Core Energy (${nextEnergy}/10)`,
+      summary: `${player.name} gains +${energyGain} Core Energy (${nextEnergy}/${capLabel})`,
     },
   };
   next = appendLog(
     next,
-    `${player.name} Setup: untap, +${energyGain} Core Energy (${nextEnergy}/${MAX_CORE_ENERGY}), Defense reset.`
+    `${player.name} Setup: untap, +${energyGain} Core Energy (${nextEnergy}/${capLabel}), Defense reset.`
   );
 
   // 4. Empty deck penalty: lose 2 Core Health in each Startup/Setup phase when deck has 0 cards
@@ -3130,10 +3168,15 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
     }
 
-    // 3. Enforce hand limit down to 6 if the active player holds > 7 cards
+    // 3. Enforce hand limit down to (limit - 1) if hand limit is enabled and exceeded
+    const timeoutRules = getEffectiveRules(next);
     const activePlayer = next.players[next.activePlayerId];
-    if (activePlayer.hand.length > HAND_LIMIT_THRESHOLD) {
-      const excessCount = activePlayer.hand.length - HAND_DISCARD_TARGET;
+    if (
+      timeoutRules.handSizeLimit !== null &&
+      activePlayer.hand.length > timeoutRules.handSizeLimit
+    ) {
+      const targetHand = getHandDiscardTarget(timeoutRules.handSizeLimit);
+      const excessCount = activePlayer.hand.length - targetHand;
       const discarded = activePlayer.hand.slice(-excessCount);
       const nextHand = activePlayer.hand.slice(0, activePlayer.hand.length - excessCount);
       next = {
@@ -3208,10 +3251,11 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       if (state.responseWindow) return state;
       if (state.activePlayerId !== action.playerId) return state;
 
-      // Enforce hand limit before leaving END step: > 7 cards -> discard until 6
-      if (state.phase === 'END') {
+      const phaseRules = getEffectiveRules(state);
+      // Enforce hand limit before leaving END step when enabled
+      if (state.phase === 'END' && phaseRules.handSizeLimit !== null) {
         const activePlayer = state.players[state.activePlayerId];
-        if (activePlayer.hand.length > HAND_LIMIT_THRESHOLD) {
+        if (activePlayer.hand.length > phaseRules.handSizeLimit) {
           return state;
         }
       }
@@ -3228,14 +3272,27 @@ export function applyAction(state: GameState, action: GameAction): GameState {
       }
 
       if (next.phase === 'DRAW') {
-        if (next.players[next.activePlayerId].deck.length > 0) {
-          next = drawCards(next, next.activePlayerId, 1);
-          next = appendLog(next, `${next.players[next.activePlayerId].name} draws 1 card.`);
-        } else {
+        const drawCount = phaseRules.cardsDrawnPerTurn;
+        if (drawCount <= 0) {
           next = appendLog(
             next,
-            `${next.players[next.activePlayerId].name}'s deck is empty — no card drawn.`
+            `${next.players[next.activePlayerId].name} skips drawing (Draw per turn set to 0).`
           );
+        } else {
+          const deckCount = next.players[next.activePlayerId].deck.length;
+          if (deckCount > 0) {
+            const actualDraw = Math.min(drawCount, deckCount);
+            next = drawCards(next, next.activePlayerId, actualDraw);
+            next = appendLog(
+              next,
+              `${next.players[next.activePlayerId].name} draws ${actualDraw} card${actualDraw === 1 ? '' : 's'}.`
+            );
+          } else {
+            next = appendLog(
+              next,
+              `${next.players[next.activePlayerId].name}'s deck is empty — no card drawn.`
+            );
+          }
         }
         return {
           ...next,
@@ -3276,8 +3333,8 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         };
       }
 
-      // MAIN -> COMBAT_DECLARE_ATTACKERS (or END on Turn 1)
-      const nextPhase = getNextPhase(next.phase, next.turnNumber);
+      // MAIN -> COMBAT_DECLARE_ATTACKERS (or END on Turn 1 unless Turn 1 combat enabled)
+      const nextPhase = getNextPhase(next.phase, next.turnNumber, phaseRules.allowTurnOneCombat);
       return {
         ...next,
         phase: nextPhase,
@@ -3286,9 +3343,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
     case 'DISCARD_FOR_HAND_LIMIT': {
       if (state.phase !== 'END' || state.activePlayerId !== action.playerId) return state;
+      const limitRules = getEffectiveRules(state);
+      if (limitRules.handSizeLimit === null) return state;
       const p = state.players[action.playerId];
-      if (p.hand.length <= HAND_LIMIT_THRESHOLD) return state;
-      const requiredDiscard = p.hand.length - HAND_DISCARD_TARGET;
+      if (p.hand.length <= limitRules.handSizeLimit) return state;
+      const targetHand = getHandDiscardTarget(limitRules.handSizeLimit);
+      const requiredDiscard = p.hand.length - targetHand;
       if (action.cardIds.length !== requiredDiscard) return state;
 
       const nextHand = [...p.hand];
@@ -3311,7 +3371,10 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           },
         },
       };
-      next = appendLog(next, `${p.name} discards ${discarded.length} card(s) down to 6.`);
+      next = appendLog(
+        next,
+        `${p.name} discards ${discarded.length} card(s) down to ${targetHand}.`
+      );
       return next;
     }
 
@@ -3832,7 +3895,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
 
     case 'DECLARE_ATTACKER': {
       if (state.responseWindow) return state;
-      if (state.turnNumber === 1) return state;
+      if (state.turnNumber === 1 && !getEffectiveRules(state).allowTurnOneCombat) return state;
       if (
         state.activePlayerId !== action.playerId ||
         state.phase !== 'COMBAT_DECLARE_ATTACKERS'

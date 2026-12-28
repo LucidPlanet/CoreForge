@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowLeft,
   Check,
   Coins,
   Copy,
@@ -8,6 +9,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  Globe,
   Loader2,
   Minus,
   Play,
@@ -48,6 +50,13 @@ import {
   persistCpuMatchSetup,
   sanitizeTurnTimerSeconds,
 } from '@/src/utils/preferencesStorage';
+import { CustomRulesPanel } from '@/src/components/play/CustomRulesPanel';
+import {
+  CustomMatchRules,
+  getHandDiscardTarget,
+  loadSavedCustomRules,
+  persistSavedCustomRules,
+} from '@/src/engine/customRules';
 
 /* -------------------------------------------------------------------------- */
 /* Match Setup View                                                           */
@@ -71,6 +80,9 @@ interface MatchSetupViewProps {
   defaultTurnTimerSeconds: number;
   testMode: boolean;
   onToggleTestMode: () => void;
+  customMode?: boolean;
+  onBackToModes?: () => void;
+  onSwitchToOnline?: () => void;
   onStartMatch: (
     playerDeck: Deck,
     cpuDeck: Deck,
@@ -78,7 +90,8 @@ interface MatchSetupViewProps {
     turnTimerSeconds: number | null,
     difficulty: CpuDifficulty,
     testMode: boolean,
-    randomPools?: RandomDeckPools
+    randomPools?: RandomDeckPools,
+    customRules?: CustomMatchRules
   ) => void;
   onHoverCard?: (cardId: CardId | null) => void;
 }
@@ -92,6 +105,9 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
   defaultTurnTimerSeconds,
   testMode,
   onToggleTestMode,
+  customMode = false,
+  onBackToModes,
+  onSwitchToOnline,
   onStartMatch,
   onHoverCard,
 }) => {
@@ -133,6 +149,14 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
   const [turnTimerSeconds, setTurnTimerSeconds] = useState<number>(() =>
     sanitizeTurnTimerSeconds(initialSavedSetup.turnTimerSeconds ?? defaultTurnTimerSeconds)
   );
+  const [customRules, setCustomRules] = useState<CustomMatchRules>(() =>
+    loadSavedCustomRules()
+  );
+
+  const handleCustomRulesChange = (next: CustomMatchRules) => {
+    setCustomRules(next);
+    persistSavedCustomRules(next);
+  };
 
   // Persist every selection change so choices remain next time Play vs. CPU is opened
   useEffect(() => {
@@ -216,39 +240,6 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
           : 'hidden sm:flex flex-col items-end gap-2 shrink-0'
       }
     >
-      <div className={`group/test relative inline-flex items-center ${isMobile ? 'self-start' : 'self-end'}`}>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={testMode}
-          onClick={onToggleTestMode}
-          className="peer inline-flex items-center gap-2 rounded-md py-0.5 text-xs font-medium text-sky-200/85 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
-        >
-          <span
-            className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors ${
-              testMode
-                ? 'border-sky-400 bg-sky-500'
-                : 'border-[#255573] bg-[#041520]'
-            }`}
-          >
-            <span
-              className={`inline-block h-2.5 w-2.5 transform rounded-full bg-white shadow transition-transform ${
-                testMode ? 'translate-x-3.5' : 'translate-x-0.5'
-              }`}
-            />
-          </span>
-          <span>Test mode</span>
-        </button>
-        <span
-          role="tooltip"
-          className={`pointer-events-none invisible absolute bottom-full ${
-            isMobile ? 'left-0' : 'right-0'
-          } z-40 mb-2 w-max max-w-[240px] rounded-lg border border-[#1f4b66] bg-[#072030] px-2.5 py-1.5 text-[11px] font-medium leading-snug text-sky-100 opacity-0 shadow-xl transition-opacity duration-150 group-hover/test:visible group-hover/test:opacity-100 peer-focus-visible:visible peer-focus-visible:opacity-100`}
-        >
-          Match won't save to match history
-        </span>
-      </div>
-
       <button
         type="button"
         disabled={!selectedPlayerDeck}
@@ -261,7 +252,8 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
             turnTimerEnabled ? turnTimerSeconds : null,
             cpuDifficulty,
             testMode,
-            activeRandomPools
+            activeRandomPools,
+            customMode ? customRules : undefined
           )
         }
         className={`inline-flex ${
@@ -269,18 +261,48 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
         } items-center justify-center gap-2 rounded-lg bg-sky-500 px-6 text-sm font-bold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0`}
       >
         <Play className="h-4 w-4 fill-current" />
-        Start Match
+        {customMode ? 'Start Custom Match' : 'Start Match'}
       </button>
     </div>
   );
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      {customMode && (onBackToModes || onSwitchToOnline) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {onBackToModes && (
+            <button
+              type="button"
+              onClick={onBackToModes}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back to Other Modes
+            </button>
+          )}
+          {onSwitchToOnline && (
+            <button
+              type="button"
+              onClick={onSwitchToOnline}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1f4b66] bg-[#041520] px-3 py-1.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white"
+            >
+              <Globe className="h-3.5 w-3.5 text-sky-400" />
+              Switch to Online (P2P)
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="mb-6 sm:mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-[#14394f] pb-4 sm:pb-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            Play vs. CPU
+            {customMode ? 'Custom Match · vs. CPU' : 'Play vs. CPU'}
           </h1>
+          <p className="mt-1 text-sm text-sky-100/75">
+            {customMode
+              ? 'Customize the match rules and battle against a CPU opponent.'
+              : 'Play against a CPU opponent to hone your skills and test new decks.'}
+          </p>
         </div>
 
         {renderStartControls(false)}
@@ -671,9 +693,46 @@ export const MatchSetupView: React.FC<MatchSetupViewProps> = ({
                 </button>
               </div>
             </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-[#14394f] bg-[#041520]/75 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-white">Test mode</div>
+                <p className="text-[11px] text-sky-200/65">
+                  Match won&apos;t save to match history
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={testMode}
+                aria-label="Test mode"
+                onClick={onToggleTestMode}
+                className="inline-flex shrink-0 items-center rounded-full p-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+              >
+                <span
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                    testMode
+                      ? 'border-sky-400 bg-sky-500'
+                      : 'border-[#255573] bg-[#072030]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                      testMode ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+            </div>
           </div>
         </section>
       </div>
+
+      {customMode && (
+        <div className="mt-6">
+          <CustomRulesPanel rules={customRules} onChange={handleCustomRulesChange} />
+        </div>
+      )}
 
       {renderStartControls(true)}
     </div>
@@ -1248,17 +1307,19 @@ export const PileInspectorModal: React.FC<PileInspectorModalProps> = ({
 
 export const HandLimitDiscardModal: React.FC<{
   hand: CardId[];
+  handSizeLimit?: number;
   ownerId?: PlayerId;
   cosmetics?: CardCosmeticsSnapshot | null;
   onConfirm: (cardIds: CardId[]) => void;
   onHoverCard?: (cardId: CardId | null, ownerId?: PlayerId) => void;
-}> = ({ hand, ownerId, cosmetics, onConfirm, onHoverCard }) => {
-  const required = Math.max(0, hand.length - 6);
+}> = ({ hand, handSizeLimit = 7, ownerId, cosmetics, onConfirm, onHoverCard }) => {
+  const targetHand = getHandDiscardTarget(handSizeLimit);
+  const required = Math.max(0, hand.length - targetHand);
   const [pickedIndices, setPickedIndices] = useState<number[]>([]);
 
   useEffect(() => {
     setPickedIndices([]);
-  }, [hand.length]);
+  }, [hand.length, targetHand]);
 
   const toggleIndex = (idx: number) => {
     setPickedIndices((prev) => {
@@ -1276,7 +1337,7 @@ export const HandLimitDiscardModal: React.FC<{
             End Step · Hand Limit Rule
           </p>
           <h3 className="text-lg font-bold text-white">
-            Discard {required} card{required === 1 ? '' : 's'} down to 6
+            Discard {required} card{required === 1 ? '' : 's'} down to {targetHand}
           </h3>
           <p className="text-xs text-sky-200/75">
             Selected {pickedIndices.length} / {required}

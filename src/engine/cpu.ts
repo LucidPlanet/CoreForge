@@ -16,7 +16,8 @@ import {
   isCharacterUnblockable,
   isCharacterUntargetableByOpponent,
 } from '@/src/engine/effects';
-import { HAND_DISCARD_TARGET, HAND_LIMIT_THRESHOLD, isReactionActivatable } from '@/src/engine/reducer';
+import { getEffectiveRules, getHandDiscardTarget } from '@/src/engine/customRules';
+import { isReactionActivatable } from '@/src/engine/reducer';
 import { BoardCharacter, CardId, GameAction, GameState, PlayerId, ResponseWindow } from '@/src/engine/types';
 
 export type CpuDifficulty = 'easy' | 'medium' | 'hard';
@@ -2539,8 +2540,10 @@ export function chooseCpuAction(
   }
 
   if (state.phase === 'END') {
-    if (cpu.hand.length > HAND_LIMIT_THRESHOLD) {
-      const numToDiscard = cpu.hand.length - HAND_DISCARD_TARGET;
+    const handLimit = getEffectiveRules(state).handSizeLimit;
+    if (handLimit !== null && cpu.hand.length > handLimit) {
+      const targetHand = getHandDiscardTarget(handLimit);
+      const numToDiscard = cpu.hand.length - targetHand;
       const scored = cpu.hand
         .map((cid, idx) => ({
           cid,

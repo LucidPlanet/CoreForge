@@ -67,6 +67,8 @@ import {
   DeckZoneSlot,
   DiscardZoneSlot,
 } from '@/src/components/play/CoreMeters';
+import { AdditionalModesView, AdditionalModeEntry } from '@/src/components/play/AdditionalModesView';
+import { DialogueBanner } from '@/src/components/play/DialogueBanner';
 import { OnlineLobbyView } from '@/src/components/play/OnlineLobbyView';
 import { LeaveMatchConfirmModal } from '@/src/components/play/LeaveMatchConfirmModal';
 import {
@@ -93,6 +95,19 @@ import {
 import { CARD_BACK_IMAGE_URL } from '@/src/data/cardImages';
 import { CPU_DIFFICULTY_LABELS, CpuDifficulty, chooseCpuAction } from '@/src/engine/cpu';
 import {
+  TutorialSessionState,
+  advanceTutorialAfterPlayerAction,
+  advanceTutorialOnContinue,
+  cloneGameState,
+  createInitialTutorialSession,
+  createTutorialInitialState,
+  getNextTutorialAutoDecision,
+  getTutorialDialogue,
+  getTutorialSpotlight,
+  isTutorialActionAllowed,
+  maybeApplyScriptedOpponentEnergy,
+} from '@/src/engine/tutorialScript';
+import {
   MAX_BOARD_SLOTS,
   MAX_CORE_ENERGY,
   MAX_SET_SLOTS,
@@ -110,13 +125,17 @@ import {
   resolveSlotAssignments,
 } from '@/src/engine/effects';
 import {
-  HAND_LIMIT_THRESHOLD,
   STARTING_CORE_HEALTH,
   applyAction,
   canPlayActionCardNow,
   createGameState,
   hasAnyLegalBlocker,
 } from '@/src/engine/reducer';
+import {
+  CustomMatchRules,
+  getEffectiveRules,
+  isHandWithinLimit,
+} from '@/src/engine/customRules';
 import { HIDDEN_CARD_ID } from '@/src/engine/sanitize';
 import {
   BoardCharacter,
@@ -178,7 +197,7 @@ import {
 } from '@/src/utils/discordWebhook';
 import { MatchHistoryEntry } from '@/src/utils/statsStorage';
 
-export type PlayMode = 'cpu' | 'online';
+export type PlayMode = 'cpu' | 'online' | 'additional';
 
 export type MatchResultPayload = Omit<MatchHistoryEntry, 'id' | 'playedAt'> & {
   id: string;
@@ -266,7 +285,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
     turnTimerSeconds: number | null;
     difficulty: CpuDifficulty;
     testMode: boolean;
+    customRules?: CustomMatchRules;
   } | null>(null);
+  const [additionalSubView, setAdditionalSubView] = useState<
+    'hub' | 'custom_cpu' | 'custom_online'
+  >('hub');
   const [cpuGameState, setCpuGameState] = useState<GameState | null>(null);
   const [cpuRemainingSeconds, setCpuRemainingSeconds] = useState<number | null>(null);
   const [cpuCompletedReplay, setCpuCompletedReplay] = useState<CoreForgeReplay | null>(null);
@@ -279,6 +302,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
     finalized: boolean;
   } | null>(null);
   const savedReplayIdsRef = useRef<Set<string>>(new Set());
+
+  // Tutorial mode state (runs on the real battle engine, isolated from stats/replays/Discord)
+  const [isTutorialMatch, setIsTutorialMatch] = useState(false);
+  const [tutorialSession, setTutorialSession] = useState<TutorialSessionState>(() =>
+    createInitialTutorialSession()
+  );
+  const tutorialSessionRef = useRef<TutorialSessionState>(tutorialSession);
+  tutorialSessionRef.current = tutorialSession;
+  const isTutorialMatchRef = useRef(false);
+  isTutorialMatchRef.current = isTutorialMatch;
 
   // Arena interaction UI state
   const [selectedHandIdx, setSelectedHandIdx] = useState<number | null>(null);
@@ -2569,8 +2602,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
     lastTurnSfxRef.current = key;
   }, [gameState?.turnNumber, gameState?.activePlayerId, gameState?.winnerId, viewerId, preferences.soundEffectsEnabled]);
 
-  // Record finished match into local Stats once per match
+  // Record finished match into local Stats once per match (skipped for tutorial runs)
   useEffect(() => {
+    if (isTutorialMatch) return;
     if (!gameState || !gameState.winnerId) return;
     if (matchSessionRef.current.recorded) return;
 
@@ -2597,7 +2631,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const matchId = matchSessionRef.current.id || `match_${Date.now()}`;
     matchSessionRef.current.id = matchId;
 
-    if (isOnlineMatch || (!preferences.excludeCpuFromStats && !cpuMatchConfig?.testMode)) {
+    const isCustomGame = Boolean(gameState.customRules);
+    const startHealthForStats = gameState.customRules?.startingCoreHealth ?? STARTING_CORE_HEALTH;
+
+    if (
+      !isCustomGame &&
+      (isOnlineMatch || (!preferences.excludeCpuFromStats && !cpuMatchConfig?.testMode))
+    ) {
       onRecordMatchResult({
         id: matchId,
         mode: isOnlineMatch ? 'online' : 'cpu',
@@ -2615,7 +2655,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         cardsPlayed: matchSessionRef.current.cardsPlayed,
         coreDamageDealt: Math.max(
           matchSessionRef.current.coreDamageDealt,
-          Math.max(0, STARTING_CORE_HEALTH - oppPlayer.coreHealth)
+          Math.max(0, startHealthForStats - oppPlayer.coreHealth)
         ),
         charactersDefeated: matchSessionRef.current.charactersDefeated,
       });
@@ -2625,7 +2665,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const p2 = gameState.players.player2;
     const winnerPlayer = gameState.players[gameState.winnerId];
     const loserPlayer = gameState.players[getOpponentId(gameState.winnerId)];
-    if (isOnlineMatch && peer.role === 'host') {
+    if (!isCustomGame && isOnlineMatch && peer.role === 'host') {
       const p1LeaderName =
         (p1.leaderId ? getCardById(p1.leaderId)?.name : undefined) ?? 'Unknown';
       const p2LeaderName =
@@ -2662,6 +2702,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
     }
   }, [
+    isTutorialMatch,
     gameState,
     viewerId,
     opponentId,
@@ -2677,7 +2718,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   ]);
 
   const sendMatchResultToDiscord = useCallback(async () => {
-    if (!isOnlineMatch || peer.role !== 'host') return;
+    if (!isOnlineMatch || peer.role !== 'host' || gameState?.customRules) return;
     const snapshot = discordSnapshotRef.current;
     if (!snapshot) return;
     setDiscordPostState((prev) => {
@@ -2704,12 +2745,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
         error: outcome.error || 'Could not post match result to Discord.',
       };
     });
-  }, [isOnlineMatch, peer.role]);
+  }, [isOnlineMatch, peer.role, gameState?.customRules]);
 
   useEffect(() => {
     if (
       !isOnlineMatch ||
       peer.role !== 'host' ||
+      Boolean(gameState?.customRules) ||
       !preferences.autoSendMatchResultToDiscord ||
       !gameState?.winnerId
     ) {
@@ -2723,6 +2765,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }, [
     isOnlineMatch,
     peer.role,
+    gameState?.customRules,
     preferences.autoSendMatchResultToDiscord,
     gameState?.winnerId,
     discordPostState.matchId,
@@ -2992,7 +3035,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
       // Give CPU animations breathing room before its next move without ever shrinking an existing cooldown.
       if (action.playerId === 'player2' && preferences.reduceAnimations !== 'always') {
-        const sp = preferences.cpuSpeed;
+        const sp = isTutorialMatchRef.current ? 'relaxed' : preferences.cpuSpeed;
         const moveMs =
           preferences.cardMoveSpeed === 'off'
             ? 0
@@ -3014,6 +3057,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
         }
       }
       setCpuGameState(next);
+      if (isTutorialMatchRef.current && action.playerId === 'player1') {
+        const nextSession = advanceTutorialAfterPlayerAction(
+          tutorialSessionRef.current,
+          curr,
+          action,
+          next
+        );
+        if (nextSession !== tutorialSessionRef.current) {
+          tutorialSessionRef.current = nextSession;
+          setTutorialSession(nextSession);
+        }
+      }
     },
     [
       preferences.cardMoveSpeed,
@@ -3033,7 +3088,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         preferences.reduceAnimations !== 'always';
 
       if (allowPreview) {
-        const sp = preferences.cpuSpeed;
+        const sp = isTutorialMatchRef.current ? 'relaxed' : preferences.cpuSpeed;
         const cardShowMs = sp === 'fast' ? 360 : sp === 'relaxed' ? 920 : 620;
         const tapLeadMs = sp === 'fast' ? 260 : sp === 'relaxed' ? 520 : 380;
         const oppState = curr.players.player2;
@@ -3231,7 +3286,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     turnTimerSeconds: number | null,
     difficulty: CpuDifficulty = preferences.defaultCpuDifficulty,
     testMode: boolean = false,
-    randomPools?: RandomDeckPools
+    randomPools?: RandomDeckPools,
+    customRules?: CustomMatchRules
   ) => {
     const resolvedPlayerDeck =
       randomPools?.playerDeckPool && randomPools.playerDeckPool.length > 0
@@ -3263,6 +3319,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       startingPlayerId,
       seed,
       turnTimerSeconds,
+      ...(customRules ? { customRules } : {}),
       playerCosmetics: {
         player1: localCosmetics,
         player2: EMPTY_CARD_COSMETICS,
@@ -3284,6 +3341,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       turnTimerSeconds,
       difficulty,
       testMode,
+      customRules,
     });
     setCpuRemainingSeconds(turnTimerSeconds);
     const initial = createGameState(cleanSetup.player1Deck, cleanSetup.player2Deck, {
@@ -3292,6 +3350,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       startingPlayerId: cleanSetup.startingPlayerId,
       seed: cleanSetup.seed,
       turnTimerSeconds: cleanSetup.turnTimerSeconds,
+      ...(customRules ? { customRules } : {}),
     });
     cpuGameStateRef.current = initial;
     setCpuGameState(initial);
@@ -3304,11 +3363,94 @@ export const PlayView: React.FC<PlayViewProps> = ({
     setPileModal(null);
   };
 
+  const startTutorialMatch = useCallback(() => {
+    if (cpuActionTimerRef.current !== null) {
+      window.clearTimeout(cpuActionTimerRef.current);
+      cpuActionTimerRef.current = null;
+    }
+    if (cpuTapTimerRef.current !== null) {
+      window.clearTimeout(cpuTapTimerRef.current);
+      cpuTapTimerRef.current = null;
+    }
+    cpuActionBusyRef.current = false;
+    setCpuActionLockCard(null);
+    setCpuPreviewTappedId(null);
+    cpuReplayRef.current = null;
+    setCpuCompletedReplay(null);
+    setCpuMatchConfig(null);
+    setCpuRemainingSeconds(null);
+    matchSessionRef.current = {
+      id: `tutorial_${Date.now()}`,
+      startedAt: Date.now(),
+      cardsPlayed: 0,
+      coreDamageDealt: 0,
+      charactersDefeated: 0,
+      recorded: true,
+    };
+    const initialSession = createInitialTutorialSession();
+    tutorialSessionRef.current = initialSession;
+    setTutorialSession(initialSession);
+    setIsTutorialMatch(true);
+    isTutorialMatchRef.current = true;
+    const initial = createTutorialInitialState(preferences.playerName);
+    cpuGameStateRef.current = initial;
+    setCpuGameState(initial);
+    setSelectedHandIdx(null);
+    setSelectedBoardCharId(null);
+    setSelectedAttackerForBlock(null);
+    setSelectedBlockerToAssign(null);
+    setTargeting(null);
+    setCardModalRequest(null);
+    setPileModal(null);
+  }, [preferences.playerName]);
+
+  const handleTutorialContinue = useCallback(() => {
+    const curr = cpuGameStateRef.current;
+    if (!curr) return;
+    const prevStep = tutorialSessionRef.current.stepId;
+    const res = advanceTutorialOnContinue(tutorialSessionRef.current, curr);
+    const isRewind =
+      prevStep === 'T4_CHOICE1_HINT' || prevStep === 'T7_CHOICE2_HINT';
+    if (isRewind) {
+      if (cpuActionTimerRef.current !== null) {
+        window.clearTimeout(cpuActionTimerRef.current);
+        cpuActionTimerRef.current = null;
+      }
+      if (cpuTapTimerRef.current !== null) {
+        window.clearTimeout(cpuTapTimerRef.current);
+        cpuTapTimerRef.current = null;
+      }
+      cpuActionBusyRef.current = false;
+      setCpuActionLockCard(null);
+      setCpuPreviewTappedId(null);
+      setSelectedHandIdx(null);
+      setSelectedBoardCharId(null);
+      setSelectedAttackerForBlock(null);
+      setSelectedBlockerToAssign(null);
+      setTargeting(null);
+      setCardModalRequest(null);
+      setPileModal(null);
+      cpuGameStateRef.current = res.state;
+      setCpuGameState(res.state);
+    }
+    tutorialSessionRef.current = res.session;
+    setTutorialSession(res.session);
+    if (res.completed) {
+      onUpdatePreferences({ tutorialCompleted: true });
+    }
+  }, [onUpdatePreferences]);
+
   const dispatch = useCallback(
     (action: GameAction) => {
       if (isOnlineMatch) {
         peer.dispatchAction(action);
       } else {
+        if (isTutorialMatchRef.current) {
+          const curr = cpuGameStateRef.current;
+          if (!curr || !isTutorialActionAllowed(tutorialSessionRef.current, curr, action)) {
+            return;
+          }
+        }
         applyAndRecordCpuAction(action);
       }
       setSelectedHandIdx(null);
@@ -3421,7 +3563,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (battleStartKey) return;
       const autoEnd =
         cpuGameState.phase === 'END' &&
-        cpuGameState.players[cpuGameState.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD;
+        isHandWithinLimit(
+          cpuGameState.players[cpuGameState.activePlayerId].hand.length,
+          cpuGameState
+        );
       if (
         (((cpuGameState.phase === 'SETUP' || cpuGameState.phase === 'DRAW') &&
           preferences.autoStepSetupDraw) ||
@@ -3547,9 +3692,46 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
   }, [gameState, opponentId, selectedAttackerForBlock, findNextUnblockedAttackerId]);
 
-  // CPU & Automatic Setup/Draw/End Step Loop (CPU matches ONLY — Online matches run host step loop in usePeerMatch)
+  // CPU & Automatic Setup/Draw/End Step Loop (CPU & Tutorial matches ONLY — Online matches run host step loop in usePeerMatch)
   useEffect(() => {
-    if (isOnlineMatch || !cpuGameState || cpuGameState.winnerId || battleStartKey) return;
+    if (isOnlineMatch || !cpuGameState || battleStartKey) return;
+
+    if (isTutorialMatch) {
+      const decision = getNextTutorialAutoDecision(tutorialSession, cpuGameState);
+      if (!decision) return;
+      const spacingFloor = Math.max(0, cpuEarliestNextActionAtRef.current - Date.now());
+      const delay = decision.delayMs !== undefined ? Math.max(decision.delayMs, spacingFloor) : 0;
+      const t = window.setTimeout(() => {
+        if (cpuActionBusyRef.current) return;
+        const curr = cpuGameStateRef.current;
+        if (!curr) return;
+        let nextSess = tutorialSessionRef.current;
+        let workingState = curr;
+        if (decision.nextSession) {
+          nextSess = decision.nextSession;
+        }
+        if (decision.saveChoice1Snapshot) {
+          nextSess = { ...nextSess, choice1Snapshot: cloneGameState(workingState) };
+        }
+        if (decision.adjustOpponentEnergy) {
+          const adj = maybeApplyScriptedOpponentEnergy(workingState, nextSess);
+          workingState = adj.state;
+          nextSess = adj.session;
+          cpuGameStateRef.current = workingState;
+          setCpuGameState(workingState);
+        }
+        if (nextSess !== tutorialSessionRef.current) {
+          tutorialSessionRef.current = nextSess;
+          setTutorialSession(nextSess);
+        }
+        if (decision.action) {
+          applyAndRecordCpuAction(decision.action);
+        }
+      }, delay);
+      return () => window.clearTimeout(t);
+    }
+
+    if (cpuGameState.winnerId) return;
     const baseCpuDelay = getCpuDelayMs(preferences.cpuSpeed);
     const spacingFloor = Math.max(0, cpuEarliestNextActionAtRef.current - Date.now());
     const cpuDelay = Math.max(baseCpuDelay, spacingFloor);
@@ -3601,7 +3783,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
     // 3b. Automatic End phase (ends turn immediately without extra click once within hand limit)
     if (
       cpuGameState.phase === 'END' &&
-      cpuGameState.players[cpuGameState.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD
+      isHandWithinLimit(
+        cpuGameState.players[cpuGameState.activePlayerId].hand.length,
+        cpuGameState
+      )
     ) {
       const t = window.setTimeout(() => {
         if (cpuActionBusyRef.current) return;
@@ -3611,7 +3796,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           curr.phase === 'END' &&
           !curr.pendingInteraction &&
           !curr.responseWindow &&
-          curr.players[curr.activePlayerId].hand.length <= HAND_LIMIT_THRESHOLD
+          isHandWithinLimit(curr.players[curr.activePlayerId].hand.length, curr)
         ) {
           applyAndRecordCpuAction({ type: 'ADVANCE_PHASE', playerId: curr.activePlayerId });
         }
@@ -3668,6 +3853,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
       return () => window.clearTimeout(t);
     }
   }, [
+    isTutorialMatch,
+    tutorialSession,
     isOnlineMatch,
     battleStartKey,
     cpuGameState,
@@ -4415,36 +4602,67 @@ export const PlayView: React.FC<PlayViewProps> = ({
         {/* Mode Bar */}
         <div className="border-b border-[#14394f] bg-[#061c2a]">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3 sm:gap-4 sm:px-6">
-            <div className="inline-flex min-w-0 rounded-xl border border-[#14394f] bg-[#041520] p-1">
+            <div className="flex w-full sm:w-auto sm:inline-flex rounded-xl border border-[#14394f] bg-[#041520] p-1 gap-0.5 sm:gap-0">
               <button
                 type="button"
                 onClick={() => {
                   if (hasOpenPeerSession) {
                     peer.leaveRoom();
                   }
+                  peer.setHostCustomRules(null);
+                  setAdditionalSubView('hub');
                   onChangePlayMode('cpu');
                 }}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 py-2 sm:px-4 text-xs font-bold transition-colors whitespace-nowrap ${
+                className={`inline-flex flex-1 sm:flex-none items-center justify-center gap-1 sm:gap-2 rounded-lg px-2 py-2 sm:px-4 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
                   playMode === 'cpu'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-sky-200/80 hover:text-white'
                 }`}
               >
                 <Cpu className="h-3.5 w-3.5 shrink-0" />
-                Play vs. CPU
+                <span className="sm:hidden">CPU</span>
+                <span className="hidden sm:inline">Play vs. CPU</span>
               </button>
               <button
                 type="button"
-                onClick={() => onChangePlayMode('online')}
-                className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-lg px-3 py-2 sm:px-4 text-xs font-bold transition-colors whitespace-nowrap ${
+                onClick={() => {
+                  if (additionalSubView === 'custom_online' && hasOpenPeerSession) {
+                    peer.leaveRoom();
+                  }
+                  if (peer.role !== 'guest') {
+                    peer.setHostCustomRules(null);
+                  }
+                  setAdditionalSubView('hub');
+                  onChangePlayMode('online');
+                }}
+                className={`inline-flex flex-1 sm:flex-none items-center justify-center gap-1 sm:gap-2 rounded-lg px-2 py-2 sm:px-4 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
                   playMode === 'online'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-sky-200/80 hover:text-white'
                 }`}
               >
                 <Globe className="h-3.5 w-3.5 shrink-0" />
-                <span className="sm:hidden">Play Online</span>
+                <span className="sm:hidden">Online</span>
                 <span className="hidden sm:inline">Play Online (P2P)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasOpenPeerSession) {
+                    peer.leaveRoom();
+                  }
+                  peer.setHostCustomRules(null);
+                  setAdditionalSubView('hub');
+                  onChangePlayMode('additional');
+                }}
+                className={`inline-flex flex-1 sm:flex-none items-center justify-center gap-1 sm:gap-2 rounded-lg px-2 py-2 sm:px-4 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
+                  playMode === 'additional'
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'text-sky-200/80 hover:text-white'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5 shrink-0" />
+                Other Modes
               </button>
             </div>
 
@@ -4470,6 +4688,46 @@ export const PlayView: React.FC<PlayViewProps> = ({
           }}
         />
 
+        {!initialRoomCode &&
+          !preferences.tutorialCompleted &&
+          !preferences.tutorialPromptDismissed && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-xs"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="new-user-tutorial-prompt-title"
+            >
+              <div className="w-full max-w-md rounded-2xl border border-[#1f4b66] bg-[#061c2a] p-6 shadow-2xl">
+                <h2
+                  id="new-user-tutorial-prompt-title"
+                  className="text-lg font-bold text-white"
+                >
+                  You&apos;re new! Would you like to play the tutorial?
+                </h2>
+                <div className="mt-5 flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onUpdatePreferences({ tutorialPromptDismissed: true })}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#1f4b66] bg-[#041520] px-5 py-2 text-sm font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    No
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdatePreferences({ tutorialPromptDismissed: true });
+                      onChangePlayMode('additional');
+                      startTutorialMatch();
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 transition-colors hover:bg-sky-400 whitespace-nowrap shrink-0"
+                  >
+                    Yes
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
         {playMode === 'online' ? (
           <OnlineLobbyView
             savedDecks={savedDecks}
@@ -4484,6 +4742,88 @@ export const PlayView: React.FC<PlayViewProps> = ({
             defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
             onHoverCard={handleHoverCard}
           />
+        ) : playMode === 'additional' ? (
+          additionalSubView === 'custom_cpu' ? (
+            <MatchSetupView
+              savedDecks={savedDecks}
+              hideStarterDecks={preferences.hideStarterDecks}
+              onToggleHideStarterDecks={() =>
+                onUpdatePreferences({ hideStarterDecks: !preferences.hideStarterDecks })
+              }
+              defaultCpuDifficulty={preferences.defaultCpuDifficulty}
+              defaultTurnTimerEnabled={preferences.defaultTurnTimerEnabled}
+              defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
+              testMode={cpuTestMode}
+              onToggleTestMode={() =>
+                setCpuTestMode((prev) => {
+                  const next = !prev;
+                  persistCpuMatchSetup({ testMode: next });
+                  return next;
+                })
+              }
+              customMode
+              onBackToModes={() => setAdditionalSubView('hub')}
+              onSwitchToOnline={() => setAdditionalSubView('custom_online')}
+              onStartMatch={startCpuMatch}
+              onHoverCard={handleHoverCard}
+            />
+          ) : additionalSubView === 'custom_online' ? (
+            <OnlineLobbyView
+              savedDecks={savedDecks}
+              peer={peer}
+              playerName={preferences.playerName}
+              onSavePlayerName={(name) => onUpdatePreferences({ playerName: name })}
+              initialRoomCode={initialRoomCode}
+              hideStarterDecks={preferences.hideStarterDecks}
+              onToggleHideStarterDecks={() =>
+                onUpdatePreferences({ hideStarterDecks: !preferences.hideStarterDecks })
+              }
+              defaultTurnTimerSeconds={preferences.defaultTurnTimerSeconds}
+              customMode
+              onBackToModes={() => setAdditionalSubView('hub')}
+              onSwitchToCpu={() => setAdditionalSubView('custom_cpu')}
+              onHoverCard={handleHoverCard}
+            />
+          ) : (
+            <AdditionalModesView
+              modes={[
+                {
+                  id: 'core-tutorial',
+                  title: 'Tutorial',
+                  description: 'Learn the fundamentals of playing Core.',
+                  kind: 'solo',
+                  metaLabel: 'Solo',
+                  completed: preferences.tutorialCompleted,
+                  actionLabel: preferences.tutorialCompleted ? 'Replay Tutorial' : 'Start Tutorial',
+                  backgroundImage: '/assets/aistudio/toji_3c8ebd24.webp',
+                  backgroundPositionClass: 'object-[50%_28%] origin-[50%_28%]',
+                  onLaunch: startTutorialMatch,
+                } satisfies AdditionalModeEntry,
+                {
+                  id: 'custom-match',
+                  title: 'Custom Match',
+                  description: 'Set your own rules for health, energy, draws, hand limit, and Turn 1 combat.',
+                  kind: 'cpu',
+                  kinds: ['cpu', 'online'],
+                  metaLabel: 'CPU · Online',
+                  backgroundImage: '/assets/aistudio/expert_3a4da72e.webp',
+                  backgroundPositionClass: 'object-[50%_42%] origin-[50%_42%]',
+                  actions: [
+                    {
+                      label: 'vs. CPU',
+                      onClick: () => setAdditionalSubView('custom_cpu'),
+                      variant: 'primary',
+                    },
+                    {
+                      label: 'Online (P2P)',
+                      onClick: () => setAdditionalSubView('custom_online'),
+                      variant: 'secondary',
+                    },
+                  ],
+                } satisfies AdditionalModeEntry,
+              ]}
+            />
+          )
         ) : (
           <MatchSetupView
             savedDecks={savedDecks}
@@ -4562,8 +4902,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
     !gameState.responseWindow;
   const playerCanBlockAnyAttacker =
     playerDefendingBlockers && hasAnyLegalBlocker(gameState, viewerId);
+  const effectiveRules = getEffectiveRules(gameState);
+  const isCustomMatch = Boolean(gameState.customRules);
+  const activeHandLimit = effectiveRules.handSizeLimit;
+  const activeCoreHealthMax = isTutorialMatch
+    ? 10
+    : gameState.customRules?.startingCoreHealth ?? STARTING_CORE_HEALTH;
+  const activeOppCoreHealthMax = isTutorialMatch
+    ? 8
+    : gameState.customRules?.startingCoreHealth ?? STARTING_CORE_HEALTH;
+  const activeEnergyCap = gameState.customRules ? gameState.customRules.energyCap : MAX_CORE_ENERGY;
   const needsHandLimitDiscard =
-    isPlayerTurn && gameState.phase === 'END' && me.hand.length > HAND_LIMIT_THRESHOLD;
+    isPlayerTurn &&
+    gameState.phase === 'END' &&
+    activeHandLimit !== null &&
+    me.hand.length > activeHandLimit;
 
   const canActivateKyrieInDiscard =
     me.discardPile.includes('084') &&
@@ -4572,7 +4925,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
     me.board.length > 0 &&
     (gameState.responseWindow ? playerHasPriority : isPlayerTurn || playerDefendingBlockers);
 
+  const tutorialDialogue = isTutorialMatch
+    ? getTutorialDialogue(tutorialSession, gameState)
+    : null;
+  const tutorialSpotlight = isTutorialMatch
+    ? getTutorialSpotlight(tutorialSession, gameState)
+    : null;
+
   const isHandCardPlayable = (cardId: CardId): boolean => {
+    if (isTutorialMatch) {
+      if (tutorialSpotlight?.kind !== 'hand_card' || tutorialSpotlight.cardId !== cardId) {
+        return false;
+      }
+      if (cardId === '006') return false; // 006 is set, not played from hand
+    }
     if (me.lockedHandCardIds.includes(cardId)) return false;
     const card = getCardById(cardId);
     if (!card) return false;
@@ -4600,6 +4966,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
   };
 
   const canSetCardFromHand = (cardId: CardId): boolean => {
+    if (isTutorialMatch) {
+      if (tutorialSpotlight?.kind !== 'hand_card' || tutorialSpotlight.cardId !== cardId) {
+        return false;
+      }
+      if (cardId !== '006') return false;
+    }
     if (!isPlayerTurn || gameState.phase !== 'MAIN' || gameState.responseWindow) return false;
     if (me.setRow.length >= MAX_SET_SLOTS) return false;
     if (me.lockedHandCardIds.includes(cardId)) return false;
@@ -4635,7 +5007,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
         };
       } else if (gameState.phase === 'MAIN') {
         primaryCta = {
-          label: gameState.turnNumber === 1 ? 'End Turn (Turn 1)' : 'Go to Combat',
+          label:
+            gameState.turnNumber === 1 && !effectiveRules.allowTurnOneCombat
+              ? 'End Turn (Turn 1)'
+              : 'Go to Combat',
           onClick: () => dispatch({ type: 'ADVANCE_PHASE', playerId: viewerId }),
         };
       } else if (gameState.phase === 'COMBAT_DECLARE_ATTACKERS') {
@@ -4661,10 +5036,27 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
   }
 
+  if (isTutorialMatch && primaryCta) {
+    const ctaAllowed =
+      tutorialSpotlight?.kind === 'phase_button' ||
+      tutorialSpotlight?.kind === 'choice_block_or_skip' ||
+      (tutorialSpotlight?.kind === 'choice_silver_eyes_or_attack' &&
+        (gameState.phase === 'MAIN' ||
+          (gameState.phase === 'COMBAT_DECLARE_ATTACKERS' && gameState.pendingAttack.length > 0)));
+    if (!ctaAllowed) {
+      primaryCta = { ...primaryCta, disabled: true };
+    }
+  }
+
   const exitMatch = () => {
     if (isOnlineMatch) {
       // Leaving an active unfinished WebRTC match forfeits and records a loss for the leaver
-      if (gameState && !gameState.winnerId && !matchSessionRef.current.recorded) {
+      if (
+        !isCustomMatch &&
+        gameState &&
+        !gameState.winnerId &&
+        !matchSessionRef.current.recorded
+      ) {
         matchSessionRef.current.recorded = true;
         const durationSeconds = Math.max(
           1,
@@ -4694,11 +5086,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
       peer.leaveRoom();
     } else {
+      if (cpuActionTimerRef.current !== null) {
+        window.clearTimeout(cpuActionTimerRef.current);
+        cpuActionTimerRef.current = null;
+      }
+      if (cpuTapTimerRef.current !== null) {
+        window.clearTimeout(cpuTapTimerRef.current);
+        cpuTapTimerRef.current = null;
+      }
+      cpuActionBusyRef.current = false;
+      setCpuActionLockCard(null);
+      setCpuPreviewTappedId(null);
       cpuGameStateRef.current = null;
       cpuReplayRef.current = null;
       setCpuCompletedReplay(null);
       setCpuGameState(null);
       setCpuMatchConfig(null);
+      if (isTutorialMatchRef.current) {
+        setIsTutorialMatch(false);
+        isTutorialMatchRef.current = false;
+        const resetSess = createInitialTutorialSession();
+        tutorialSessionRef.current = resetSess;
+        setTutorialSession(resetSess);
+        onChangePlayMode('additional');
+      }
     }
   };
   exitMatchRef.current = exitMatch;
@@ -5300,6 +5711,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
         )}
       </AnimatePresence>
 
+      <DialogueBanner
+        dialogue={tutorialDialogue}
+        onContinue={handleTutorialContinue}
+        offsetTop={Boolean(tutorRevealBanner)}
+      />
+
       {/* Compact Match Top Bar: Opponent Hand + Controls */}
       {isCompactMobile ? (
         <div className="relative z-30 flex shrink-0 items-center justify-between gap-1.5 rounded-xl border border-[#14394f] bg-[#061c2a] px-2 py-0.5">
@@ -5897,7 +6314,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div data-zone-anchor={`${opponentId}:health`}>
               <CoreHealthZone
                 value={syncHealthHold[opponentId] ?? displayHealthOverride[opponentId] ?? opp.coreHealth}
-                max={STARTING_CORE_HEALTH}
+                max={activeOppCoreHealthMax}
                 tone="cpu"
                 label={opp.name}
               />
@@ -6035,7 +6452,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div data-zone-anchor={`${opponentId}:energy`}>
               <CoreEnergyZone
                 value={displayedOppEnergy}
-                max={MAX_CORE_ENERGY}
+                max={activeEnergyCap}
                 tone="cpu"
                 label={opp.name}
               />
@@ -6110,7 +6527,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
               <div className="hidden md:flex items-center gap-1 pl-1">
                 {PHASE_STEPS.map((step) => {
                   const active = gameState.phase === step.id;
-                  const skipped = gameState.turnNumber === 1 && step.id.startsWith('COMBAT');
+                  const skipped =
+                    gameState.turnNumber === 1 &&
+                    !effectiveRules.allowTurnOneCombat &&
+                    step.id.startsWith('COMBAT');
                   return (
                     <span
                       key={step.id}
@@ -6351,6 +6771,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     isCompactMobile
                       ? 'h-[26px] px-2.5 text-[11px] leading-none'
                       : 'rounded-lg px-4 py-1.5 text-xs'
+                  } ${
+                    isTutorialMatch &&
+                    !primaryCta.disabled &&
+                    tutorialSpotlight?.kind === 'phase_button'
+                      ? 'ring-2 ring-sky-200 ring-offset-2 ring-offset-[#041520] shadow-[0_0_20px_rgba(56,189,248,0.65)]'
+                      : ''
                   }`}
                 >
                   {primaryCta.label}
@@ -6433,7 +6859,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             style={{ gridTemplateColumns: unifiedGridCols, columnGap: `${colGapPx}px` }}
           >
             <div data-zone-anchor={`${viewerId}:energy`}>
-              <CoreEnergyZone value={displayedMyEnergy} max={MAX_CORE_ENERGY} tone="player" label="You" />
+              <CoreEnergyZone value={displayedMyEnergy} max={activeEnergyCap} tone="player" label="You" />
             </div>
             {[0, 1, 2, 3].map((slotIdx) => {
               const realChar = meBoardSlots[slotIdx];
@@ -6550,11 +6976,32 @@ export const PlayView: React.FC<PlayViewProps> = ({
                                 ? 'Block'
                                 : undefined;
 
+              const isTutorialCharSpotlight = Boolean(
+                isTutorialMatch &&
+                  char &&
+                  tutorialSpotlight &&
+                  ((tutorialSpotlight.kind === 'board_char' &&
+                    tutorialSpotlight.instanceId === char.instanceId) ||
+                    (tutorialSpotlight.kind === 'board_ability' &&
+                      tutorialSpotlight.instanceId === char.instanceId) ||
+                    (tutorialSpotlight.kind === 'choice_block_or_skip' &&
+                      tutorialSpotlight.rubyInstanceId === char.instanceId) ||
+                    (tutorialSpotlight.kind === 'choice_silver_eyes_or_attack' &&
+                      (tutorialSpotlight.rubyInstanceId === char.instanceId ||
+                        tutorialSpotlight.tojiInstanceId === char.instanceId)))
+              );
+
               return (
                 <div
                   key={`me_char_${slotIdx}`}
                   data-zone-anchor={`${viewerId}:board:${slotIdx}`}
-                  className={`mx-auto ${char && hiddenCombatIds.has(char.instanceId) ? 'opacity-0' : ''}`}
+                  className={`mx-auto rounded-lg transition-shadow ${
+                    char && hiddenCombatIds.has(char.instanceId) ? 'opacity-0' : ''
+                  } ${
+                    isTutorialCharSpotlight
+                      ? 'ring-2 ring-sky-300 shadow-[0_0_24px_rgba(56,189,248,0.6)]'
+                      : ''
+                  }`}
                   style={{ width: `${charCardPx}px` }}
                 >
                   <PlayCharacterSlot
@@ -6697,7 +7144,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div data-zone-anchor={`${viewerId}:health`}>
               <CoreHealthZone
                 value={syncHealthHold[viewerId] ?? displayHealthOverride[viewerId] ?? me.coreHealth}
-                max={STARTING_CORE_HEALTH}
+                max={activeCoreHealthMax}
                 tone="player"
                 label="You"
               />
@@ -6707,7 +7154,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
               <div
                 key={`me_set_${idx}`}
                 data-zone-anchor={`${viewerId}:set:${idx}`}
-                className="mx-auto"
+                className={`mx-auto rounded-lg transition-shadow ${
+                  isTutorialMatch &&
+                  tutorialSpotlight?.kind === 'set_card' &&
+                  meSetSlots[idx]?.instanceId === tutorialSpotlight.instanceId
+                    ? 'ring-2 ring-sky-300 shadow-[0_0_24px_rgba(56,189,248,0.6)]'
+                    : ''
+                }`}
                 style={{ width: `${arCardPx}px` }}
               >
                 <PlayActionReactionSlot
@@ -7021,9 +7474,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <h2 className="truncate text-[11px] font-bold uppercase tracking-wider text-white">
               {isCompactLandscape ? `Hand (${me.hand.length})` : `Your Hand (${me.hand.length})`}
             </h2>
-            {me.hand.length > HAND_LIMIT_THRESHOLD && (
+            {activeHandLimit !== null && me.hand.length > activeHandLimit && (
               <span className="truncate rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
-                {isCompactMobile ? 'Over 7!' : 'Over Hand Limit (7 max · discard to 6 at End)'}
+                {isCompactMobile
+                  ? `Over ${activeHandLimit}!`
+                  : `Over Hand Limit (${activeHandLimit} max · discard to ${Math.max(0, activeHandLimit - 1)} at End)`}
               </span>
             )}
           </div>
@@ -7269,9 +7724,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
         />
       )}
 
-      {needsHandLimitDiscard && !gameState.pendingInteraction && (
+      {needsHandLimitDiscard && !gameState.pendingInteraction && activeHandLimit !== null && (
         <HandLimitDiscardModal
           hand={me.hand}
+          handSizeLimit={activeHandLimit}
           ownerId={viewerId}
           cosmetics={localCosmetics}
           onConfirm={(cardIds) =>
@@ -7387,7 +7843,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
       )}
 
       <AnimatePresence>
-        {victoryBanner && (
+        {victoryBanner && !isTutorialMatch && (
           <VictoryDefeatBannerOverlay
             outcome={victoryBanner.outcome}
             subtitle={victoryBanner.subtitle}
@@ -7401,94 +7857,113 @@ export const PlayView: React.FC<PlayViewProps> = ({
         state={gameState}
         viewerId={viewerId}
         opponentLeft={isOnlineMatch && peer.opponentLeft}
-        suppress={Boolean(victoryBanner) || victoryPending}
+        suppress={
+          isTutorialMatch
+            ? tutorialSession.stepId !== 'COMPLETED'
+            : Boolean(victoryBanner) || victoryPending
+        }
         performanceOptimization={preferences.performanceOptimization}
         playAgainLabel={
-          isOnlineMatch
-            ? peer.role === 'host'
-              ? peer.rematchRequestedByGuest
-                ? 'Accept Rematch'
-                : 'Rematch'
-              : guestRematchSent
-                ? 'Rematch Requested…'
-                : 'Request Rematch'
-            : 'Play Again'
-        }
-        exitLabel={isOnlineMatch ? 'Leave Room' : 'Change Decks'}
-        onPlayAgain={
-          isOnlineMatch
-            ? peer.opponentLeft
-              ? undefined
-              : peer.role === 'host'
-                ? () => peer.startOnlineMatch()
+          isTutorialMatch
+            ? 'Replay Tutorial'
+            : isOnlineMatch
+              ? peer.role === 'host'
+                ? peer.rematchRequestedByGuest
+                  ? 'Accept Rematch'
+                  : 'Rematch'
                 : guestRematchSent
-                  ? undefined
-                  : () => {
-                      setGuestRematchSent(true);
-                      peer.requestRematch();
-                    }
-            : cpuMatchConfig
-              ? () =>
-                  startCpuMatch(
-                    cpuMatchConfig.playerDeck,
-                    cpuMatchConfig.cpuDeck,
-                    cpuMatchConfig.startingPlayerId,
-                    cpuMatchConfig.turnTimerSeconds,
-                    cpuMatchConfig.difficulty,
-                    cpuMatchConfig.testMode,
-                    {
-                      playerDeckPool: cpuMatchConfig.playerDeckPool,
-                      cpuDeckPool: cpuMatchConfig.cpuDeckPool,
-                    }
-                  )
-              : undefined
+                  ? 'Rematch Requested…'
+                  : 'Request Rematch'
+              : 'Play Again'
+        }
+        exitLabel={
+          isTutorialMatch ? 'Back to Modes' : isOnlineMatch ? 'Leave Room' : 'Change Decks'
+        }
+        onPlayAgain={
+          isTutorialMatch
+            ? startTutorialMatch
+            : isOnlineMatch
+              ? peer.opponentLeft
+                ? undefined
+                : peer.role === 'host'
+                  ? () => peer.startOnlineMatch()
+                  : guestRematchSent
+                    ? undefined
+                    : () => {
+                        setGuestRematchSent(true);
+                        peer.requestRematch();
+                      }
+              : cpuMatchConfig
+                ? () =>
+                    startCpuMatch(
+                      cpuMatchConfig.playerDeck,
+                      cpuMatchConfig.cpuDeck,
+                      cpuMatchConfig.startingPlayerId,
+                      cpuMatchConfig.turnTimerSeconds,
+                      cpuMatchConfig.difficulty,
+                      cpuMatchConfig.testMode,
+                      {
+                        playerDeckPool: cpuMatchConfig.playerDeckPool,
+                        cpuDeckPool: cpuMatchConfig.cpuDeckPool,
+                      },
+                      cpuMatchConfig.customRules
+                    )
+                : undefined
         }
         onChangeDecks={exitMatch}
         onWatchReplay={
-          (() => {
-            const activeCompletedReplay = isOnlineMatch
-              ? peer.completedReplay
-              : cpuCompletedReplay;
-            return activeCompletedReplay
-              ? () => {
-                  const id = matchSessionRef.current.id || activeCompletedReplay.id;
-                  onWatchReplay(
-                    activeCompletedReplay.id === id
-                      ? activeCompletedReplay
-                      : { ...activeCompletedReplay, id }
-                  );
-                }
-              : undefined;
-          })()
+          isTutorialMatch
+            ? undefined
+            : (() => {
+                const activeCompletedReplay = isOnlineMatch
+                  ? peer.completedReplay
+                  : cpuCompletedReplay;
+                return activeCompletedReplay
+                  ? () => {
+                      const id = matchSessionRef.current.id || activeCompletedReplay.id;
+                      onWatchReplay(
+                        activeCompletedReplay.id === id
+                          ? activeCompletedReplay
+                          : { ...activeCompletedReplay, id }
+                      );
+                    }
+                  : undefined;
+              })()
         }
         onExportReplay={
-          (() => {
-            const activeCompletedReplay = isOnlineMatch
-              ? peer.completedReplay
-              : cpuCompletedReplay;
-            return activeCompletedReplay
-              ? () => {
-                  downloadReplayFile(activeCompletedReplay);
-                }
-              : undefined;
-          })()
+          isTutorialMatch
+            ? undefined
+            : (() => {
+                const activeCompletedReplay = isOnlineMatch
+                  ? peer.completedReplay
+                  : cpuCompletedReplay;
+                return activeCompletedReplay
+                  ? () => {
+                      downloadReplayFile(activeCompletedReplay);
+                    }
+                  : undefined;
+              })()
         }
-        onCopyLog={() => {
-          const activeCompletedReplay = isOnlineMatch
-            ? peer.completedReplay
-            : cpuCompletedReplay;
-          const text = activeCompletedReplay
-            ? formatReplayStepsText(
-                activeCompletedReplay,
-                buildReplayTimeline(activeCompletedReplay)
-              )
-            : formatGameLogText(gameState);
-          return copyTextToClipboard(text);
-        }}
+        onCopyLog={
+          isTutorialMatch
+            ? undefined
+            : () => {
+                const activeCompletedReplay = isOnlineMatch
+                  ? peer.completedReplay
+                  : cpuCompletedReplay;
+                const text = activeCompletedReplay
+                  ? formatReplayStepsText(
+                      activeCompletedReplay,
+                      buildReplayTimeline(activeCompletedReplay)
+                    )
+                  : formatGameLogText(gameState);
+                return copyTextToClipboard(text);
+              }
+        }
         discordPostStatus={discordPostState.status}
         discordPostError={discordPostState.error}
         onSendToDiscord={
-          isOnlineMatch && peer.role === 'host'
+          !isTutorialMatch && !isCustomMatch && isOnlineMatch && peer.role === 'host'
             ? () => {
                 void sendMatchResultToDiscord();
               }

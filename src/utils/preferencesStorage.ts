@@ -186,6 +186,10 @@ export interface UserPreferences {
   hideStarterDecks: boolean;
   defaultLegalOnly: boolean;
   gridDensity: DeckbuilderGridDensity;
+
+  // Onboarding / Additional Modes
+  tutorialCompleted: boolean;
+  tutorialPromptDismissed: boolean;
 }
 
 const PREFS_STORAGE_KEY = 'core_forge_preferences_v1';
@@ -231,6 +235,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   hideStarterDecks: false,
   defaultLegalOnly: false,
   gridDensity: 'comfortable',
+  tutorialCompleted: false,
+  tutorialPromptDismissed: false,
 };
 
 function clampPercent(value: unknown, min: number, max: number, fallback: number): number {
@@ -451,6 +457,14 @@ export function sanitizePreferences(raw: unknown): UserPreferences {
         ? obj.defaultLegalOnly
         : DEFAULT_USER_PREFERENCES.defaultLegalOnly,
     gridDensity,
+    tutorialCompleted:
+      typeof obj.tutorialCompleted === 'boolean'
+        ? obj.tutorialCompleted
+        : DEFAULT_USER_PREFERENCES.tutorialCompleted,
+    tutorialPromptDismissed:
+      typeof obj.tutorialPromptDismissed === 'boolean'
+        ? obj.tutorialPromptDismissed
+        : DEFAULT_USER_PREFERENCES.tutorialPromptDismissed,
   };
 }
 

@@ -1,3 +1,5 @@
+import type { CustomMatchRules } from '@/src/engine/customRules';
+
 export type CardId = string;
 
 export type CardType =
@@ -384,6 +386,7 @@ export interface GameState {
   phase: TurnPhase;
   winnerId: PlayerId | null;
   turnTimerSeconds?: number | null;
+  customRules?: CustomMatchRules;
   rngState: number;
   nextInstanceCounter: number;
   players: Record<PlayerId, PlayerState>;

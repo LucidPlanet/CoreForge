@@ -972,7 +972,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   <div aria-hidden="true" />
                   <CoreHealthZone
                     value={opp.coreHealth}
-                    max={STARTING_CORE_HEALTH}
+                    max={displayState.customRules?.startingCoreHealth ?? STARTING_CORE_HEALTH}
                     tone="cpu"
                     label={opp.name}
                   />
@@ -1038,7 +1038,11 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                   })}
                   <CoreEnergyZone
                     value={opp.coreEnergy}
-                    max={MAX_CORE_ENERGY}
+                    max={
+                      displayState.customRules
+                        ? displayState.customRules.energyCap
+                        : MAX_CORE_ENERGY
+                    }
                     tone="cpu"
                     label={opp.name}
                   />
@@ -1123,7 +1127,11 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                 >
                   <CoreEnergyZone
                     value={me.coreEnergy}
-                    max={MAX_CORE_ENERGY}
+                    max={
+                      displayState.customRules
+                        ? displayState.customRules.energyCap
+                        : MAX_CORE_ENERGY
+                    }
                     tone="player"
                     label={me.name}
                   />
@@ -1189,7 +1197,7 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                 >
                   <CoreHealthZone
                     value={me.coreHealth}
-                    max={STARTING_CORE_HEALTH}
+                    max={displayState.customRules?.startingCoreHealth ?? STARTING_CORE_HEALTH}
                     tone="player"
                     label={me.name}
                   />
