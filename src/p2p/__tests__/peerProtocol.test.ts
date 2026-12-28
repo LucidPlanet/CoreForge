@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { pack, unpack } from 'peerjs-js-binarypack';
 import { PRESET_DECKS } from '@/src/data/presetDecks';
 import { createGameState } from '@/src/engine/reducer';
+import { BoardCharacter, GameState } from '@/src/engine/types';
+import { buildPeerActionHint } from '@/src/p2p/actionPresentation';
 import {
   buildPeerIceConfig,
   clearPeerIceConfigCache,
@@ -254,3 +256,233 @@ describe('peerProtocol', () => {
     expect(mergedOnce.iceCandidatePoolSize).toBe(0);
   });
 });
+
+function makeTestChar(overrides: Partial<BoardCharacter> = {}): BoardCharacter {
+  return {
+    instanceId: 'char_p1_1',
+    slotIndex: 0,
+    cardId: '014',
+    ownerId: 'player1',
+    controllerId: 'player1',
+    tapped: false,
+    exhausted: false,
+    attacksMadeThisTurn: 0,
+    freezeUntapCount: 0,
+    currentDamage: 0,
+    tempPowerMod: 0,
+    tempDefenseMod: 0,
+    permanentPowerMod: 0,
+    unblockableThisTurn: false,
+    battleOnlyDamage: false,
+    usedOnceWhileInPlayAbilities: [],
+    usedOncePerTurnAbilities: [],
+    ...overrides,
+  };
+}
+
+function makeNextState(prev: GameState): GameState {
+  return {
+    ...prev,
+    players: {
+      ...prev.players,
+      player1: { ...prev.players.player1 },
+      player2: { ...prev.players.player2 },
+    },
+  };
+}
+
+describe('buildPeerActionHint', () => {
+  it('captures slot, energy cost, and board-only targets for PLAY_ACTION_CARD', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 7 });
+    const prev: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player1: {
+          ...base.players.player1,
+          board: [makeTestChar({ instanceId: 'b_p1' })],
+        },
+        player2: {
+          ...base.players.player2,
+          board: [makeTestChar({ instanceId: 'b_p2', ownerId: 'player2', controllerId: 'player2' })],
+          setRow: [{ instanceId: 'set_occ', slotIndex: 0, cardId: '006', ownerId: 'player2', turnSet: 1 }],
+        },
+      },
+    };
+    const next = makeNextState(prev);
+
+    const hint = buildPeerActionHint(
+      prev,
+      {
+        type: 'PLAY_ACTION_CARD',
+        playerId: 'player2',
+        cardId: '002',
+        slotIndex: 2,
+        targetIds: ['b_p1', 'hidden_hand_id'],
+      },
+      next
+    );
+
+    expect(hint).toEqual({
+      actorId: 'player2',
+      actionType: 'PLAY_ACTION_CARD',
+      cardId: '002',
+      slotIndex: 1,
+      setInstanceId: undefined,
+      energyCost: 4,
+      targetIds: ['b_p1'],
+    });
+  });
+
+  it('captures flipped set card identity, slotIndex, and energy cost for ACTIVATE_REACTION', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 8 });
+    const prev: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player1: {
+          ...base.players.player1,
+          board: [makeTestChar({ instanceId: 'atk_1' })],
+        },
+        player2: {
+          ...base.players.player2,
+          setRow: [{ instanceId: 'react_1', slotIndex: 1, cardId: '006', ownerId: 'player2', turnSet: 1 }],
+        },
+      },
+    };
+    const next = makeNextState(prev);
+
+    const hint = buildPeerActionHint(
+      prev,
+      {
+        type: 'ACTIVATE_REACTION',
+        playerId: 'player2',
+        instanceId: 'react_1',
+        targetIds: ['atk_1', 'not_on_board'],
+      },
+      next
+    );
+
+    expect(hint).toEqual({
+      actorId: 'player2',
+      actionType: 'ACTIVATE_REACTION',
+      cardId: '006',
+      slotIndex: 1,
+      setInstanceId: 'react_1',
+      energyCost: 3,
+      targetIds: ['atk_1'],
+    });
+  });
+
+  it('sets shouldTapFirst for TAP abilities even when the character untaps immediately in next state', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 9 });
+    const srcUntapped = makeTestChar({ instanceId: 'max_1', cardId: '014', ownerId: 'player2', controllerId: 'player2', tapped: false });
+    const prev: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player2: { ...base.players.player2, board: [srcUntapped] },
+      },
+    };
+    // Simulate an immediate untap in the resolved next state
+    const next: GameState = {
+      ...prev,
+      players: {
+        ...prev.players,
+        player2: { ...prev.players.player2, board: [{ ...srcUntapped, tapped: false }] },
+      },
+    };
+
+    const tapHint = buildPeerActionHint(
+      prev,
+      { type: 'ACTIVATE_ABILITY', playerId: 'player2', instanceId: 'max_1', abilityId: '014_focus' },
+      next
+    );
+    expect(tapHint).toEqual({
+      actorId: 'player2',
+      actionType: 'ACTIVATE_ABILITY',
+      sourceInstanceId: 'max_1',
+      shouldTapFirst: true,
+    });
+
+    // Normal ability that taps in next state also sets shouldTapFirst
+    const light = makeTestChar({ instanceId: 'light_1', cardId: '022', ownerId: 'player2', controllerId: 'player2', tapped: false });
+    const prevSnap: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player1: { ...base.players.player1, board: [makeTestChar({ instanceId: 'target_1' })] },
+        player2: { ...base.players.player2, board: [light] },
+      },
+    };
+    const nextSnap: GameState = {
+      ...prevSnap,
+      players: {
+        ...prevSnap.players,
+        player2: { ...prevSnap.players.player2, board: [{ ...light, tapped: true }] },
+      },
+    };
+    const snapHint = buildPeerActionHint(
+      prevSnap,
+      {
+        type: 'ACTIVATE_ABILITY',
+        playerId: 'player2',
+        instanceId: 'light_1',
+        abilityId: '022_a_plus_student',
+        targetIds: ['target_1'],
+      },
+      nextSnap
+    );
+    expect(snapHint).toEqual({
+      actorId: 'player2',
+      actionType: 'ACTIVATE_ABILITY',
+      sourceInstanceId: 'light_1',
+      shouldTapFirst: true,
+      targetIds: ['target_1'],
+    });
+  });
+
+  it('filters RESOLVE_INTERACTION to board targets only and returns undefined when none remain', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 10 });
+    const prev: GameState = {
+      ...base,
+      players: {
+        ...base.players,
+        player1: { ...base.players.player1, board: [makeTestChar({ instanceId: 'on_board_1' })] },
+      },
+    };
+    const next = makeNextState(prev);
+
+    expect(
+      buildPeerActionHint(
+        prev,
+        { type: 'RESOLVE_INTERACTION', playerId: 'player2', selectedIds: ['hidden_deck_card', 'on_board_1'] },
+        next
+      )
+    ).toEqual({
+      actorId: 'player2',
+      actionType: 'RESOLVE_INTERACTION',
+      targetIds: ['on_board_1'],
+    });
+
+    expect(
+      buildPeerActionHint(
+        prev,
+        { type: 'RESOLVE_INTERACTION', playerId: 'player2', selectedIds: ['hidden_deck_card'] },
+        next
+      )
+    ).toBeUndefined();
+  });
+
+  it('returns undefined for unchanged state and non-sequenced actions', () => {
+    const base = createGameState(PRESET_DECKS[0], PRESET_DECKS[1], { seed: 11 });
+    const next = makeNextState(base);
+
+    expect(buildPeerActionHint(base, { type: 'ADVANCE_PHASE', playerId: 'player1' }, base)).toBeUndefined();
+    expect(buildPeerActionHint(base, { type: 'ADVANCE_PHASE', playerId: 'player1' }, next)).toBeUndefined();
+    expect(
+      buildPeerActionHint(base, { type: 'SET_CARD', playerId: 'player2', cardId: '006', slotIndex: 0 }, next)
+    ).toBeUndefined();
+  });
+});
+

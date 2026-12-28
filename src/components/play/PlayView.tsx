@@ -128,6 +128,7 @@ import {
   SetCard,
   TurnPhase,
 } from '@/src/engine/types';
+import { PeerMatchStatePacket } from '@/src/p2p/actionPresentation';
 import {
   DEFAULT_TURN_TIMER_SECONDS,
   PeerChoosingSignal,
@@ -541,7 +542,36 @@ export const PlayView: React.FC<PlayViewProps> = ({
     setLingeringSetCards({ player1: null, player2: null });
   }, []);
   const lastLocalResolvedSlotRef = useRef<number | undefined>(undefined);
+  const lastOppResolvedSlotRef = useRef<number | undefined>(undefined);
   const lastOppStackTargetSigRef = useRef<string>('');
+  const [displayedOnlineState, setDisplayedOnlineState] = useState<GameState | null>(null);
+  const displayedOnlineStateRef = useRef<GameState | null>(null);
+  const onlinePresentationQueueRef = useRef<PeerMatchStatePacket[]>([]);
+  const onlinePresentationBusyRef = useRef<boolean>(false);
+  const onlineLastQueuedSeqRef = useRef<number | null>(null);
+  const onlineStageTimerRef = useRef<number | null>(null);
+  const onlineStageTapTimerRef = useRef<number | null>(null);
+  const clearOnlineTimers = useCallback(() => {
+    if (onlineStageTapTimerRef.current !== null) {
+      window.clearTimeout(onlineStageTapTimerRef.current);
+      onlineStageTapTimerRef.current = null;
+    }
+    if (onlineStageTimerRef.current !== null) {
+      window.clearTimeout(onlineStageTimerRef.current);
+      onlineStageTimerRef.current = null;
+    }
+  }, []);
+  const clearOnlinePresentation = useCallback(() => {
+    clearOnlineTimers();
+    onlinePresentationQueueRef.current = [];
+    onlinePresentationBusyRef.current = false;
+    onlineLastQueuedSeqRef.current = null;
+    lastOppResolvedSlotRef.current = undefined;
+    displayedOnlineStateRef.current = null;
+    setDisplayedOnlineState(null);
+    setCpuActionLockCard(null);
+    setCpuPreviewTappedId(null);
+  }, [clearOnlineTimers]);
   const [victoryBanner, setVictoryBanner] = useState<{
     outcome: 'victory' | 'defeat';
     subtitle: string;
@@ -562,7 +592,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
   }));
 
   const isOnlineMatch = Boolean(peer.matchState && peer.role);
-  const gameState: GameState | null = isOnlineMatch ? peer.matchState : cpuGameState;
+  const gameState: GameState | null = isOnlineMatch
+    ? displayedOnlineState ?? peer.matchState
+    : cpuGameState;
   const viewerId: PlayerId = isOnlineMatch ? peer.viewerId : 'player1';
   const opponentId: PlayerId = getOpponentId(viewerId);
   const cosmeticsByPlayer = useMemo<Record<PlayerId, CardCosmeticsSnapshot>>(() => {
@@ -793,7 +825,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
       cpuActionBusyRef.current = false;
       cpuEarliestNextActionAtRef.current = 0;
       lastLocalResolvedSlotRef.current = undefined;
+      lastOppResolvedSlotRef.current = undefined;
       lastOppStackTargetSigRef.current = '';
+      clearOnlineTimers();
+      onlinePresentationQueueRef.current = [];
+      onlinePresentationBusyRef.current = false;
       if (targetLockTimerRef.current !== null) {
         window.clearTimeout(targetLockTimerRef.current);
         targetLockTimerRef.current = null;
@@ -898,11 +934,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
           coreZapTimerRef.current = null;
         }
         lastLocalResolvedSlotRef.current = undefined;
+        lastOppResolvedSlotRef.current = undefined;
         lastOppStackTargetSigRef.current = '';
+        clearOnlineTimers();
+        onlinePresentationQueueRef.current = [];
+        onlinePresentationBusyRef.current = false;
         setVictoryBanner(null);
       }
     }
-  }, [gameState, screenShakeControls, clearTransientAnimations]);
+  }, [gameState, screenShakeControls, clearTransientAnimations, clearOnlineTimers]);
 
   // Preload uploaded SFX buffers and cleanup any pending animation timers on unmount
   useEffect(() => {
@@ -928,6 +968,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         window.clearTimeout(cpuTapTimerRef.current);
         cpuTapTimerRef.current = null;
       }
+      clearOnlineTimers();
       (['player1', 'player2'] as PlayerId[]).forEach((pid) => {
         if (lingerTimersRef.current[pid] !== null) {
           window.clearTimeout(lingerTimersRef.current[pid]!);
@@ -1084,6 +1125,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }
       if (ownerPid === viewerId) {
         lastLocalResolvedSlotRef.current = undefined;
+      }
+      if (
+        ownerPid === opponentId &&
+        !prev.activeResolvingCard &&
+        !prev.players[opponentId].setRow.some((s) => s.cardId === move.cardId) &&
+        lastOppResolvedSlotRef.current !== undefined
+      ) {
+        slotIdx = lastOppResolvedSlotRef.current;
+        move.fromAnchor = `${opponentId}:set:${slotIdx}`;
+      }
+      if (ownerPid === opponentId) {
+        lastOppResolvedSlotRef.current = undefined;
       }
       animSeqRef.current += 1;
       const lingerId = `lng_${animSeqRef.current}`;
@@ -1810,6 +1863,231 @@ export const PlayView: React.FC<PlayViewProps> = ({
     lastOppStackTargetSigRef.current = sig;
     spawnTargetBrackets(gameState, top.targetIds);
   }, [gameState, opponentId, spawnTargetBrackets]);
+
+  const spawnTargetBracketsRef = useRef(spawnTargetBrackets);
+  spawnTargetBracketsRef.current = spawnTargetBrackets;
+  const opponentIdRef = useRef<PlayerId>(opponentId);
+  opponentIdRef.current = opponentId;
+  const allowOnlinePreviewRef = useRef<boolean>(false);
+  allowOnlinePreviewRef.current =
+    preferences.showEnhancedAnimations && preferences.reduceAnimations !== 'always';
+
+  const commitOnlinePacket = useCallback((packet: PeerMatchStatePacket, spawnedTargets: boolean) => {
+    if (spawnedTargets && packet.actionHint?.targetIds?.length) {
+      const stack = packet.state.responseWindow?.stack;
+      const top = stack && stack.length > 0 ? stack[stack.length - 1] : null;
+      if (
+        top &&
+        top.sourcePlayerId === opponentIdRef.current &&
+        top.targetIds &&
+        top.targetIds.length === packet.actionHint.targetIds.length &&
+        top.targetIds.every((id, i) => id === packet.actionHint!.targetIds![i])
+      ) {
+        lastOppStackTargetSigRef.current = `${top.id}_${top.targetIds.join(',')}`;
+      }
+    }
+    displayedOnlineStateRef.current = packet.state;
+    setDisplayedOnlineState(packet.state);
+  }, []);
+
+  const drainOnlinePresentationQueue = useCallback(() => {
+    if (onlinePresentationBusyRef.current) return;
+
+    while (onlinePresentationQueueRef.current.length > 0) {
+      const packet = onlinePresentationQueueRef.current.shift()!;
+      const curr = displayedOnlineStateRef.current;
+      const hint = packet.actionHint;
+      const oppId = opponentIdRef.current;
+      const allowPreview = allowOnlinePreviewRef.current;
+
+      if (!hint || hint.actorId !== oppId || !allowPreview || !curr) {
+        commitOnlinePacket(packet, false);
+        continue;
+      }
+
+      const cardShowMs = 620;
+      const tapLeadMs = 380;
+
+      // 1. Online opponent Action / Reaction card: reveal face-up in A/R slot & deduct energy first,
+      //    then play blue target brackets (if targeting board cards), then commit next state.
+      if (
+        (hint.actionType === 'PLAY_ACTION_CARD' || hint.actionType === 'ACTIVATE_REACTION') &&
+        hint.cardId
+      ) {
+        const slotIdx = hint.slotIndex ?? 0;
+        const boardTargets = hint.targetIds ?? [];
+        onlinePresentationBusyRef.current = true;
+        lastOppResolvedSlotRef.current = slotIdx;
+        setCpuActionLockCard({
+          cardId: hint.cardId,
+          slotIndex: slotIdx,
+          setInstanceId: hint.setInstanceId,
+          energyCost: hint.energyCost ?? null,
+        });
+        clearOnlineTimers();
+        onlineStageTapTimerRef.current = window.setTimeout(() => {
+          onlineStageTapTimerRef.current = null;
+          const latest = displayedOnlineStateRef.current;
+          if (!latest) {
+            setCpuActionLockCard(null);
+            onlinePresentationBusyRef.current = false;
+            commitOnlinePacket(packet, false);
+            drainOnlinePresentationQueue();
+            return;
+          }
+          const spawned =
+            boardTargets.length > 0 && spawnTargetBracketsRef.current(latest, boardTargets);
+          if (spawned) {
+            onlineStageTimerRef.current = window.setTimeout(() => {
+              onlineStageTimerRef.current = null;
+              setCpuActionLockCard(null);
+              commitOnlinePacket(packet, true);
+              onlinePresentationBusyRef.current = false;
+              drainOnlinePresentationQueue();
+            }, TARGET_LOCK_MS);
+          } else {
+            setCpuActionLockCard(null);
+            commitOnlinePacket(packet, false);
+            onlinePresentationBusyRef.current = false;
+            drainOnlinePresentationQueue();
+          }
+        }, cardShowMs);
+        return;
+      }
+
+      // 2. Online opponent Character Ability: tap & snap first (when it taps), then target brackets, then commit.
+      if (hint.actionType === 'ACTIVATE_ABILITY') {
+        const boardTargets = hint.targetIds ?? [];
+        if (hint.shouldTapFirst && hint.sourceInstanceId) {
+          onlinePresentationBusyRef.current = true;
+          setCpuPreviewTappedId(hint.sourceInstanceId);
+          clearOnlineTimers();
+          onlineStageTapTimerRef.current = window.setTimeout(() => {
+            onlineStageTapTimerRef.current = null;
+            const latest = displayedOnlineStateRef.current;
+            if (!latest) {
+              setCpuPreviewTappedId(null);
+              onlinePresentationBusyRef.current = false;
+              commitOnlinePacket(packet, false);
+              drainOnlinePresentationQueue();
+              return;
+            }
+            const spawned =
+              boardTargets.length > 0 && spawnTargetBracketsRef.current(latest, boardTargets);
+            if (spawned) {
+              onlineStageTimerRef.current = window.setTimeout(() => {
+                onlineStageTimerRef.current = null;
+                setCpuPreviewTappedId(null);
+                commitOnlinePacket(packet, true);
+                onlinePresentationBusyRef.current = false;
+                drainOnlinePresentationQueue();
+              }, TARGET_LOCK_MS);
+            } else {
+              setCpuPreviewTappedId(null);
+              commitOnlinePacket(packet, false);
+              onlinePresentationBusyRef.current = false;
+              drainOnlinePresentationQueue();
+            }
+          }, tapLeadMs);
+          return;
+        }
+        if (boardTargets.length > 0) {
+          const spawned = spawnTargetBracketsRef.current(curr, boardTargets);
+          if (spawned) {
+            onlinePresentationBusyRef.current = true;
+            clearOnlineTimers();
+            onlineStageTimerRef.current = window.setTimeout(() => {
+              onlineStageTimerRef.current = null;
+              commitOnlinePacket(packet, true);
+              onlinePresentationBusyRef.current = false;
+              drainOnlinePresentationQueue();
+            }, TARGET_LOCK_MS);
+            return;
+          }
+        }
+      }
+
+      // 3. Online opponent Pending Interaction selecting board targets: show target brackets before resolving.
+      if (hint.actionType === 'RESOLVE_INTERACTION' && hint.targetIds?.length) {
+        const spawned = spawnTargetBracketsRef.current(curr, hint.targetIds);
+        if (spawned) {
+          onlinePresentationBusyRef.current = true;
+          clearOnlineTimers();
+          onlineStageTimerRef.current = window.setTimeout(() => {
+            onlineStageTimerRef.current = null;
+            commitOnlinePacket(packet, true);
+            onlinePresentationBusyRef.current = false;
+            drainOnlinePresentationQueue();
+          }, TARGET_LOCK_MS);
+          return;
+        }
+      }
+
+      commitOnlinePacket(packet, false);
+    }
+  }, [clearOnlineTimers, commitOnlinePacket]);
+
+  // Consume peer.matchStatePacket synchronously before paint so local actions have zero delay
+  // while opponent Action/Reaction, ability tap/snap, and target-bracket sequences match CPU matches.
+  useLayoutEffect(() => {
+    const packet = peer.matchStatePacket;
+    if (!isOnlineMatch || !packet) {
+      if (
+        onlineLastQueuedSeqRef.current !== null ||
+        displayedOnlineStateRef.current !== null ||
+        onlinePresentationQueueRef.current.length > 0 ||
+        onlinePresentationBusyRef.current
+      ) {
+        clearOnlinePresentation();
+      }
+      return;
+    }
+
+    if (packet.seq === onlineLastQueuedSeqRef.current) return;
+
+    const isSeqReset =
+      onlineLastQueuedSeqRef.current !== null && packet.seq < onlineLastQueuedSeqRef.current;
+    const isRematchStart =
+      !packet.actionHint &&
+      packet.state.turnNumber <= 1 &&
+      packet.state.phase === 'SETUP' &&
+      Boolean(displayedOnlineStateRef.current?.winnerId);
+
+    if (isSeqReset || isRematchStart) {
+      clearOnlinePresentation();
+      onlineLastQueuedSeqRef.current = packet.seq;
+      commitOnlinePacket(packet, false);
+      return;
+    }
+
+    onlineLastQueuedSeqRef.current = packet.seq;
+
+    if (!displayedOnlineStateRef.current) {
+      commitOnlinePacket(packet, false);
+      return;
+    }
+
+    const shouldStage =
+      packet.actionHint?.actorId === opponentId && allowOnlinePreviewRef.current;
+
+    if (
+      shouldStage ||
+      onlinePresentationBusyRef.current ||
+      onlinePresentationQueueRef.current.length > 0
+    ) {
+      onlinePresentationQueueRef.current.push(packet);
+      drainOnlinePresentationQueue();
+    } else {
+      commitOnlinePacket(packet, false);
+    }
+  }, [
+    isOnlineMatch,
+    peer.matchStatePacket,
+    opponentId,
+    clearOnlinePresentation,
+    commitOnlinePacket,
+    drainOnlinePresentationQueue,
+  ]);
 
   // Victory / Defeat electrification zap finale (after final attack) + theatrical banner before summary modal
   useEffect(() => {

@@ -39,6 +39,11 @@ import {
   isNonFatalWebRtcError,
 } from '@/src/p2p/peerProtocol';
 import {
+  PeerActionHint,
+  PeerMatchStatePacket,
+  buildPeerActionHint,
+} from '@/src/p2p/actionPresentation';
+import {
   CoreForgeReplay,
   ReplayMatchSetup,
   ReplayRecordedAction,
@@ -90,7 +95,12 @@ type PeerMessage =
     }
   | { type: 'COSMETICS_SYNC'; cosmetics: CardCosmeticsSnapshot }
   | { type: 'CHOOSING_STATE'; choosing: PeerChoosingSignal | null }
-  | { type: 'MATCH_STATE'; state: GameState }
+  | {
+      type: 'MATCH_STATE';
+      state: GameState;
+      seq?: number;
+      actionHint?: PeerActionHint;
+    }
   | { type: 'MATCH_REPLAY'; replay: CoreForgeReplay }
   | { type: 'TIMER_SYNC'; remainingSeconds: number | null; turnTimerSeconds: number | null }
   | { type: 'ACTION'; action: GameAction }
@@ -156,12 +166,14 @@ export function usePeerMatch(
 
   // Authoritative state for Host, sanitized mirror state for Guest
   const [matchState, setMatchState] = useState<GameState | null>(null);
+  const [matchStatePacket, setMatchStatePacket] = useState<PeerMatchStatePacket | null>(null);
   const [completedReplay, setCompletedReplay] = useState<CoreForgeReplay | null>(null);
 
   const peerRef = useRef<Peer | null>(null);
   const connRef = useRef<DataConnection | null>(null);
   const hostStateRef = useRef<GameState | null>(null);
   const matchStateRef = useRef<GameState | null>(null);
+  const stateSeqRef = useRef<number>(0);
   const roleRef = useRef<PeerRole>(null);
   const statusRef = useRef<PeerLobbyStatus>('idle');
   const leavingIntentionallyRef = useRef<boolean>(false);
@@ -399,13 +411,18 @@ export function usePeerMatch(
   );
 
   const syncHostStateToBoth = useCallback(
-    (nextState: GameState) => {
+    (nextState: GameState, actionHint?: PeerActionHint) => {
+      stateSeqRef.current += 1;
+      const seq = stateSeqRef.current;
       hostStateRef.current = nextState;
       matchStateRef.current = nextState;
       setMatchState(nextState);
+      setMatchStatePacket({ seq, state: nextState, actionHint });
       sendToPeer({
         type: 'MATCH_STATE',
         state: sanitizeGameStateForPlayer(nextState, 'player2'),
+        seq,
+        ...(actionHint ? { actionHint } : {}),
       });
       if (nextState.winnerId) {
         setOpponentChoosing(null);
@@ -439,8 +456,11 @@ export function usePeerMatch(
         hostStateRef.current = forfeited;
         finalizeHostReplayIfNeeded(forfeited);
       }
+      stateSeqRef.current += 1;
+      const seq = stateSeqRef.current;
       matchStateRef.current = forfeited;
       setMatchState(forfeited);
+      setMatchStatePacket({ seq, state: forfeited });
       setOpponentLeft(true);
       setRemainingTurnSeconds(null);
       hostRemainingSecondsRef.current = null;
@@ -992,7 +1012,8 @@ export function usePeerMatch(
             const next = applyAndRecordHostAction(curr, msg.action);
             if (next !== curr) {
               setOpponentChoosing(null);
-              syncHostStateToBoth(next);
+              const actionHint = buildPeerActionHint(curr, msg.action, next);
+              syncHostStateToBoth(next, actionHint);
             }
           } else if (msg.type === 'REMATCH_REQUEST') {
             setRematchRequestedByGuest(true);
@@ -1044,8 +1065,18 @@ export function usePeerMatch(
             clearTimer(connectTimeoutRef);
             clearTimer(iceDisconnectTimerRef);
             setStatus('in_match');
+            const nextSeq =
+              typeof msg.seq === 'number' && Number.isFinite(msg.seq)
+                ? msg.seq
+                : stateSeqRef.current + 1;
+            stateSeqRef.current = Math.max(stateSeqRef.current, nextSeq);
             matchStateRef.current = msg.state;
             setMatchState(msg.state);
+            setMatchStatePacket({
+              seq: nextSeq,
+              state: msg.state,
+              ...(msg.actionHint ? { actionHint: msg.actionHint } : {}),
+            });
             setRoomTurnTimerSeconds(msg.state.turnTimerSeconds ?? null);
             setRematchRequestedByGuest(false);
             if (!msg.state.winnerId) {
@@ -1272,7 +1303,9 @@ export function usePeerMatch(
       setError(null);
       setErrorDetail(null);
       setOpponentInfo(null);
+      stateSeqRef.current = 0;
       setMatchState(null);
+      setMatchStatePacket(null);
       setRemainingTurnSeconds(null);
       setRematchRequestedByGuest(false);
       setOpponentLeft(false);
@@ -1315,7 +1348,9 @@ export function usePeerMatch(
       setError(null);
       setErrorDetail(null);
       setOpponentInfo(null);
+      stateSeqRef.current = 0;
       setMatchState(null);
+      setMatchStatePacket(null);
       setRemainingTurnSeconds(null);
       setRematchRequestedByGuest(false);
       setOpponentLeft(false);
@@ -1531,7 +1566,8 @@ export function usePeerMatch(
         if (!curr || action.playerId !== 'player1') return;
         const next = applyAndRecordHostAction(curr, action);
         if (next !== curr) {
-          syncHostStateToBoth(next);
+          const actionHint = buildPeerActionHint(curr, action, next);
+          syncHostStateToBoth(next, actionHint);
         }
       } else if (role === 'guest') {
         if (action.playerId !== 'player2') return;
@@ -1626,7 +1662,9 @@ export function usePeerMatch(
     setOpponentInfo(null);
     setOpponentCosmetics(EMPTY_CARD_COSMETICS);
     setLocalDeckInfo(null);
+    stateSeqRef.current = 0;
     setMatchState(null);
+    setMatchStatePacket(null);
     setRemainingTurnSeconds(null);
     setRematchRequestedByGuest(false);
     setOpponentLeft(false);
@@ -1646,6 +1684,7 @@ export function usePeerMatch(
     opponentCosmetics,
     localDeckInfo,
     matchState,
+    matchStatePacket,
     completedReplay,
     rematchRequestedByGuest,
     opponentLeft,
