@@ -81,6 +81,28 @@ export function expandDeckEntries(deck: Deck): CardId[] {
   return cards;
 }
 
+function formatPublicLogTargets(state: GameState, targetIds: readonly string[] | undefined): string {
+  if (!targetIds || targetIds.length === 0) return '';
+  const names: string[] = [];
+  for (const tid of targetIds) {
+    const onBoard = findBoardCharacter(state, tid);
+    if (onBoard) {
+      names.push(getCardById(onBoard.char.cardId)?.name ?? tid);
+      continue;
+    }
+    const isPublicCardId =
+      state.players.player1.discardPile.includes(tid) ||
+      state.players.player2.discardPile.includes(tid) ||
+      state.players.player1.removedFromPlay.includes(tid) ||
+      state.players.player2.removedFromPlay.includes(tid);
+    if (isPublicCardId) {
+      const def = getCardById(tid);
+      if (def) names.push(def.name);
+    }
+  }
+  return names.length > 0 ? ` → ${names.join(', ')}` : '';
+}
+
 export function createGameState(
   player1Deck: Deck,
   player2Deck: Deck,
@@ -981,7 +1003,13 @@ function resolveEffectByCardId(
           },
         },
       };
-      return appendLog(next, `${player.name} returned ${added.length} Action/Reaction card(s) to hand.`);
+      const addedNames = added.map((cid) => getCardById(cid)?.name ?? cid);
+      return appendLog(
+        next,
+        addedNames.length > 0
+          ? `${player.name} returned ${addedNames.join(', ')} from discard to hand (Power of the Ancestors).`
+          : `${player.name} returned 0 Action/Reaction cards to hand (Power of the Ancestors).`
+      );
     }
     case '006': {
       // The Fang of Leviathan: tap & freeze opponent attacking character
@@ -3532,11 +3560,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             : `${player.name} played ${card.name}`,
         },
       };
+      const targetSuffix = formatPublicLogTargets(state, action.targetIds);
       next = appendLog(
         next,
         setCard
-          ? `${player.name} flips and plays set ${card.name} (${cost} Energy).`
-          : `${player.name} plays ${card.name} (${cost} Energy).`
+          ? `${player.name} flips and plays set ${card.name} (${cost} Energy)${targetSuffix}.`
+          : `${player.name} plays ${card.name} (${cost} Energy)${targetSuffix}.`
       );
 
       const oppId = getOpponentId(action.playerId);
@@ -3630,7 +3659,8 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           summary: `${player.name} activated ${card.name}!`,
         },
       };
-      next = appendLog(next, `${player.name} activates Reaction: ${card.name}!`);
+      const targetSuffix = formatPublicLogTargets(state, action.targetIds);
+      next = appendLog(next, `${player.name} activates Reaction: ${card.name}${targetSuffix}!`);
 
       const oppId = getOpponentId(action.playerId);
       if (next.responseWindow) {
@@ -3763,11 +3793,12 @@ export function applyAction(state: GameState, action: GameAction): GameState {
           },
         },
       };
+      const targetSuffix = formatPublicLogTargets(state, action.targetIds);
       next = appendLog(
         next,
         `${player.name} activates ${getCardById(char.cardId)?.name ?? 'Character'} — ${
           eff.name ?? action.abilityId
-        }.`
+        }${targetSuffix}.`
       );
 
       const oppId = getOpponentId(action.playerId);
@@ -4001,7 +4032,7 @@ export function applyAction(state: GameState, action: GameAction): GameState {
         return state;
       }
 
-      let next = {
+      let next: GameState = {
         ...state,
         pendingAttack: state.pendingAttack.map((a) => ({
           ...a,
@@ -4034,6 +4065,28 @@ export function applyAction(state: GameState, action: GameAction): GameState {
             },
           },
         };
+      }
+
+      const blockParts: string[] = [];
+      for (const pair of next.pendingAttack) {
+        const atk = next.players[next.activePlayerId].board.find(
+          (c) => c.instanceId === pair.attackerInstanceId
+        );
+        const atkName = atk ? getCardById(atk.cardId)?.name ?? 'Attacker' : 'Attacker';
+        if (pair.blockerInstanceIds.length === 0) {
+          blockParts.push(`No block on ${atkName}`);
+        } else {
+          const blkNames = pair.blockerInstanceIds
+            .map((bid) => {
+              const b = next.players[defenderId].board.find((c) => c.instanceId === bid);
+              return b ? getCardById(b.cardId)?.name ?? 'Blocker' : 'Blocker';
+            })
+            .join(' + ');
+          blockParts.push(`${blkNames} blocks ${atkName}`);
+        }
+      }
+      if (blockParts.length > 0) {
+        next = appendLog(next, `${next.players[defenderId].name}: ${blockParts.join(' · ')}.`);
       }
 
       next = {
@@ -4335,9 +4388,10 @@ function handleResolveInteractionBody(
         },
       };
       next = recordTutorReveal(next, playerId, [chosenId], inter.sourceCardId);
+      const searchSource = inter.title ? ` (${inter.title})` : '';
       return appendLog(
         next,
-        `${player.name} searched ${getCardById(chosenId)?.name ?? chosenId} from deck.`
+        `${player.name} searched ${getCardById(chosenId)?.name ?? chosenId} from deck${searchSource}.`
       );
     }
 

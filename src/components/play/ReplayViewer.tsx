@@ -902,8 +902,22 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
                     >
                       <span className="font-mono text-[10px] text-sky-300/80 tabular-nums shrink-0 pt-0.5">
                         #{s.index + 1} · T{s.turnNumber}
+                        {s.phaseLabel ? ` ${s.phaseLabel}` : ''}
                       </span>
-                      <span className="min-w-0 flex-1 leading-snug">{s.summary}</span>
+                      <span className="min-w-0 flex-1 leading-snug">
+                        <span className="block">
+                          {s.details && s.details.length > 0 ? s.details[0] : s.summary}
+                        </span>
+                        {s.details && s.details.length > 1 && (
+                          <span className="mt-0.5 block space-y-0.5 text-[11px] text-sky-200/70">
+                            {s.details.slice(1).map((line, li) => (
+                              <span key={li} className="block">
+                                • {line}
+                              </span>
+                            ))}
+                          </span>
+                        )}
+                      </span>
                     </button>
                   );
                 })}

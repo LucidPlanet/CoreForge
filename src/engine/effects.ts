@@ -1263,7 +1263,10 @@ export function defeatBoardCharacter(
         summary: `${card.name} was removed from play`,
       },
     };
-    return appendLog(next, `${card.name} is defeated and removed from play.`);
+    return appendLog(
+      next,
+      `${card.name} is defeated and removed from play (${options?.reason ?? 'Effect'}).`
+    );
   }
 
   next = {

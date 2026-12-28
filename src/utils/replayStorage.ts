@@ -12,6 +12,7 @@ import {
   CardCosmeticsSnapshot,
   sanitizeCardCosmeticsSnapshot,
 } from '@/src/utils/preferencesStorage';
+import { buildDetailedStepBreakdown } from '@/src/utils/matchLogExport';
 
 export const REPLAY_FORMAT = 'core-forge-replay' as const;
 export const REPLAY_VERSION = 1 as const;
@@ -65,7 +66,9 @@ export interface ReplayStep {
   elapsedMs: number;
   turnNumber: number;
   phase: TurnPhase;
+  phaseLabel?: string;
   summary: string;
+  details?: string[];
 }
 
 const VALID_ACTION_TYPES = new Set<GameAction['type']>([
@@ -113,6 +116,9 @@ export function formatReplayActionSummary(
   next: GameState,
   action: GameAction
 ): string {
+  const { summary } = buildDetailedStepBreakdown(prev, next, action);
+  if (summary) return summary;
+
   const actorName = prev.players[action.playerId]?.name ?? action.playerId;
 
   if (next.lastEvent && next.lastEvent.id !== prev.lastEvent?.id && next.lastEvent.summary) {
@@ -217,7 +223,7 @@ export function buildReplayTimeline(replay: CoreForgeReplay): ReplayStep[] {
   for (const recorded of replay.actions) {
     const next = applyAction(curr, recorded.action);
     if (next === curr) continue;
-    const summary = formatReplayActionSummary(curr, next, recorded.action);
+    const { summary, details, phaseLabel } = buildDetailedStepBreakdown(curr, next, recorded.action);
     steps.push({
       index: steps.length,
       state: next,
@@ -225,7 +231,9 @@ export function buildReplayTimeline(replay: CoreForgeReplay): ReplayStep[] {
       elapsedMs: recorded.elapsedMs,
       turnNumber: next.turnNumber,
       phase: next.phase,
+      phaseLabel,
       summary,
+      details,
     });
     curr = next;
   }
