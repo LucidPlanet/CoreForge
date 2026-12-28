@@ -3,6 +3,8 @@ import { AnimatePresence, MotionConfig, motion, useAnimation } from 'motion/reac
 import {
   ArrowRight,
   BookOpen,
+  Check,
+  Copy,
   Cpu,
   Eye,
   Flag,
@@ -154,8 +156,14 @@ import {
   ReplayMatchSetup,
   ReplayRecordedAction,
   buildReplayFromSession,
+  buildReplayTimeline,
   downloadReplayFile,
 } from '@/src/utils/replayStorage';
+import {
+  copyTextToClipboard,
+  formatGameLogText,
+  formatReplayStepsText,
+} from '@/src/utils/matchLogExport';
 import {
   isMusicMuted,
   playGameStartThenMusic,
@@ -293,6 +301,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [cardModalRequest, setCardModalRequest] = useState<CardPlayModalRequest | null>(null);
   const [pileModal, setPileModal] = useState<{ title: string; ownerId: PlayerId } | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const [logCopiedFeedback, setLogCopiedFeedback] = useState(false);
+  const logCopyTimerRef = useRef<number | null>(null);
   const [quickPrefsOpen, setQuickPrefsOpen] = useState(false);
   const [guestRematchSent, setGuestRematchSent] = useState(false);
   const [eventFlash, setEventFlash] = useState<{ id: number; summary: string } | null>(null);
@@ -986,6 +996,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
       if (coreZapTimerRef.current !== null) {
         window.clearTimeout(coreZapTimerRef.current);
         coreZapTimerRef.current = null;
+      }
+      if (logCopyTimerRef.current !== null) {
+        window.clearTimeout(logCopyTimerRef.current);
+        logCopyTimerRef.current = null;
       }
     };
   }, []);
@@ -5710,18 +5724,47 @@ export const PlayView: React.FC<PlayViewProps> = ({
       {/* Floating Battle Log Drawer */}
       {logOpen && (
         <div className="fixed inset-x-2 top-14 z-40 sm:inset-x-auto sm:absolute sm:right-5 sm:top-12 sm:w-96 rounded-xl border border-[#1b4965] bg-[#041520]/98 p-3 shadow-2xl backdrop-blur-md">
-          <div className="mb-1.5 flex items-center justify-between border-b border-[#14394f] pb-1.5">
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#14394f] pb-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
               Battle Log
             </span>
-            <button
-              type="button"
-              onClick={() => setLogOpen(false)}
-              className="inline-flex h-[44px] w-[44px] sm:h-auto sm:w-auto items-center justify-center rounded p-1 text-slate-400 hover:text-white"
-              aria-label="Close battle log"
-            >
-              <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={gameState.log.length === 0}
+                onClick={() => {
+                  void copyTextToClipboard(formatGameLogText(gameState)).then((copied) => {
+                    if (!copied) return;
+                    setLogCopiedFeedback(true);
+                    if (logCopyTimerRef.current !== null) {
+                      window.clearTimeout(logCopyTimerRef.current);
+                    }
+                    logCopyTimerRef.current = window.setTimeout(() => {
+                      logCopyTimerRef.current = null;
+                      setLogCopiedFeedback(false);
+                    }, 1800);
+                  });
+                }}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1f4b66] bg-[#072030] px-2 text-[10px] font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                aria-label="Copy full battle log in chronological order"
+                title="Copy full battle log in order"
+              >
+                {logCopiedFeedback ? (
+                  <Check className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+                {logCopiedFeedback ? 'Copied' : 'Copy Log'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogOpen(false)}
+                className="inline-flex h-[44px] w-[44px] sm:h-auto sm:w-auto items-center justify-center rounded p-1 text-slate-400 hover:text-white"
+                aria-label="Close battle log"
+              >
+                <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+              </button>
+            </div>
           </div>
           <div className="max-h-52 overflow-y-auto cf-scroll text-xs text-sky-100/85 space-y-1">
             {gameState.log
@@ -7430,6 +7473,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
               : undefined;
           })()
         }
+        onCopyLog={() => {
+          const activeCompletedReplay = isOnlineMatch
+            ? peer.completedReplay
+            : cpuCompletedReplay;
+          const text = activeCompletedReplay
+            ? formatReplayStepsText(
+                activeCompletedReplay,
+                buildReplayTimeline(activeCompletedReplay)
+              )
+            : formatGameLogText(gameState);
+          return copyTextToClipboard(text);
+        }}
         discordPostStatus={discordPostState.status}
         discordPostError={discordPostState.error}
         onSendToDiscord={

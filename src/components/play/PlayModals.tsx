@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   Coins,
+  Copy,
   Crown,
   Download,
   Eye,
@@ -1780,6 +1781,7 @@ export const VictoryDefeatModal: React.FC<{
   onChangeDecks: () => void;
   onWatchReplay?: () => void;
   onExportReplay?: () => void;
+  onCopyLog?: () => Promise<boolean> | boolean;
   discordPostStatus?: 'idle' | 'sending' | 'sent' | 'error';
   discordPostError?: string | null;
   onSendToDiscord?: () => void;
@@ -1795,11 +1797,13 @@ export const VictoryDefeatModal: React.FC<{
   onChangeDecks,
   onWatchReplay,
   onExportReplay,
+  onCopyLog,
   discordPostStatus = 'idle',
   discordPostError = null,
   onSendToDiscord,
 }) => {
   const [replayExported, setReplayExported] = useState(false);
+  const [logCopied, setLogCopied] = useState(false);
   const perfOpt = Boolean(performanceOptimization);
   const show = Boolean(state.winnerId && !suppress);
   const oppId = getOpponentId(viewerId);
@@ -1959,7 +1963,7 @@ export const VictoryDefeatModal: React.FC<{
               </button>
             </motion.div>
 
-            {(onWatchReplay || onExportReplay || onSendToDiscord) && (
+            {(onWatchReplay || onExportReplay || onCopyLog || onSendToDiscord) && (
               <motion.div
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1993,6 +1997,26 @@ export const VictoryDefeatModal: React.FC<{
                         <Download className="h-3.5 w-3.5 text-sky-400" />
                       )}
                       {replayExported ? 'Replay Exported' : 'Export Replay'}
+                    </button>
+                  )}
+                  {onCopyLog && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void Promise.resolve(onCopyLog()).then((copied) => {
+                          if (!copied) return;
+                          setLogCopied(true);
+                          window.setTimeout(() => setLogCopied(false), 1800);
+                        });
+                      }}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#255573] bg-[#041520] px-3.5 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap"
+                    >
+                      {logCopied ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5 text-sky-400" />
+                      )}
+                      {logCopied ? 'Log Copied' : 'Copy Log'}
                     </button>
                   )}
                   {onSendToDiscord && (

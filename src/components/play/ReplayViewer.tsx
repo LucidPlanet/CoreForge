@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -68,6 +69,7 @@ import {
   downloadReplayFile,
   parseAndValidateReplay,
 } from '@/src/utils/replayStorage';
+import { copyTextToClipboard, formatReplayStepsText } from '@/src/utils/matchLogExport';
 import { playSfx, preloadSfx } from '@/src/utils/soundEffects';
 
 const PHASE_STEPS: { id: TurnPhase; label: string }[] = [
@@ -101,6 +103,8 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
   const [viewerId, setViewerId] = useState<PlayerId>(replay.viewerPerspective);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [exportedFeedback, setExportedFeedback] = useState(false);
+  const [stepsCopiedFeedback, setStepsCopiedFeedback] = useState(false);
+  const stepsCopyTimerRef = useRef<number | null>(null);
 
   const [hoveredCard, setHoveredCard] = useState<{
     cardId: CardId;
@@ -596,6 +600,29 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
     window.setTimeout(() => setExportedFeedback(false), 1800);
   };
 
+  const handleCopySteps = () => {
+    void copyTextToClipboard(formatReplayStepsText(replay, steps)).then((copied) => {
+      if (!copied) return;
+      setStepsCopiedFeedback(true);
+      if (stepsCopyTimerRef.current !== null) {
+        window.clearTimeout(stepsCopyTimerRef.current);
+      }
+      stepsCopyTimerRef.current = window.setTimeout(() => {
+        stepsCopyTimerRef.current = null;
+        setStepsCopiedFeedback(false);
+      }, 1800);
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (stepsCopyTimerRef.current !== null) {
+        window.clearTimeout(stepsCopyTimerRef.current);
+        stepsCopyTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const me = displayState.players[viewerId];
   const opp = displayState.players[opponentId];
   const isViewerTurn = displayState.activePlayerId === viewerId;
@@ -826,18 +853,35 @@ export const ReplayViewer: React.FC<ReplayViewerProps> = ({
           {/* Floating Step Timeline Drawer */}
           {timelineOpen && (
             <div className="absolute right-3 top-12 z-30 w-80 sm:right-5 sm:w-96 rounded-xl border border-[#1b4965] bg-[#041520]/95 p-3 shadow-2xl backdrop-blur-md">
-              <div className="mb-2 flex items-center justify-between border-b border-[#14394f] pb-1.5">
+              <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#14394f] pb-1.5">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-sky-200">
-                  Match Steps (Click to Jump)
+                  Match Steps
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setTimelineOpen(false)}
-                  className="rounded p-0.5 text-slate-400 hover:text-white"
-                  aria-label="Close steps drawer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={steps.length === 0}
+                    onClick={handleCopySteps}
+                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[#1f4b66] bg-[#072030] px-2 text-[10px] font-semibold text-sky-200 transition-colors hover:border-sky-400 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    aria-label="Copy all match steps in chronological order"
+                    title="Copy all steps in order"
+                  >
+                    {stepsCopiedFeedback ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    {stepsCopiedFeedback ? 'Copied' : 'Copy Steps'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTimelineOpen(false)}
+                    className="rounded p-0.5 text-slate-400 hover:text-white"
+                    aria-label="Close steps drawer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
               <div className="max-h-64 overflow-y-auto cf-scroll space-y-1">
                 {steps.map((s) => {
