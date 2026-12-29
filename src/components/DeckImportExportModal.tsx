@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Download,
+  FileText,
   Image as ImageIcon,
   Loader2,
   RefreshCw,
@@ -49,6 +50,7 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageCopied, setImageCopied] = useState(false);
   const [renderNonce, setRenderNonce] = useState(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const exportedText = exportDeckAsText(deck);
   const metrics = computeDeckExportMetrics(deck);
@@ -139,6 +141,19 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
     }
   };
 
+  const handleUploadTxtFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setImportText(text);
+      setWarnings([]);
+    } catch {
+      setWarnings(['Could not read that .txt file. Please try another file or paste the list manually.']);
+    }
+  };
+
   const handleApplyImport = () => {
     const result = importDeckFromText(importText);
     if (result.warnings.length > 0 && result.entries.length === 0 && !result.leaderId) {
@@ -167,7 +182,7 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
       onClick={onClose}
     >
       <div
-        className={`w-full rounded-xl border border-[#1d4862] bg-[#082233] p-6 shadow-2xl transition-[max-width] duration-150 ${
+        className={`w-full rounded-xl border border-[#1d4862] bg-[#082233] p-4 sm:p-6 shadow-2xl transition-[max-width] duration-150 ${
           activeTab === 'image' ? 'max-w-3xl' : 'max-w-xl'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -187,11 +202,11 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
         </div>
 
         {/* Mode Tabs */}
-        <div className="mt-4 inline-flex rounded-lg bg-[#051824] p-1">
+        <div className="mt-4 flex w-full gap-0.5 rounded-lg bg-[#051824] p-1 sm:inline-flex sm:w-auto sm:gap-0">
           <button
             type="button"
             onClick={() => setActiveTab('export')}
-            className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex flex-1 items-center justify-center rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap sm:flex-none sm:px-4 sm:text-xs ${
               activeTab === 'export'
                 ? 'bg-[#0f344a] text-sky-300'
                 : 'text-sky-200/70 hover:text-white'
@@ -202,19 +217,19 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('image')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap sm:flex-none sm:gap-1.5 sm:px-4 sm:text-xs ${
               activeTab === 'image'
                 ? 'bg-[#0f344a] text-sky-300'
                 : 'text-sky-200/70 hover:text-white'
             }`}
           >
-            <ImageIcon className="h-3.5 w-3.5" />
+            <ImageIcon className="h-3 w-3 shrink-0 sm:h-3.5 sm:w-3.5" />
             Export Image
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('import')}
-            className={`rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex flex-1 items-center justify-center rounded-md px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap sm:flex-none sm:px-4 sm:text-xs ${
               activeTab === 'import'
                 ? 'bg-[#0f344a] text-sky-300'
                 : 'text-sky-200/70 hover:text-white'
@@ -359,23 +374,40 @@ export const DeckImportExportModal: React.FC<DeckImportExportModalProps> = ({
                 </ul>
               </div>
             )}
-            <div className="mt-4 flex items-center justify-end gap-3">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".txt,text/plain"
+              onChange={handleUploadTxtFile}
+              className="hidden"
+            />
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
               <button
                 type="button"
-                onClick={onClose}
-                className="rounded-lg border border-[#255573] px-4 py-2 text-xs font-semibold text-sky-100 transition-colors hover:bg-[#0f344a] whitespace-nowrap shrink-0"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#255573] px-3.5 py-2 text-xs font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0"
               >
-                Cancel
+                <FileText className="h-4 w-4 shrink-0" />
+                Upload .txt
               </button>
-              <button
-                type="button"
-                disabled={!importText.trim()}
-                onClick={handleApplyImport}
-                className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-[#103044] disabled:text-sky-200/40 whitespace-nowrap shrink-0"
-              >
-                <Upload className="h-4 w-4" />
-                Load Imported Deck
-              </button>
+              <div className="flex items-center gap-2.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-[#255573] px-4 py-2 text-xs font-semibold text-sky-100 transition-colors hover:bg-[#0f344a] whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!importText.trim()}
+                  onClick={handleApplyImport}
+                  className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-sky-400 disabled:cursor-not-allowed disabled:bg-[#103044] disabled:text-sky-200/40 whitespace-nowrap shrink-0"
+                >
+                  <Upload className="h-4 w-4" />
+                  Load Imported Deck
+                </button>
+              </div>
             </div>
           </div>
         )}
