@@ -1246,6 +1246,199 @@ function tryPlayCoreCharacter(
   return null;
 }
 
+function canCombatOccurThisTurn(state: GameState): boolean {
+  return state.turnNumber > 1 || getEffectiveRules(state).allowTurnOneCombat;
+}
+
+function isSafeToCommitAttacker(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  difficulty: CpuDifficulty,
+  candidate: BoardCharacter,
+  opts?: { atkDmg?: number; atkDef?: number; unblockable?: boolean }
+): boolean {
+  const cpu = state.players[cpuPlayerId];
+  const opp = state.players[getOpponentId(cpuPlayerId)];
+  if (opp.board.length === 0) return true;
+  const readyDefs = getReadyDefenders(state, cpuPlayerId);
+  const crackbackBefore = estimateOpponentCrackback(state, cpuPlayerId, readyDefs);
+  if (crackbackBefore.minUnblockedDmg >= cpu.coreHealth) return true;
+  const remainingDefs = readyDefs.filter((d) => d.instanceId !== candidate.instanceId);
+  const crackbackAfter = estimateOpponentCrackback(state, cpuPlayerId, remainingDefs);
+  const delta = crackbackAfter.minUnblockedDmg - crackbackBefore.minUnblockedDmg;
+  const hpAfterCrackback = cpu.coreHealth - crackbackAfter.minUnblockedDmg;
+  const buffer =
+    difficulty === 'hard'
+      ? opp.coreEnergy >= 3 || opp.hand.length >= 2
+        ? 2
+        : 1
+      : 1;
+  if (crackbackAfter.minUnblockedDmg > cpu.coreHealth - buffer) return false;
+  if (difficulty === 'hard') {
+    const atkDmg = opts?.atkDmg ?? getCombatDamageValue(state, candidate);
+    const atkDef = opts?.atkDef ?? getRemainingDefense(state, candidate);
+    const unblockable =
+      opts?.unblockable ??
+      (isCharacterUnblockable(state, candidate) || Boolean(candidate.blinkDirectDamageActive));
+    if (unblockable) {
+      if (delta >= atkDmg + 3 && hpAfterCrackback < 6) return false;
+    } else {
+      const oppReadyBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId));
+      const maxOppBlockerPow = oppReadyBlockers.reduce(
+        (m, b) => Math.max(m, getCombatDamageValue(state, b)),
+        0
+      );
+      const survivesAny = oppReadyBlockers.length === 0 || atkDef > maxOppBlockerPow;
+      if (delta >= 3 && hpAfterCrackback < 8 && !survivesAny) return false;
+      if (delta >= 2 && opp.board.length >= 2 && hpAfterCrackback <= 6) return false;
+    }
+  }
+  return true;
+}
+
+function chooseDanteStyleSwitchBranch(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  dante: BoardCharacter
+): 0 | 1 | 2 {
+  const oppId = getOpponentId(cpuPlayerId);
+  const cpu = state.players[cpuPlayerId];
+  const opp = state.players[oppId];
+  const dantePow = getCombatDamageValue(state, dante);
+  const danteDef = getRemainingDefense(state, dante);
+  const alreadyUnblockable = isCharacterUnblockable(state, dante);
+  const canAttackNow = canCombatOccurThisTurn(state) && !dante.exhausted;
+  const isTrapped = Boolean(dante.trappedByFalseMercy);
+  const oppReadyBlockers = getReadyDefenders(state, oppId);
+  const oppCanBlock = oppReadyBlockers.length > 0;
+  const oppMaxAtkPow = opp.board.reduce(
+    (m, c) => Math.max(m, getCombatDamageValue(state, c)),
+    0
+  );
+  const maxOppBlockerPow = oppReadyBlockers.reduce(
+    (m, b) => Math.max(m, getCombatDamageValue(state, b)),
+    0
+  );
+  const oppHasPowMatchingDef = opp.board.some(
+    (c) => getCombatDamageValue(state, c) === danteDef
+  );
+  const oppHasExactBlockerDef = oppReadyBlockers.some(
+    (c) => getRemainingDefense(state, c) === dantePow + 1
+  );
+  const oppHasExactBlockerKill = oppReadyBlockers.some(
+    (c) => getCombatDamageValue(state, c) === danteDef
+  );
+  const oppHasStonewallBlocker = oppReadyBlockers.some(
+    (b) => getRemainingDefense(state, b) > dantePow && getCombatDamageValue(state, b) >= danteDef
+  );
+
+  // Immediate lethal checks when Dante can legally and safely attack
+  if (canAttackNow && !isTrapped) {
+    if (!alreadyUnblockable && oppCanBlock && dantePow >= opp.coreHealth) {
+      return 2;
+    }
+    if ((alreadyUnblockable || !oppCanBlock) && dantePow + 1 >= opp.coreHealth) {
+      return 0;
+    }
+  }
+
+  // Score Swordmaster (+1 Power), Royal Guard (+1 Defense), Trickster (Unblockable)
+  const powerScore =
+    1 +
+    (canAttackNow && !isTrapped && oppHasExactBlockerDef ? 4 : 0) +
+    (canAttackNow &&
+    !isTrapped &&
+    oppCanBlock &&
+    oppReadyBlockers.every((b) => getRemainingDefense(state, b) <= dantePow)
+      ? 2.5
+      : 0) +
+    (canAttackNow && !isTrapped && oppCanBlock && danteDef > maxOppBlockerPow ? 2.5 : 0) +
+    (opp.board.some((c) => getRemainingDefense(state, c) === dantePow + 1) ? 1.5 : 0) +
+    (opp.coreHealth <= dantePow + 3 ? 1 : 0);
+
+  const defenseScore =
+    0.5 +
+    (oppHasPowMatchingDef ? 5 : 0) +
+    (canAttackNow && !isTrapped && oppHasExactBlockerKill ? 2 : 0) +
+    (cpu.coreHealth <= 10 ? 1.5 : 0) +
+    ((isTrapped || !canAttackNow) && oppMaxAtkPow >= danteDef ? 2 : 0) +
+    (oppMaxAtkPow >= danteDef && opp.board.length >= 2 ? 1 : 0);
+
+  // Never pick Unblockable when trapped by False Mercy, unable to attack, already unblockable, or facing no blockers
+  const unblockableAllowed = canAttackNow && !isTrapped && oppCanBlock && !alreadyUnblockable;
+  const unblockableScore = unblockableAllowed
+    ? 1.5 +
+      (opp.coreHealth <= dantePow + 2 ? 6 : 0) +
+      (oppHasStonewallBlocker ? 3.5 : maxOppBlockerPow >= danteDef ? 1.5 : 0) +
+      (dantePow >= 4 ? 1.5 : 0) -
+      (cpu.coreHealth <= 8 && oppMaxAtkPow >= danteDef ? 2 : 0)
+    : Number.NEGATIVE_INFINITY;
+
+  if (unblockableScore > powerScore && unblockableScore > defenseScore) return 2;
+  if (defenseScore > powerScore) return 1;
+  return 0;
+}
+
+function pickBestBoogieWoogieTarget(
+  state: GameState,
+  cpuPlayerId: PlayerId,
+  todo: BoardCharacter,
+  legalOpp: BoardCharacter[],
+  difficulty: CpuDifficulty,
+  todoTappingExposesLethal: boolean
+): BoardCharacter | null {
+  if (difficulty === 'easy' || legalOpp.length === 0) return null;
+  const cpu = state.players[cpuPlayerId];
+  const readyDefsCount = getReadyDefenders(state, cpuPlayerId).length;
+  const todoDoomed = Boolean(todo.trappedByFalseMercy || todo.defeatAtEndOfTurn);
+
+  const effectiveTodoValue =
+    scoreThreat(state, todo) -
+    (todo.trappedByFalseMercy ? 6 : 0) -
+    (todo.defeatAtEndOfTurn ? 9 : 0);
+
+  const minGainThreshold = todoDoomed
+    ? difficulty === 'hard'
+      ? 0
+      : 0.5
+    : difficulty === 'hard'
+      ? 2.5
+      : 3.5;
+
+  let bestTarget: BoardCharacter | null = null;
+  let bestGain = Number.NEGATIVE_INFINITY;
+
+  for (const cand of legalOpp) {
+    if (!canActivateCharacterAbility(state, cpuPlayerId, todo.instanceId, '040_boogie_woogie', [cand.instanceId])) {
+      continue;
+    }
+    const candReady = !cand.tapped && !cand.exhausted;
+    // If swapping Todo out for a tapped/exhausted target drops our guard to lethal, skip unless we're taking their lethal threat
+    if (todoTappingExposesLethal && !candReady && getCombatDamageValue(state, cand) < cpu.coreHealth) {
+      continue;
+    }
+    let candValue =
+      scoreThreat(state, cand) -
+      (cand.trappedByFalseMercy ? 6 : 0) -
+      (cand.defeatAtEndOfTurn ? 9 : 0);
+
+    // Opponent always receives a tapped Todo, so stealing an untapped/unexhausted piece is a strong tempo swing
+    if (candReady) {
+      candValue += 1.5;
+    } else if (cpu.coreHealth <= 8 && readyDefsCount <= 1) {
+      candValue -= 1.5;
+    }
+
+    const netGain = candValue - effectiveTodoValue;
+    if (netGain >= minGainThreshold && netGain > bestGain) {
+      bestGain = netGain;
+      bestTarget = cand;
+    }
+  }
+
+  return bestTarget;
+}
+
 function tryPlayHelpfulAction(
   state: GameState,
   cpuPlayerId: PlayerId,
@@ -1470,8 +1663,77 @@ function tryPlayHelpfulAction(
       return { type: 'PLAY_ACTION_CARD', playerId: cpuPlayerId, cardId: cid };
     }
 
-    if (cid === '036' || cid === '088') {
-      if (difficulty === 'easy' && cid === '088') continue;
+    if (cid === '036' && canCombatOccurThisTurn(state)) {
+      const oppReadyBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId));
+      const maxOppBlockerDef = oppReadyBlockers.reduce(
+        (m, b) => Math.max(m, getRemainingDefense(state, b)),
+        0
+      );
+      const maxOppBlockerPow = oppReadyBlockers.reduce(
+        (m, b) => Math.max(m, getCombatDamageValue(state, b)),
+        0
+      );
+      const scoredTargets = cpu.board
+        .filter((b) => {
+          if (b.tapped || b.exhausted || b.trappedByFalseMercy) return false;
+          if (!checkCardPlayCondition(state, cpuPlayerId, card, [b.instanceId])) return false;
+          const bonus = getCardById(b.cardId)?.series === 'RWBY' ? 2 : 1;
+          const buffedDmg = getCombatDamageValue(state, b) + bonus;
+          const buffedDef = getRemainingDefense(state, b) + bonus;
+          if (buffedDmg <= 0) return false;
+          const unblockableOrBlink =
+            isCharacterUnblockable(state, b) || Boolean(b.blinkDirectDamageActive);
+          const isLethal =
+            (unblockableOrBlink || oppReadyBlockers.length === 0) &&
+            buffedDmg >= opp.coreHealth;
+          if (
+            difficulty !== 'easy' &&
+            !isLethal &&
+            !isSafeToCommitAttacker(state, cpuPlayerId, difficulty, b, {
+              atkDmg: buffedDmg,
+              atkDef: buffedDef,
+              unblockable: unblockableOrBlink,
+            })
+          ) {
+            return false;
+          }
+          if (difficulty !== 'easy' && oppReadyBlockers.length > 0 && !unblockableOrBlink) {
+            const survivesAny = buffedDef > maxOppBlockerPow;
+            const tradesUpOrKills = buffedDmg >= maxOppBlockerDef;
+            const oppHasCleanKill = oppReadyBlockers.some(
+              (o) =>
+                getRemainingDefense(state, o) > buffedDmg &&
+                getCombatDamageValue(state, o) >= buffedDef
+            );
+            if (!survivesAny && !tradesUpOrKills) return false;
+            if (difficulty === 'hard' && oppHasCleanKill && !survivesAny) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const scoreBuffTarget = (ch: BoardCharacter) => {
+            const bonus = getCardById(ch.cardId)?.series === 'RWBY' ? 2 : 1;
+            const unblockableOrBlink =
+              isCharacterUnblockable(state, ch) || Boolean(ch.blinkDirectDamageActive);
+            return (
+              bonus * 10 +
+              (unblockableOrBlink ? 12 : 0) +
+              getCombatDamageValue(state, ch) * 2
+            );
+          };
+          return scoreBuffTarget(b) - scoreBuffTarget(a);
+        });
+      if (scoredTargets[0]) {
+        return {
+          type: 'PLAY_ACTION_CARD',
+          playerId: cpuPlayerId,
+          cardId: cid,
+          targetIds: [scoredTargets[0].instanceId],
+        };
+      }
+    }
+
+    if (cid === '088' && difficulty !== 'easy') {
       const targetAlly = (
         difficulty === 'hard'
           ? [...cpu.board].sort((a, b) => scoreThreat(state, b) - scoreThreat(state, a))
@@ -1487,19 +1749,33 @@ function tryPlayHelpfulAction(
       }
     }
 
-    if (difficulty !== 'easy' && cid === '008' && state.turnNumber > 1) {
+    if (difficulty !== 'easy' && cid === '008' && canCombatOccurThisTurn(state)) {
       const oppHasBlockers = getReadyDefenders(state, getOpponentId(cpuPlayerId)).length > 0;
       if (oppHasBlockers) {
         const brave = cpu.board
-          .filter(
-            (b) =>
-              !b.tapped &&
-              !b.exhausted &&
-              !isCharacterUnblockable(state, b) &&
-              getCardById(b.cardId)?.class === 'Brave'
-          )
+          .filter((b) => {
+            if (
+              b.tapped ||
+              b.exhausted ||
+              b.trappedByFalseMercy ||
+              isCharacterUnblockable(state, b) ||
+              getCardById(b.cardId)?.class !== 'Brave'
+            ) {
+              return false;
+            }
+            const dmg = getCombatDamageValue(state, b);
+            if (dmg < 2) return false;
+            const isLethal = dmg >= opp.coreHealth;
+            return (
+              isLethal ||
+              isSafeToCommitAttacker(state, cpuPlayerId, difficulty, b, {
+                atkDmg: dmg,
+                unblockable: true,
+              })
+            );
+          })
           .sort((a, b) => getCombatDamageValue(state, b) - getCombatDamageValue(state, a))[0];
-        if (brave && getCombatDamageValue(state, brave) >= 2) {
+        if (brave) {
           return {
             type: 'PLAY_ACTION_CARD',
             playerId: cpuPlayerId,
@@ -1618,6 +1894,25 @@ function tryActivateTapAbility(
 
   for (const ch of cpu.board) {
     if (ch.tapped || ch.exhausted || areAbilitiesNegated(state, ch)) continue;
+
+    // Dante Style Switch untaps Dante immediately, so it is safe to evaluate even if buffed for combat
+    if (
+      difficulty !== 'easy' &&
+      canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '081_style_switch')
+    ) {
+      return {
+        type: 'ACTIVATE_ABILITY',
+        playerId: cpuPlayerId,
+        instanceId: ch.instanceId,
+        abilityId: '081_style_switch',
+        branchIndex: chooseDanteStyleSwitchBranch(state, cpuPlayerId, ch),
+      };
+    }
+
+    // Never tap away a character we already buffed to attack this turn (Bravado / Combat Ready)
+    const committedToAttackThisTurn =
+      canCombatOccurThisTurn(state) && (ch.unblockableThisTurn || ch.tempPowerMod > 0);
+    if (committedToAttackThisTurn) continue;
 
     // Easy skips value/engine Tap abilities and early-turn ability chaining
     if (difficulty !== 'easy') {
@@ -1804,17 +2099,25 @@ function tryActivateTapAbility(
       }
     }
 
-    if (
-      difficulty !== 'easy' &&
-      canActivateCharacterAbility(state, cpuPlayerId, ch.instanceId, '081_style_switch')
-    ) {
-      return {
-        type: 'ACTIVATE_ABILITY',
-        playerId: cpuPlayerId,
-        instanceId: ch.instanceId,
-        abilityId: '081_style_switch',
-        branchIndex: opp.board.length > 0 ? 2 : 0,
-      };
+    // Aoi Todo (040) Boogie Woogie: swap Todo for a stronger/higher-value opponent character, or offload a trapped/doomed Todo
+    if (difficulty !== 'easy' && ch.cardId === '040') {
+      const swapTarget = pickBestBoogieWoogieTarget(
+        state,
+        cpuPlayerId,
+        ch,
+        legalOpp,
+        difficulty,
+        tappingExposesLethal(ch)
+      );
+      if (swapTarget) {
+        return {
+          type: 'ACTIVATE_ABILITY',
+          playerId: cpuPlayerId,
+          instanceId: ch.instanceId,
+          abilityId: '040_boogie_woogie',
+          targetIds: [swapTarget.instanceId],
+        };
+      }
     }
 
     // Hard: Apocalypse sacrifice to ramp into a big unaffordable card in hand
@@ -2363,6 +2666,7 @@ export function chooseCpuAction(
         return (
           (unblockableOrBlink ? 100 : 0) +
           (survivesAll ? 50 : 0) +
+          (a.tempPowerMod > 0 ? 25 : 0) +
           doubleAtk * 15 +
           dmg * 4 -
           def * 0.5

@@ -117,8 +117,10 @@ import {
   getActiveEffects,
   getCombatDamageValue,
   getEffectivePower,
+  getLegalFormifyFormsForBase,
   getOpponentId,
   getRemainingDefense,
+  getValidFormifyBaseIds,
   isCharacterUnblockable,
   isCharacterUntargetableByOpponent,
   pickFreeSlotIndex,
@@ -3920,10 +3922,67 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const opp = gameState.players[opponentId];
     pendingActionSlotRef.current = slotIndex;
 
-    // Formify variants
+    // Formify variants — direct board targeting (Enchain-style)
     if (card.id === '001' || card.id === '004' || card.id === '070' || card.id === '087') {
-      setCardModalRequest({ kind: 'FORMIFY', card, setInstanceId });
+      const validBaseIds = getValidFormifyBaseIds(gameState, viewerId, card.id);
+      if (validBaseIds.length === 0) return;
+      const targetTitles: Record<string, string> = {
+        '001': 'Formify: Select a Core Character to evolve',
+        '004': 'Hand-Me-Down: Select a Core Character to evolve',
+        '070': 'A.P.P.S: Select Tony Stark to equip',
+        '087': 'Trigger: Select Dante or Vergil to evolve',
+      };
       setSelectedHandIdx(null);
+      setTargeting({
+        title: targetTitles[card.id] ?? `${card.name}: Select a Core Character`,
+        validIds: validBaseIds,
+        source: { kind: 'play', cardId: card.id, setInstanceId, slotIndex },
+        onPick: (baseId) => {
+          const legalForms = getLegalFormifyFormsForBase(gameState, viewerId, card.id, baseId);
+          if (legalForms.length === 0) {
+            pendingActionSlotRef.current = undefined;
+            setTargeting(null);
+            return;
+          }
+          if (legalForms.length === 1) {
+            const chosenForm = legalForms[0];
+            const chosenSlot = pendingActionSlotRef.current;
+            pendingActionSlotRef.current = undefined;
+            const resolvedSlot = chosenSlot ?? pickFreeSlotIndex(me.setRow, MAX_SET_SLOTS);
+            const previewCost = getActionCardCost(gameState, viewerId, card, [chosenForm.id]);
+            lastLocalResolvedSlotRef.current = resolvedSlot;
+            confirmTargetedAction(
+              [baseId],
+              () => {
+                dispatch({
+                  type: 'PLAY_ACTION_CARD',
+                  playerId: viewerId,
+                  cardId: card.id,
+                  targetIds: [chosenForm.id, baseId],
+                  slotIndex: chosenSlot,
+                  setInstanceId,
+                });
+              },
+              {
+                cardId: card.id,
+                slotIndex: resolvedSlot,
+                setInstanceId,
+                energyCost: previewCost,
+              }
+            );
+            return;
+          }
+          // Multiple legal Character Forms match this target: pick which one in a single click
+          setTargeting(null);
+          setCardModalRequest({
+            kind: 'FORMIFY_SELECT_FORM',
+            card,
+            baseInstanceId: baseId,
+            candidateFormIds: legalForms.map((f) => f.id),
+            setInstanceId,
+          });
+        },
+      });
       return;
     }
 

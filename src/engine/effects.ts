@@ -281,6 +281,61 @@ export function getActionCardCost(
   return card.cost;
 }
 
+export function getLegalFormifyFormsForBase(
+  state: GameState,
+  playerId: PlayerId,
+  actionCardId: string,
+  baseInstanceId: string
+): CardDefinition[] {
+  if (
+    actionCardId !== '001' &&
+    actionCardId !== '004' &&
+    actionCardId !== '070' &&
+    actionCardId !== '087'
+  ) {
+    return [];
+  }
+  const player = state.players[playerId];
+  const baseChar = player.board.find((c) => c.instanceId === baseInstanceId);
+  const baseCard = baseChar ? getCardById(baseChar.cardId) : undefined;
+  if (!baseChar || !baseCard || baseCard.type !== 'Core Character') return [];
+  if (actionCardId === '070' && baseCard.id !== '062') return [];
+
+  const sourcePool =
+    actionCardId === '001'
+      ? player.hand
+      : actionCardId === '004'
+        ? player.discardPile
+        : [...player.hand, ...player.deck];
+
+  const uniqueFormIds = Array.from(new Set(sourcePool));
+  const forms: CardDefinition[] = [];
+  for (const cid of uniqueFormIds) {
+    const fc = getCardById(cid);
+    if (!fc || fc.type !== 'Character Form' || fc.cost === null) continue;
+    if (actionCardId === '070' && fc.id !== '068' && fc.id !== '069') continue;
+    if (actionCardId === '087' && fc.id !== '085' && fc.id !== '086') continue;
+    if (actionCardId !== '070' && baseCard.name !== fc.formOf) continue;
+    const cost = actionCardId === '004' ? fc.cost + 2 : fc.cost;
+    if (cost > player.coreEnergy) continue;
+    forms.push(fc);
+  }
+  return forms;
+}
+
+export function getValidFormifyBaseIds(
+  state: GameState,
+  playerId: PlayerId,
+  actionCardId: string
+): string[] {
+  const player = state.players[playerId];
+  return player.board
+    .filter(
+      (c) => getLegalFormifyFormsForBase(state, playerId, actionCardId, c.instanceId).length > 0
+    )
+    .map((c) => c.instanceId);
+}
+
 export function checkCardPlayCondition(
   state: GameState,
   playerId: PlayerId,

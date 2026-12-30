@@ -1390,7 +1390,13 @@ export const HandLimitDiscardModal: React.FC<{
 /* -------------------------------------------------------------------------- */
 
 export type CardPlayModalRequest =
-  | { kind: 'FORMIFY'; card: CardDefinition; setInstanceId?: string }
+  | {
+      kind: 'FORMIFY_SELECT_FORM';
+      card: CardDefinition;
+      baseInstanceId: string;
+      candidateFormIds: CardId[];
+      setInstanceId?: string;
+    }
   | {
       kind: 'MULTI_CHOICE';
       card: CardDefinition;
@@ -1425,53 +1431,22 @@ export const CardPlayOptionModal: React.FC<{
   const player = state.players[playerId];
   const opp = state.players[getOpponentId(playerId)];
 
-  const [selectedFormId, setSelectedFormId] = useState<string>('');
-  const [selectedBaseId, setSelectedBaseId] = useState<string>('');
   const [selectedList, setSelectedList] = useState<string[]>([]);
   const [xCost, setXCost] = useState<number>(Math.min(2, player.coreEnergy));
 
-  // Formify options
-  const formPairs = useMemo(() => {
-    if (request.kind !== 'FORMIFY') return [];
-    const pairs: { formCard: CardDefinition; baseChars: { instanceId: string; card: CardDefinition }[] }[] = [];
-    const sourcePool =
-      request.card.id === '001'
-        ? player.hand
-        : request.card.id === '004'
-          ? player.discardPile
-          : [...player.hand, ...player.deck];
-
-    const uniqueForms = Array.from(new Set(sourcePool))
+  // Formify candidate forms for an already-targeted Core Character (only opened when >1 match)
+  const formifyCandidateCards = useMemo(() => {
+    if (request.kind !== 'FORMIFY_SELECT_FORM') return [];
+    return request.candidateFormIds
       .map((cid) => getCardById(cid))
       .filter((c): c is CardDefinition => Boolean(c && c.type === 'Character Form'));
+  }, [request]);
 
-    for (const fc of uniqueForms) {
-      const cost = request.card.id === '004' ? (fc.cost ?? 0) + 2 : fc.cost ?? 0;
-      if (cost > player.coreEnergy) continue;
-      if (request.card.id === '070' && fc.id !== '068' && fc.id !== '069') continue;
-      if (request.card.id === '087' && fc.id !== '085' && fc.id !== '086') continue;
-
-      const bases = player.board
-        .map((bc) => ({ instanceId: bc.instanceId, card: getCardById(bc.cardId)! }))
-        .filter((b) => {
-          if (!b.card || b.card.type !== 'Core Character') return false;
-          if (request.card.id === '070') return b.card.id === '062';
-          return b.card.name === fc.formOf;
-        });
-
-      if (bases.length > 0) {
-        pairs.push({ formCard: fc, baseChars: bases });
-      }
-    }
-    return pairs;
-  }, [request, player]);
-
-  useEffect(() => {
-    if (formPairs.length > 0) {
-      setSelectedFormId(formPairs[0].formCard.id);
-      setSelectedBaseId(formPairs[0].baseChars[0].instanceId);
-    }
-  }, [formPairs]);
+  const formifyBaseCard = useMemo(() => {
+    if (request.kind !== 'FORMIFY_SELECT_FORM') return null;
+    const ch = player.board.find((c) => c.instanceId === request.baseInstanceId);
+    return ch ? getCardById(ch.cardId) ?? null : null;
+  }, [request, player.board]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1500,7 +1475,11 @@ export const CardPlayOptionModal: React.FC<{
         <div className="flex items-center justify-between border-b border-[#14394f] pb-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-400">
-              {isStyleSwitchModal ? 'Style Switch' : 'Configure Card'}
+              {isStyleSwitchModal
+                ? 'Style Switch'
+                : request.kind === 'FORMIFY_SELECT_FORM'
+                  ? 'Choose Character Form'
+                  : 'Configure Card'}
             </p>
             <h3 className="text-lg font-bold text-white">{request.card.name}</h3>
           </div>
@@ -1515,21 +1494,24 @@ export const CardPlayOptionModal: React.FC<{
         </div>
 
         <div className="mt-4 space-y-4">
-          {request.kind === 'FORMIFY' && (
+          {request.kind === 'FORMIFY_SELECT_FORM' && (
             <>
-              {formPairs.length === 0 ? (
+              {formifyCandidateCards.length === 0 ? (
                 <p className="text-sm text-rose-300">
-                  No affordable Character Form + valid Core Character pair available.
+                  No affordable Character Form available for this character.
                 </p>
               ) : (
                 <>
                   <div>
                     <span className="block text-xs font-semibold text-sky-200 mb-2">
-                      1. Select Character Form
+                      Select which form to evolve{' '}
+                      <strong className="text-white">
+                        {formifyBaseCard?.name ?? 'this character'}
+                      </strong>{' '}
+                      into:
                     </span>
-                    <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-                      {formPairs.map(({ formCard, baseChars }) => {
-                        const active = selectedFormId === formCard.id;
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                      {formifyCandidateCards.map((formCard) => {
                         const cost =
                           request.card.id === '004'
                             ? (formCard.cost ?? 0) + 2
@@ -1538,20 +1520,15 @@ export const CardPlayOptionModal: React.FC<{
                           <button
                             key={formCard.id}
                             type="button"
-                            onClick={() => {
-                              setSelectedFormId(formCard.id);
-                              setSelectedBaseId(baseChars[0].instanceId);
-                            }}
+                            onClick={() =>
+                              onSubmit({ targetIds: [formCard.id, request.baseInstanceId] })
+                            }
                             onMouseEnter={() => onHoverCard?.(formCard.id, playerId)}
                             onMouseLeave={() => onHoverCard?.(null)}
-                            className={`rounded-lg border p-1.5 text-center ${
-                              active
-                                ? 'border-emerald-400 bg-emerald-500/15'
-                                : 'border-[#14394f] bg-[#041520]'
-                            }`}
+                            className="cursor-pointer rounded-lg border border-[#1d4862] bg-[#041520] p-2 text-center transition-colors hover:border-emerald-400 hover:bg-emerald-500/15"
                           >
                             <CardVisual card={formCard} size="sm" cosmetics={cosmetics} />
-                            <span className="mt-1 block truncate text-[10px] font-semibold text-white">
+                            <span className="mt-1.5 block truncate text-[11px] font-semibold text-white">
                               {formCard.name}
                             </span>
                             <span className="font-mono text-[10px] text-sky-300 tabular-nums">
@@ -1563,46 +1540,13 @@ export const CardPlayOptionModal: React.FC<{
                     </div>
                   </div>
 
-                  <div>
-                    <span className="block text-xs font-semibold text-sky-200 mb-2">
-                      2. Select Base Core Character on Board
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {(
-                        formPairs.find((p) => p.formCard.id === selectedFormId)?.baseChars ?? []
-                      ).map((b) => (
-                        <button
-                          key={b.instanceId}
-                          type="button"
-                          onClick={() => setSelectedBaseId(b.instanceId)}
-                          className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
-                            selectedBaseId === b.instanceId
-                              ? 'border-sky-400 bg-sky-500/20 text-white'
-                              : 'border-[#14394f] bg-[#041520] text-slate-300'
-                          }`}
-                        >
-                          {b.card.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex justify-end gap-2 pt-2">
+                  <div className="flex justify-end pt-1">
                     <button
                       type="button"
                       onClick={onCancel}
-                      className="rounded-lg border border-[#255573] px-4 py-2 text-xs font-semibold text-slate-200"
+                      className="rounded-lg border border-[#255573] px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-[#0f344a]"
                     >
                       Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!selectedFormId || !selectedBaseId}
-                      onClick={() => onSubmit({ targetIds: [selectedFormId, selectedBaseId] })}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Formify
                     </button>
                   </div>
                 </>

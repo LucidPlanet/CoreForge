@@ -362,10 +362,10 @@ export function getTutorialDialogue(
         contextLabel: 'Turn 7 · Formify, Snap & the win',
       });
     case 'T7_PLAY_FORMIFY':
-      return mk('t7_play_formify', 'Play Formify from your hand, choose Ruby Rose (Silver Eyed), and attach her to Ruby Rose.', {
+      return mk('t7_play_formify', 'Play Formify from your hand, then click Ruby Rose to Formify her into Ruby Rose (Silver Eyed).', {
         contextLabel: 'Turn 7 · Formify, Snap & the win',
         mode: 'instruction',
-        instructionCue: 'Click Formify in your hand → select Ruby Rose (Silver Eyed) → Ruby Rose.',
+        instructionCue: 'Click Formify in your hand → click Ruby Rose on the field.',
       });
     case 'T7_CHOICE2_PROMPT': {
       if (session.choice2UsedSilverEyes) {
