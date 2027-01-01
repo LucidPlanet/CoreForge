@@ -296,11 +296,22 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
             return (
               <article
                 key={card.id}
+                role="button"
+                tabIndex={0}
+                aria-label={`Choose ${card.name} as deck leader`}
+                onFocus={() => setHoveredCard(card)}
                 onMouseEnter={() => setHoveredCard(card)}
                 onMouseLeave={() =>
                   setHoveredCard((curr) => (curr?.id === card.id ? null : curr))
                 }
                 onClick={() => onSelectLeader(card.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectLeader(card.id);
+                  }
+                }}
                 title={`Click to choose ${card.name} as your Deck Leader · Q to zoom`}
                 className={`group relative flex cursor-pointer flex-col justify-between rounded-xl border bg-[#082233] p-2.5 transition-all duration-150 ${
                   isCurrentLeader
@@ -314,6 +325,7 @@ export const LeaderSelectionScreen: React.FC<LeaderSelectionScreenProps> = ({
 
                     <button
                       type="button"
+                      data-gamepad-inspect="true"
                       onClick={(e) => {
                         e.stopPropagation();
                         setZoomCard(card);

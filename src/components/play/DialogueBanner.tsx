@@ -202,6 +202,7 @@ export const DialogueBanner: React.FC<DialogueBannerProps> = ({
                 <div className="flex shrink-0 items-center justify-end sm:self-center">
                   <button
                     type="button"
+                    data-gamepad-continue="true"
                     onClick={onContinue}
                     className={`inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[#061c2a] ${buttonClass}`}
                   >

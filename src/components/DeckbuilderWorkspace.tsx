@@ -541,11 +541,22 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
               return (
                 <article
                   key={card.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${card.name}, ${qty} in deck`}
+                  onFocus={() => setHoveredCard(card)}
                   onMouseEnter={() => setHoveredCard(card)}
                   onMouseLeave={() =>
                     setHoveredCard((curr) => (curr?.id === card.id ? null : curr))
                   }
                   onClick={() => handleAddCard(card.id)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleAddCard(card.id);
+                    }
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     handleRemoveCard(card.id);
@@ -565,9 +576,10 @@ export const DeckbuilderWorkspace: React.FC<DeckbuilderWorkspaceProps> = ({
                     <div className="relative w-full rounded-lg">
                       <CardVisual card={card} size="md" dimmed={dimmed} />
 
-                      {/* Quick Zoom trigger for mouse/touch without triggering card add */}
+                      {/* Quick Zoom trigger for mouse/touch/gamepad without triggering card add */}
                       <button
                         type="button"
+                        data-gamepad-inspect="true"
                         onClick={(e) => {
                           e.stopPropagation();
                           setZoomCard(card);

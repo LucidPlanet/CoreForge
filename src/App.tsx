@@ -80,6 +80,7 @@ import {
   persistPlayerStats,
   recordMatchResult,
 } from '@/src/utils/statsStorage';
+import { useGamepadNavigation } from '@/src/utils/useGamepadNavigation';
 
 type AppPage = 'home' | 'play' | 'deckbuilder' | 'cards' | 'stats' | 'preferences' | 'rules';
 
@@ -93,6 +94,7 @@ function getInitialRoomCodeFromUrl(): string {
 }
 
 export default function App() {
+  useGamepadNavigation();
   const [initialRoomCode] = useState<string>(() => getInitialRoomCodeFromUrl());
   const [savedDecks, setSavedDecks] = useState<Deck[]>(() => loadSavedDecks());
   const [deckFolders, setDeckFolders] = useState<DeckFolder[]>(() => loadDeckFolders());

@@ -535,3 +535,25 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Gamepad / Controller Focus Indicator (active only when using a controller) */
+html[data-input-mode="gamepad"] :focus {
+  outline: 2.5px solid #38bdf8 !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 4px rgba(56, 189, 248, 0.28),
+    0 0 18px rgba(56, 189, 248, 0.42);
+}
+
+html[data-input-mode="gamepad"] input[type="range"]:focus {
+  outline: 2.5px solid #38bdf8 !important;
+  outline-offset: 4px;
+  border-radius: 9999px;
+}
+
+html[data-input-mode="gamepad"] [role="button"]:focus .group-hover\:opacity-100,
+html[data-input-mode="gamepad"] .group:focus .group-hover\:opacity-100,
+html[data-input-mode="gamepad"] .group:focus-within .group-hover\:opacity-100 {
+  opacity: 1;
+}
+
